@@ -1,7 +1,9 @@
 pub mod commit;
 pub mod diff;
+pub mod files;
 pub mod git;
 pub mod startup;
+pub mod state;
 pub mod status;
 pub mod text;
 pub mod win;

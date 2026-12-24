@@ -1,0 +1,32 @@
+use git_client_lite::state::{State, format, parse};
+use std::path::{Path, PathBuf};
+
+#[test]
+fn keeps_all_values() {
+    let state = State {
+        recent: vec!["C:\\a = b".into(), "D:\\文".into()],
+        width: 900.5,
+        height: 700.0,
+        left_width: 200.0,
+        log_height: 150.0,
+        log_open: false,
+    };
+    assert_eq!(parse(&format(&state)), state);
+}
+
+#[test]
+fn bad_lines_give_the_default() {
+    assert_eq!(parse("width=abc\nheight=NaN\nleft_width=-5\nnoise\n\n"), State::default());
+}
+
+#[test]
+fn recent_folders() {
+    let mut state = State::default();
+    for i in 0..12 {
+        state.add_recent(Path::new(&std::format!("C:\\repo{i}")));
+    }
+    assert_eq!(state.recent.len(), 10);
+    state.add_recent(Path::new("c:\\REPO5"));
+    assert_eq!(state.recent.len(), 10);
+    assert_eq!(state.recent[..2], [PathBuf::from("c:\\REPO5"), PathBuf::from("C:\\repo11")]);
+}

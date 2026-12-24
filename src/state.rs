@@ -1,0 +1,73 @@
+use std::path::{Path, PathBuf};
+use std::{env, fs};
+
+/// What the app remembers between two starts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct State {
+    pub recent: Vec<PathBuf>,
+    pub width: f32,
+    pub height: f32,
+    pub left_width: f32,
+    pub log_height: f32,
+    pub log_open: bool,
+}
+
+impl Default for State {
+    fn default() -> State {
+        State { recent: vec![], width: 1280.0, height: 800.0, left_width: 340.0, log_height: 280.0, log_open: true }
+    }
+}
+
+impl State {
+    pub fn add_recent(&mut self, folder: &Path) {
+        let name = |path: &Path| path.to_string_lossy().to_lowercase();
+        self.recent.retain(|other| name(other) != name(folder));
+        self.recent.insert(0, folder.to_path_buf());
+        self.recent.truncate(10);
+    }
+}
+
+pub fn parse(text: &str) -> State {
+    let mut state = State::default();
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once('=') else { continue };
+        let number = value.parse::<f32>().ok().filter(|number| number.is_finite() && *number > 0.0);
+        match (key, number) {
+            ("recent", _) => state.recent.push(value.into()),
+            ("log_open", _) => state.log_open = value == "true",
+            ("width", Some(number)) => state.width = number,
+            ("height", Some(number)) => state.height = number,
+            ("left_width", Some(number)) => state.left_width = number,
+            ("log_height", Some(number)) => state.log_height = number,
+            _ => {}
+        }
+    }
+    state
+}
+
+pub fn format(state: &State) -> String {
+    let State { recent, width, height, left_width, log_height, log_open } = state;
+    let mut text = format!(
+        "width={width}\nheight={height}\nleft_width={left_width}\nlog_height={log_height}\nlog_open={log_open}\n"
+    );
+    for folder in recent {
+        text += &format!("recent={}\n", folder.display());
+    }
+    text
+}
+
+fn file() -> Option<PathBuf> {
+    Some(PathBuf::from(env::var_os("APPDATA")?).join("git-client-lite").join("state.txt"))
+}
+
+pub fn load() -> State {
+    file().and_then(|file| fs::read_to_string(file).ok()).map_or_else(State::default, |text| parse(&text))
+}
+
+/// Saves the state. A failure is ignored, because losing the layout is harmless.
+pub fn save(state: &State) {
+    if let Some(file) = file() {
+        let _ = fs::create_dir_all(file.parent().unwrap());
+        let _ = fs::write(file, format(state));
+    }
+}
