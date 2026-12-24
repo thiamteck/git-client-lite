@@ -1,15 +1,145 @@
 //! Small Win32 helpers. All `unsafe` code of the app is here and in `editor`.
 
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use std::ptr::null_mut;
+use std::rc::Rc;
+use std::time::Duration;
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::Globalization::{CP_ACP, MultiByteToWideChar};
+use windows_sys::Win32::Graphics::Dwm::{DWM_BB_ENABLE, DWM_BLURBEHIND, DwmEnableBlurBehindWindow};
+use windows_sys::Win32::Graphics::Gdi::{
+    ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 /// Decodes text in the encoding of the Windows language, such as GBK.
 pub fn from_system_code_page(bytes: &[u8]) -> String {
     let length = bytes.len() as i32;
     // SAFETY: Both calls get the real length of each buffer. A null output with length 0 asks for the size.
     unsafe {
-        let size = MultiByteToWideChar(CP_ACP, 0, bytes.as_ptr(), length, std::ptr::null_mut(), 0);
+        let size = MultiByteToWideChar(CP_ACP, 0, bytes.as_ptr(), length, null_mut(), 0);
         let mut wide = vec![0u16; size as usize];
         MultiByteToWideChar(CP_ACP, 0, bytes.as_ptr(), length, wide.as_mut_ptr(), size);
         String::from_utf16_lossy(&wide)
     }
+}
+
+/// Returns the native window. It exists only after the event loop has shown the window.
+pub fn handle(window: &slint::Window) -> Option<isize> {
+    let handle = window.window_handle();
+    match handle.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+        _ => None,
+    }
+}
+
+/// Runs a callback after the current event. Slint can be busy while a window message arrives.
+pub fn later(callback: &Rc<dyn Fn()>) {
+    let callback = callback.clone();
+    slint::Timer::single_shot(Duration::ZERO, move || callback());
+}
+
+/// Gets the message and its first parameter. The result `true` stops the message.
+type Listener = Box<dyn Fn(u32, usize) -> bool>;
+const LISTENER_ID: usize = 1;
+
+/// Calls `listener` for each message of a window. Call this only once for a window.
+pub fn listen(hwnd: isize, listener: Listener) {
+    let data = Box::into_raw(Box::new(listener)) as usize;
+    // SAFETY: The subclass entry is the only owner of `data`, and it frees it when the window ends.
+    unsafe {
+        SetWindowSubclass(hwnd as HWND, Some(listener_proc), LISTENER_ID, data);
+    }
+}
+
+unsafe extern "system" fn listener_proc(
+    hwnd: HWND,
+    message: u32,
+    w: WPARAM,
+    l: LPARAM,
+    _id: usize,
+    data: usize,
+) -> LRESULT {
+    // SAFETY: Windows calls this only while the subclass entry exists, so `data` is a live `Listener`.
+    unsafe {
+        if message == WM_NCDESTROY {
+            RemoveWindowSubclass(hwnd, Some(listener_proc), LISTENER_ID);
+            drop(Box::from_raw(data as *mut Listener));
+        } else if (*(data as *const Listener))(message, w) {
+            return 0;
+        }
+        DefSubclassProc(hwnd, message, w, l)
+    }
+}
+
+pub struct WindowEvents {
+    pub activated: Rc<dyn Fn()>,
+    pub resized: Rc<dyn Fn()>,
+}
+
+/// Prepares the main window for a native child window.
+pub fn prepare_main_window(hwnd: isize, events: WindowEvents) {
+    let blur = DWM_BLURBEHIND { dwFlags: DWM_BB_ENABLE, fEnable: 0, hRgnBlur: null_mut(), fTransitionOnMaximized: 0 };
+    // SAFETY: `hwnd` is a live window of this thread.
+    unsafe {
+        // The window starts as see-through, and the editor does not draw transparency values.
+        DwmEnableBlurBehindWindow(hwnd as HWND, &blur);
+    }
+    listen(
+        hwnd,
+        Box::new(move |message, w| {
+            match message {
+                // The window does not take the keyboard back from a child window on its own.
+                WM_LBUTTONDOWN | WM_RBUTTONDOWN => focus(hwnd),
+                WM_ACTIVATEAPP if w != 0 => later(&events.activated),
+                WM_SIZE | WM_DPICHANGED => later(&events.resized),
+                _ => {}
+            }
+            false
+        }),
+    );
+}
+
+/// Calls `deactivated` when the user clicks outside a popup window.
+pub fn watch_popup(hwnd: isize, deactivated: Rc<dyn Fn()>) {
+    listen(
+        hwnd,
+        Box::new(move |message, w| {
+            if message == WM_ACTIVATE && (w & 0xFFFF) as u32 == WA_INACTIVE {
+                later(&deactivated);
+            }
+            false
+        }),
+    );
+}
+
+/// Gives the keyboard to a window of this app.
+pub fn focus(hwnd: isize) {
+    // SAFETY: `SetFocus` accepts any value, and it fails for a window that is gone.
+    unsafe {
+        SetFocus(hwnd as HWND);
+    }
+}
+
+/// Blocks or allows all input for a window, while a dialog is open.
+pub fn enable(hwnd: isize, enabled: bool) {
+    // SAFETY: `EnableWindow` accepts any value, and it fails for a window that is gone.
+    unsafe {
+        EnableWindow(hwnd as HWND, enabled as i32);
+    }
+}
+
+/// Changes a position in a window to a screen position at which a popup of this size is fully visible.
+pub fn popup_position(hwnd: isize, x: i32, y: i32, width: i32, height: i32) -> (i32, i32) {
+    let mut point = POINT { x, y };
+    // SAFETY: All pointers are to local values, and `cbSize` has the real size.
+    let area = unsafe {
+        ClientToScreen(hwnd as HWND, &mut point);
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..std::mem::zeroed() };
+        GetMonitorInfoW(MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST), &mut info);
+        info.rcWork
+    };
+    (point.x.min(area.right - width).max(area.left), point.y.min(area.bottom - height).max(area.top))
 }

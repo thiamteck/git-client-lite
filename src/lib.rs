@@ -1,8 +1,10 @@
 pub mod branches;
 pub mod commit;
 pub mod diff;
+pub mod editor;
 pub mod files;
 pub mod git;
+pub mod language;
 pub mod log;
 pub mod startup;
 pub mod state;

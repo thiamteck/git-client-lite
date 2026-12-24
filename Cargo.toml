@@ -1,13 +1,33 @@
+[workspace]
+members = ["scintilla-sys"]
+
 [package]
 name = "git-client-lite"
 version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization"] }
+raw-window-handle = "0.6"
+rfd = { version = "0.18", default-features = false }
+scintilla-sys = { path = "scintilla-sys" }
+slint = { version = "1.19.1", default-features = false, features = [
+    "std", "backend-winit", "accessibility", "compat-1-2", "renderer-software", "software-renderer-path",
+    "raw-window-handle-06", "unstable-winit-030",
+] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_Controls",
+    "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+slint-build = "1.19.1"
 
 [dev-dependencies]
 tempfile = "3"
+
+# Drawing in software is too slow without optimization.
+[profile.dev.package."*"]
+opt-level = 2
 
 [profile.release]
 opt-level = "s"
