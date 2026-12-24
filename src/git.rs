@@ -1,0 +1,181 @@
+use std::fmt;
+use std::io::{ErrorKind, Write};
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// The object that Git uses for "no files".
+pub const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+/// Runs the installed `git` in one repository.
+#[derive(Clone)]
+pub struct Git {
+    root: PathBuf,
+    env: Vec<(String, PathBuf)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct GitError {
+    pub command: String,
+    pub output: String,
+}
+
+impl fmt::Display for GitError {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}\n\n{}", self.command, self.output)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum OpenError {
+    GitMissing,
+    GitTooOld(String),
+    NotARepository(PathBuf),
+}
+
+/// Stops a running command from another thread.
+#[derive(Clone, Default)]
+pub struct Cancel(Arc<Mutex<CancelState>>);
+
+#[derive(Default)]
+struct CancelState {
+    canceled: bool,
+    process: Option<u32>,
+}
+
+impl Cancel {
+    pub fn cancel(&self) {
+        let mut state = self.0.lock().unwrap();
+        state.canceled = true;
+        if let Some(id) = state.process {
+            // `git fetch` starts child processes, so stop the whole tree.
+            let _ = Command::new("taskkill")
+                .args(["/T", "/F", "/PID", &id.to_string()])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output();
+        }
+    }
+}
+
+pub fn check_version(output: &str) -> Result<(), OpenError> {
+    let version = output.trim().trim_start_matches("git version ");
+    let mut parts = version.split('.').map(|part| part.parse().unwrap_or(0));
+    let found: (u32, u32) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+    if found >= (2, 34) { Ok(()) } else { Err(OpenError::GitTooOld(version.to_string())) }
+}
+
+impl Git {
+    pub fn open(folder: &Path) -> Result<Git, OpenError> {
+        let version = Command::new("git").arg("--version").creation_flags(CREATE_NO_WINDOW).output();
+        let version = version.map_err(|_| OpenError::GitMissing)?;
+        check_version(&String::from_utf8_lossy(&version.stdout))?;
+        let git = Git { root: folder.to_path_buf(), env: vec![] };
+        match git.text(&["rev-parse", "--show-toplevel"]) {
+            Ok(root) if !root.is_empty() => Ok(Git { root: PathBuf::from(root), env: vec![] }),
+            _ => Err(OpenError::NotARepository(folder.to_path_buf())),
+        }
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn run(&self, args: &[&str]) -> Result<Vec<u8>, GitError> {
+        self.execute(args, vec![], &Cancel::default())
+    }
+
+    /// Returns the output as text, without the line end.
+    pub fn text(&self, args: &[&str]) -> Result<String, GitError> {
+        Ok(String::from_utf8_lossy(&self.run(args)?).trim_end().to_string())
+    }
+
+    /// Runs a command for a list of paths. Each path is taken literally.
+    pub fn run_paths(&self, args: &[&str], paths: &[&str]) -> Result<Vec<u8>, GitError> {
+        let args = [args, &["--pathspec-from-file=-", "--pathspec-file-nul"]].concat();
+        self.execute(&args, paths.join("\0").into_bytes(), &Cancel::default())
+    }
+
+    pub fn run_cancellable(&self, args: &[&str], cancel: &Cancel) -> Result<Vec<u8>, GitError> {
+        self.execute(args, vec![], cancel)
+    }
+
+    /// Returns a copy that sets one more environment variable.
+    pub fn with_env(&self, key: &str, value: &Path) -> Git {
+        let mut git = self.clone();
+        git.env.push((key.to_string(), value.to_path_buf()));
+        git
+    }
+
+    /// Returns the absolute path of a file in the Git folder. This also works in a linked worktree.
+    pub fn git_path(&self, name: &str) -> PathBuf {
+        self.root.join(self.text(&["rev-parse", "--git-path", name]).unwrap_or_default())
+    }
+
+    /// Returns the commit that local changes are compared with.
+    pub fn base(&self) -> &'static str {
+        if self.run(&["rev-parse", "--verify", "-q", "HEAD"]).is_ok() { "HEAD" } else { EMPTY_TREE }
+    }
+
+    fn execute(&self, args: &[&str], input: Vec<u8>, cancel: &Cancel) -> Result<Vec<u8>, GitError> {
+        let error = |output: String| GitError { command: format!("git {}", args.join(" ")), output };
+        let mut state = cancel.0.lock().unwrap();
+        if state.canceled {
+            return Err(error("Canceled".into()));
+        }
+        let mut child = Command::new("git")
+            .arg("--literal-pathspecs")
+            .args(args)
+            .current_dir(&self.root)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .envs(self.env.iter().map(|(key, value)| (key, value)))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| {
+                error(if e.kind() == ErrorKind::NotFound { "Git was not found.".into() } else { e.to_string() })
+            })?;
+        state.process = Some(child.id());
+        drop(state);
+
+        // Write from a second thread, because Git can fill its output before it reads all input.
+        let mut stdin = child.stdin.take().unwrap();
+        let writer = std::thread::spawn(move || {
+            // Git can stop early. Its own error is more useful than a broken pipe.
+            let _ = stdin.write_all(&input);
+        });
+        let out = child.wait_with_output();
+        let _ = writer.join();
+        let mut state = cancel.0.lock().unwrap();
+        state.process = None;
+        if state.canceled {
+            return Err(error("Canceled".into()));
+        }
+        let out = out.map_err(|e| error(e.to_string()))?;
+        if out.status.success() {
+            return Ok(out.stdout);
+        }
+        let text = [out.stderr, out.stdout].concat();
+        Err(error(String::from_utf8_lossy(&text).trim().to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_a_new_version() {
+        assert_eq!(check_version("git version 2.53.0.windows.1"), Ok(()));
+        assert_eq!(check_version("git version 3.0.0"), Ok(()));
+    }
+
+    #[test]
+    fn rejects_an_old_version() {
+        assert_eq!(check_version("git version 2.33.1"), Err(OpenError::GitTooOld("2.33.1".into())));
+    }
+}

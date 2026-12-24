@@ -1,0 +1,80 @@
+mod common;
+use common::TestRepo;
+use git_client_lite::git::{Cancel, EMPTY_TREE, Git, OpenError};
+
+#[test]
+fn opens_from_a_subfolder() {
+    let repo = TestRepo::new();
+    repo.write("a/b/f.txt", "x");
+    let git = Git::open(&repo.git.root().join("a/b")).unwrap();
+    assert_eq!(git.root(), repo.git.root());
+}
+
+#[test]
+fn rejects_a_plain_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(matches!(Git::open(dir.path()), Err(OpenError::NotARepository(_))));
+}
+
+#[test]
+fn rejects_a_folder_that_does_not_exist() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(matches!(Git::open(&dir.path().join("gone")), Err(OpenError::NotARepository(_))));
+}
+
+#[test]
+fn base_without_commits() {
+    let repo = TestRepo::new();
+    assert_eq!(repo.git.base(), EMPTY_TREE);
+    repo.write("a", "a");
+    repo.commit_all("one");
+    assert_eq!(repo.git.base(), "HEAD");
+}
+
+#[test]
+fn error_has_the_git_output() {
+    let error = TestRepo::new().git.run(&["switch", "nope"]).unwrap_err();
+    assert!(error.output.contains("nope"), "{error:?}");
+}
+
+#[test]
+fn paths_are_literal() {
+    let repo = TestRepo::new();
+    repo.write("a[1].txt", "x");
+    repo.write("a1.txt", "x");
+    repo.git.run_paths(&["add"], &["a[1].txt"]).unwrap();
+    assert_eq!(repo.sh(&["diff", "--cached", "--name-only"]), "a[1].txt");
+}
+
+#[test]
+fn many_paths_do_not_block() {
+    let repo = TestRepo::new();
+    let paths: Vec<String> = (0..3000).map(|i| format!("folder/a-long-file-name-{i:05}-{}", "x".repeat(60))).collect();
+    let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+    let error = repo.git.run_paths(&["add"], &refs).unwrap_err();
+    assert!(error.output.contains("did not match"), "{}", error.output);
+}
+
+#[test]
+fn cancel_before_start() {
+    let cancel = Cancel::default();
+    cancel.cancel();
+    let error = TestRepo::new().git.run_cancellable(&["status"], &cancel).unwrap_err();
+    assert_eq!(error.output, "Canceled");
+}
+
+#[test]
+fn cancel_stops_a_running_command() {
+    let repo = TestRepo::new();
+    repo.sh(&["config", "alias.wait", "!sleep 30"]);
+    let cancel = Cancel::default();
+    let other = cancel.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        other.cancel();
+    });
+    let start = std::time::Instant::now();
+    let error = repo.git.run_cancellable(&["wait"], &cancel).unwrap_err();
+    assert_eq!(error.output, "Canceled");
+    assert!(start.elapsed().as_secs() < 10);
+}
