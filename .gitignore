@@ -1,0 +1,14 @@
+# Rust build output
+/target/
+
+# Editors
+/.idea/
+/.vscode/
+*.iml
+
+# Personal Claude Code settings
+/.claude/settings.local.json
+
+# Windows
+Thumbs.db
+Desktop.ini
