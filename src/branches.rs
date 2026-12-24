@@ -1,0 +1,94 @@
+use crate::git::{Cancel, Git, GitError};
+use std::path::Path;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Branch {
+    /// The name without the remote, such as `feature/x`.
+    pub name: String,
+    pub remote: Option<String>,
+    pub current: bool,
+}
+
+impl Branch {
+    pub fn full_ref(&self) -> String {
+        match &self.remote {
+            Some(remote) => format!("refs/remotes/{remote}/{}", self.name),
+            None => format!("refs/heads/{}", self.name),
+        }
+    }
+}
+
+/// Returns the local branches, and then the remote branches.
+pub fn list(git: &Git) -> Result<Vec<Branch>, GitError> {
+    let remotes = remotes(git)?;
+    let text = git.text(&["for-each-ref", "--format=%(HEAD)%(refname) %(symref)", "refs/heads", "refs/remotes"])?;
+    let branch = |line: &str| {
+        let (name, target) = line.get(1..)?.split_once(' ').unwrap_or((line.get(1..)?, ""));
+        if let Some(name) = name.strip_prefix("refs/heads/") {
+            return Some(Branch { name: name.into(), remote: None, current: line.starts_with('*') });
+        }
+        // `origin/HEAD` only points to another branch.
+        let name = name.strip_prefix("refs/remotes/").filter(|_| target.is_empty())?;
+        // The name of a remote can contain a slash.
+        let remote = remotes.iter().filter(|remote| name.starts_with(&format!("{remote}/"))).max_by_key(|r| r.len())?;
+        Some(Branch { name: name[remote.len() + 1..].into(), remote: Some(remote.clone()), current: false })
+    };
+    Ok(text.lines().filter_map(branch).collect())
+}
+
+fn remotes(git: &Git) -> Result<Vec<String>, GitError> {
+    Ok(git.text(&["remote"])?.lines().map(String::from).collect())
+}
+
+/// Switches to a branch. For a remote branch, this creates a local one if there is none with its name.
+pub fn switch(git: &Git, branch: &Branch) -> Result<(), GitError> {
+    let exists = |name: &str| git.run(&["show-ref", "--verify", "--quiet", &format!("refs/heads/{name}")]).is_ok();
+    match &branch.remote {
+        Some(remote) if !exists(&branch.name) => {
+            git.run(&["switch", "--quiet", "--track", "-c", &branch.name, &format!("{remote}/{}", branch.name)])
+        }
+        _ => git.run(&["switch", "--quiet", &branch.name]),
+    }
+    .map(drop)
+}
+
+pub fn create(git: &Git, name: &str) -> Result<(), GitError> {
+    git.run(&["switch", "--quiet", "-c", name]).map(drop)
+}
+
+pub fn fetch(git: &Git, cancel: &Cancel) -> Result<(), GitError> {
+    run_remote(git, &["fetch", "--all", "--prune"], cancel)
+}
+
+/// Pulls only if no merge is necessary, because the app has no merge screen yet.
+pub fn pull(git: &Git, cancel: &Cancel) -> Result<(), GitError> {
+    run_remote(git, &["pull", "--no-rebase", "--ff-only"], cancel)
+}
+
+pub fn push(git: &Git, cancel: &Cancel) -> Result<(), GitError> {
+    let error = |output: &str| Err(GitError { command: "git push".into(), output: output.into() });
+    if git.run(&["symbolic-ref", "--quiet", "HEAD"]).is_err() {
+        return error("Switch to a branch before you push.");
+    }
+    if git.run(&["rev-parse", "--verify", "--quiet", "@{upstream}"]).is_ok() {
+        return run_remote(git, &["push"], cancel);
+    }
+    let remotes = remotes(git)?;
+    let remote = match remotes.as_slice() {
+        [] => return error("This repository has no remote."),
+        [only] => only,
+        _ if remotes.iter().any(|remote| remote == "origin") => "origin",
+        _ => return error("This branch has no upstream branch, and there is more than one remote."),
+    };
+    run_remote(git, &["push", "--set-upstream", remote, "HEAD"], cancel)
+}
+
+/// Runs a command that can ask for an SSH passphrase. The helper of Git for Windows shows a window for it.
+fn run_remote(git: &Git, args: &[&str], cancel: &Cancel) -> Result<(), GitError> {
+    let mut git = git.clone();
+    let helper = Path::new(&git.text(&["--exec-path"])?).join("../../bin/git-askpass.exe");
+    if helper.exists() {
+        git = git.with_env("SSH_ASKPASS", &helper).with_env("SSH_ASKPASS_REQUIRE", Path::new("force"));
+    }
+    git.run_cancellable(args, cancel).map(drop)
+}

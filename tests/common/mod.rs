@@ -17,7 +17,7 @@ impl TestRepo {
     /// Clones `source` into a new folder.
     pub fn clone_of(source: &Path) -> TestRepo {
         let dir = tempfile::tempdir().unwrap();
-        run(dir.path(), &["clone", "-q", source.to_str().unwrap(), "."]);
+        run(dir.path(), &["clone", "-q", "-c", "core.autocrlf=false", source.to_str().unwrap(), "."]);
         TestRepo::at(dir)
     }
 
