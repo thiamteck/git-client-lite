@@ -13,6 +13,8 @@ pub const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 #[derive(Clone)]
 pub struct Git {
     root: PathBuf,
+    /// The Git folder of this worktree. In a linked worktree, it is not `<root>/.git`.
+    folder: PathBuf,
     env: Vec<(String, PathBuf)>,
 }
 
@@ -71,10 +73,11 @@ impl Git {
         let version = Command::new("git").arg("--version").creation_flags(CREATE_NO_WINDOW).output();
         let version = version.map_err(|_| OpenError::GitMissing)?;
         check_version(&String::from_utf8_lossy(&version.stdout))?;
-        let git = Git { root: folder.to_path_buf(), env: vec![] };
-        match git.text(&["rev-parse", "--show-toplevel"]) {
-            Ok(root) if !root.is_empty() => Ok(Git { root: PathBuf::from(root), env: vec![] }),
-            _ => Err(OpenError::NotARepository(folder.to_path_buf())),
+        let git = Git { root: folder.to_path_buf(), folder: PathBuf::new(), env: vec![] };
+        let paths = git.text(&["rev-parse", "--show-toplevel", "--absolute-git-dir"]).unwrap_or_default();
+        match paths.split_once('\n') {
+            Some((root, folder)) => Ok(Git { root: root.into(), folder: folder.into(), env: vec![] }),
+            None => Err(OpenError::NotARepository(folder.to_path_buf())),
         }
     }
 
@@ -108,9 +111,9 @@ impl Git {
         git
     }
 
-    /// Returns the absolute path of a file in the Git folder. This also works in a linked worktree.
+    /// Returns the path of a file that belongs to this worktree, such as `index` or `MERGE_HEAD`.
     pub fn git_path(&self, name: &str) -> PathBuf {
-        self.root.join(self.text(&["rev-parse", "--git-path", name]).unwrap_or_default())
+        self.folder.join(name)
     }
 
     /// Returns the commit that local changes are compared with.

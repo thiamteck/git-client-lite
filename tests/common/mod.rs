@@ -21,6 +21,21 @@ impl TestRepo {
         TestRepo::at(dir)
     }
 
+    /// A merge of `side` into `main` with a conflict in the file `a`.
+    pub fn conflict() -> TestRepo {
+        let repo = TestRepo::new();
+        repo.write("a", "base\n");
+        repo.commit_all("base");
+        repo.sh(&["switch", "-q", "-c", "side"]);
+        repo.write("a", "side\n");
+        repo.commit_all("side");
+        repo.sh(&["switch", "-q", "main"]);
+        repo.write("a", "main\n");
+        repo.commit_all("main");
+        assert!(repo.git.run(&["merge", "side"]).is_err());
+        repo
+    }
+
     fn at(dir: tempfile::TempDir) -> TestRepo {
         for (key, value) in [
             ("user.name", "Test"),
