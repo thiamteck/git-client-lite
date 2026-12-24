@@ -37,15 +37,11 @@ impl TestRepo {
     }
 
     fn at(dir: tempfile::TempDir) -> TestRepo {
-        for (key, value) in [
-            ("user.name", "Test"),
-            ("user.email", "test@example.invalid"),
-            ("core.autocrlf", "false"),
-            ("commit.gpgsign", "false"),
-            ("core.hooksPath", ".git/hooks"),
-        ] {
-            run(dir.path(), &["config", key, value]);
-        }
+        // Write the settings directly, because five more git calls per repository make the tests slow.
+        let config = dir.path().join(".git/config");
+        let settings = "[user]\nname = Test\nemail = test@example.invalid\n[core]\nautocrlf = false\n\
+                        hooksPath = .git/hooks\n[commit]\ngpgsign = false\n";
+        fs::write(&config, fs::read_to_string(&config).unwrap() + settings).unwrap();
         TestRepo { git: Git::open(dir.path()).unwrap(), _dir: dir }
     }
 
