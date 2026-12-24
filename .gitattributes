@@ -1,0 +1,2 @@
+scintilla-sys/scintilla/** -text linguist-vendored
+scintilla-sys/lexilla/** -text linguist-vendored
