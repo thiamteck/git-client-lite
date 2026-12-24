@@ -1,0 +1,209 @@
+use crate::git::{EMPTY_TREE, Git, GitError};
+
+/// Which commits the log shows.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Scope {
+    All,
+    /// A full name, such as `refs/remotes/origin/main`.
+    Ref(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum LabelKind {
+    Head,
+    Local,
+    Remote,
+    Tag,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Label {
+    pub name: String,
+    pub kind: LabelKind,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Commit {
+    pub hash: String,
+    pub parents: Vec<String>,
+    pub author: String,
+    pub date: String,
+    pub subject: String,
+    pub labels: Vec<Label>,
+}
+
+/// The number of commits that one call of `load` returns at most.
+pub const PAGE: usize = 5000;
+const DATE: &str = "--date=format:%Y-%m-%d %H:%M";
+
+pub fn load(git: &Git, scope: &Scope, skip: usize) -> Result<Vec<Commit>, GitError> {
+    let (count, skip) = (format!("-n{PAGE}"), format!("--skip={skip}"));
+    let format = "--format=%H%x1f%P%x1f%an%x1f%ad%x1f%D%x1f%s";
+    let mut args = vec!["log", "-z", "--topo-order", "--decorate=full", DATE, format, &count, &skip];
+    match scope {
+        Scope::Ref(name) => args.push(name),
+        Scope::All => {
+            args.extend(["--branches", "--remotes"]);
+            if git.base() != EMPTY_TREE {
+                args.push("HEAD");
+            } else if git.run(&["for-each-ref", "--count=1", "refs/heads", "refs/remotes"])?.is_empty() {
+                return Ok(vec![]);
+            }
+        }
+    }
+    args.push("--");
+    let out = git.run(&args)?;
+    Ok(String::from_utf8_lossy(&out).split('\0').filter_map(parse).collect())
+}
+
+fn parse(record: &str) -> Option<Commit> {
+    let mut fields = record.splitn(6, '\x1f').map(String::from);
+    Some(Commit {
+        hash: fields.next().filter(|hash| !hash.is_empty())?,
+        parents: fields.next()?.split_whitespace().map(String::from).collect(),
+        author: fields.next()?,
+        date: fields.next()?,
+        labels: fields.next()?.split(", ").filter_map(label).collect(),
+        subject: fields.next()?,
+    })
+}
+
+fn label(text: &str) -> Option<Label> {
+    let (name, kind) = if let Some(name) = text.strip_prefix("HEAD -> ") {
+        (name.strip_prefix("refs/heads/").unwrap_or(name), LabelKind::Head)
+    } else if let Some(name) = text.strip_prefix("tag: refs/tags/") {
+        (name, LabelKind::Tag)
+    } else if let Some(name) = text.strip_prefix("refs/heads/") {
+        (name, LabelKind::Local)
+    } else if let Some(name) = text.strip_prefix("refs/remotes/") {
+        (name, LabelKind::Remote)
+    } else {
+        (text, LabelKind::Head)
+    };
+    let hidden = name.is_empty() || (kind == LabelKind::Remote && name.ends_with("/HEAD"));
+    (!hidden).then(|| Label { name: name.to_string(), kind })
+}
+
+/// A piece of the graph between two lanes, in the upper or lower half of a row.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Line {
+    pub from: usize,
+    pub to: usize,
+    pub color: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct GraphRow {
+    pub lane: usize,
+    pub color: usize,
+    pub top: Vec<Line>,
+    pub bottom: Vec<Line>,
+    pub width: usize,
+}
+
+/// Computes the graph from top to bottom. Each busy lane waits for one commit.
+#[derive(Default)]
+pub struct Lanes {
+    lanes: Vec<Option<(String, usize)>>,
+    next_color: usize,
+}
+
+impl Lanes {
+    pub fn push(&mut self, hash: &str, parents: &[String]) -> GraphRow {
+        let waiting = self.find(hash);
+        let lane = waiting.unwrap_or_else(|| self.add(hash));
+        let color = self.lanes[lane].as_ref().unwrap().1;
+        let mut top = self.straight();
+        for line in &mut top {
+            if self.waits_for(line.from, hash) {
+                line.to = lane;
+            }
+        }
+        if waiting.is_none() {
+            top.retain(|line| line.from != lane);
+        }
+
+        for i in 0..self.lanes.len() {
+            if self.waits_for(i, hash) {
+                self.lanes[i] = None;
+            }
+        }
+        if let Some(first) = parents.first() {
+            self.lanes[lane] = Some((first.clone(), color));
+        }
+        let mut bottom = self.straight();
+        for parent in parents.iter().skip(1) {
+            let to = self.find(parent).unwrap_or_else(|| self.add(parent));
+            let color = self.lanes[to].as_ref().unwrap().1;
+            bottom.push(Line { from: lane, to, color });
+        }
+        while self.lanes.last().is_some_and(Option::is_none) {
+            self.lanes.pop();
+        }
+        let width = top.iter().chain(&bottom).map(|line| line.from.max(line.to)).fold(lane, usize::max) + 1;
+        GraphRow { lane, color, top, bottom, width }
+    }
+
+    fn waits_for(&self, lane: usize, hash: &str) -> bool {
+        self.lanes[lane].as_ref().is_some_and(|(waiting, _)| waiting == hash)
+    }
+
+    fn find(&self, hash: &str) -> Option<usize> {
+        (0..self.lanes.len()).find(|lane| self.waits_for(*lane, hash))
+    }
+
+    /// Puts a commit in the first free lane, with a new color.
+    fn add(&mut self, hash: &str) -> usize {
+        let lane = self.lanes.iter().position(Option::is_none).unwrap_or_else(|| {
+            self.lanes.push(None);
+            self.lanes.len() - 1
+        });
+        self.lanes[lane] = Some((hash.to_string(), self.next_color));
+        self.next_color += 1;
+        lane
+    }
+
+    fn straight(&self) -> Vec<Line> {
+        let busy = self.lanes.iter().enumerate().filter_map(|(i, lane)| Some((i, lane.as_ref()?.1)));
+        busy.map(|(i, color)| Line { from: i, to: i, color }).collect()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Change {
+    pub status: char,
+    pub old_path: String,
+    pub path: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Details {
+    pub message: String,
+    pub author: String,
+    pub date: String,
+    pub parent: Option<String>,
+    pub changes: Vec<Change>,
+}
+
+/// Returns the message and the changed files. A merge is compared with its first parent.
+pub fn details(git: &Git, hash: &str) -> Result<Details, GitError> {
+    let text = git.text(&["show", "-s", DATE, "--format=%P%x1f%an <%ae>%x1f%ad%x1f%B", hash, "--"])?;
+    let mut fields = text.splitn(4, '\x1f').map(String::from);
+    let mut next = || fields.next().unwrap_or_default();
+    let parent = next().split_whitespace().next().map(String::from);
+    let mut args = vec!["diff-tree", "-r", "-M", "-z", "--name-status", "--no-commit-id"];
+    match &parent {
+        Some(parent) => args.extend([parent.as_str(), hash]),
+        None => args.extend(["--root", hash]),
+    }
+    let out = git.run(&args)?;
+    let out = String::from_utf8_lossy(&out);
+    let mut parts = out.split('\0').filter(|part| !part.is_empty()).map(String::from);
+    let mut changes = vec![];
+    while let (Some(status), Some(old_path)) = (parts.next(), parts.next()) {
+        let status = status.chars().next().unwrap_or('M');
+        let path = if matches!(status, 'R' | 'C') { parts.next().unwrap_or_default() } else { old_path.clone() };
+        changes.push(Change { status, old_path, path });
+    }
+    Ok(Details { parent, author: next(), date: next(), message: next(), changes })
+}
