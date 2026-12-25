@@ -1,0 +1,75 @@
+import { ListView, LineEdit } from "std-widgets.slint";
+import { Theme, Label, Arrow } from "theme.slint";
+
+/// `kind` is a position in `Theme.kinds`.
+export struct FileRow { depth: int, name: string, detail: string, folder: bool, open: bool, kind: int }
+
+export component FileList inherits FocusScope {
+    in property <[FileRow]> rows;
+    in-out property <int> current: -1;
+    callback select(int);
+    callback fold(int, bool);
+    callback context(int, length, length);
+
+    function go(row: int) {
+        if (row >= 0 && row < root.rows.length) {
+            root.current = row;
+            root.select(row);
+            list.content-y = Theme.reveal(row, list.content-y, list.visible-height);
+        }
+    }
+
+    key-pressed(event) => {
+        if (event.text == Key.DownArrow) { root.go(root.current + 1); return accept; }
+        if (event.text == Key.UpArrow) { root.go(root.current - 1); return accept; }
+        if (event.text == Key.RightArrow && root.current >= 0) { root.fold(root.current, true); return accept; }
+        if (event.text == Key.LeftArrow && root.current >= 0) { root.fold(root.current, false); return accept; }
+        reject
+    }
+    list := ListView {
+        for row[i] in root.rows: Rectangle {
+            height: Theme.row;
+            background: i == root.current ? Theme.selection : touch.has-hover ? Theme.hover : transparent;
+            accessible-role: list-item;
+            accessible-label: row.name;
+            accessible-action-default => { root.current = i; root.select(i); }
+            touch := TouchArea {
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down) {
+                        root.focus();
+                        root.current = i;
+                        if (!row.folder) { root.select(i); } else if (event.button == PointerEventButton.left) { root.fold(i, !row.open); }
+                    }
+                    if (event.kind == PointerEventKind.up && event.button == PointerEventButton.right) {
+                        root.context(i, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    }
+                }
+            }
+            HorizontalLayout {
+                padding-left: 6px + row.depth * 16px;
+                padding-right: 8px;
+                spacing: 6px;
+                Arrow { visible-arrow: row.folder; open: row.open; }
+                Label { text: row.name; color: row.folder ? Theme.text : Theme.kinds[row.kind]; overflow: clip; }
+                Label { text: row.detail; color: Theme.dim; horizontal-stretch: 1; min-width: 0px; }
+            }
+        }
+    }
+}
+
+export component FilesTab inherits Rectangle {
+    in property <[FileRow]> rows <=> files.rows;
+    in-out property <int> current <=> files.current;
+    callback filter(string);
+    callback select <=> files.select;
+    callback fold <=> files.fold;
+    VerticalLayout {
+        spacing: 4px;
+        HorizontalLayout {
+            padding-left: 4px;
+            padding-right: 4px;
+            LineEdit { placeholder-text: "Filter by file name"; accessible-label: "Filter by file name"; edited(text) => { root.filter(text); } }
+        }
+        files := FileList { vertical-stretch: 1; }
+    }
+}

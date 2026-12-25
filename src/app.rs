@@ -1,6 +1,7 @@
 //! Connects the window to the Git logic. All `App` code runs on the UI thread, and Git runs on worker threads.
 
 mod commit_tab;
+mod files_tab;
 mod view;
 
 use crate::diff::{FileDiff, Side};
@@ -11,6 +12,7 @@ use crate::status;
 use crate::text::Content;
 use crate::win::{self, WindowEvents};
 use commit_tab::CommitTab;
+use files_tab::FilesTab;
 use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
 use slint::{ComponentHandle, LogicalSize, Model, ModelRc, PhysicalPosition, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
@@ -117,6 +119,7 @@ pub struct App {
     shown: Cell<u64>,
     view: RefCell<Option<View>>,
     commit: RefCell<CommitTab>,
+    files: RefCell<FilesTab>,
 }
 
 pub fn run(folder: Option<PathBuf>) {
@@ -163,6 +166,7 @@ impl App {
             shown: Cell::default(),
             view: RefCell::default(),
             commit: RefCell::default(),
+            files: RefCell::default(),
         });
         let ui = &app.ui;
         let state = app.state.borrow();
@@ -175,6 +179,15 @@ impl App {
         app.show_recent();
         ui.set_changes(model(vec![]));
         app.connect_commit_tab();
+        ui.set_files(model(vec![]));
+        app.connect_files_tab();
+        ui.on_next_change(app.handler(|app| app.editor_key(EditorKey::NextChange)));
+        ui.on_previous_change(app.handler(|app| app.editor_key(EditorKey::PreviousChange)));
+        ui.on_view_changed(app.handler(App::load_view));
+        let this = app.clone();
+        ui.on_find(move |text, forward| {
+            this.editor.borrow().as_ref().is_some_and(|editor| editor.find(&text, forward))
+        });
 
         ui.on_relayout(app.handler(App::place_editor));
         ui.on_refresh(app.handler(App::refresh));
@@ -221,9 +234,16 @@ impl App {
     fn editor_key(self: &Rc<Self>, key: EditorKey) {
         match (key, &*self.editor.borrow()) {
             (EditorKey::Refresh, _) => self.refresh(),
+            (EditorKey::Find | EditorKey::Escape, _) => {
+                // The keyboard is in the editor, so bring it to the main window first.
+                if let Some(owner) = OWNER.get() {
+                    win::focus(owner);
+                }
+                self.ui.invoke_show_find(key == EditorKey::Find);
+            }
             (EditorKey::NextChange, Some(editor)) => editor.next_change(),
             (EditorKey::PreviousChange, Some(editor)) => editor.previous_change(),
-            _ => {}
+            (_, None) => {}
         }
     }
 
@@ -318,6 +338,7 @@ impl App {
         self.ui.set_has_repo(true);
         *self.view.borrow_mut() = None;
         *self.commit.borrow_mut() = CommitTab::default();
+        *self.files.borrow_mut() = FilesTab::default();
         self.ui.set_message("".into());
         self.ui.set_amend(false);
         self.clear_view("Select a file.");
@@ -350,12 +371,14 @@ impl App {
     }
 
     fn refresh(self: &Rc<Self>) {
+        spawn(self.clone().refresh_files());
         let app = self.clone();
         spawn(async move {
             match app.read(Slot::Status, status::load).await {
                 Some(Ok(status)) => {
                     app.ui.set_branch_name(status.head.as_str().into());
                     app.update_commit_tab(status);
+                    app.update_file_rows();
                     // A file in a commit cannot change.
                     if !matches!(*app.view.borrow(), Some(View::Commit { .. })) {
                         app.load_view();

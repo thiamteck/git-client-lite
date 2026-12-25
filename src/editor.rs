@@ -233,6 +233,9 @@ impl Editor {
         if found {
             let (start, end) = (send(pane, SCI_GETTARGETSTART, 0, 0), send(pane, SCI_GETTARGETEND, 0, 0));
             send(pane, SCI_SETSEL, start as usize, end);
+            // The next change is the one after the match.
+            let line = send(pane, SCI_LINEFROMPOSITION, start as usize, 0);
+            self.position.set(send(pane, SCI_VISIBLEFROMDOCLINE, line as usize, 0));
         }
         found
     }

@@ -1,10 +1,11 @@
-import { ListView } from "std-widgets.slint";
+import { LineEdit } from "std-widgets.slint";
 import { Theme, Label, Push, Splitter } from "theme.slint";
 import { MenuWindow, MenuItem } from "menu.slint";
 import { DialogWindow } from "dialog.slint";
 import { CommitTab, CommitRow, Check } from "commit.slint";
+import { FilesTab, FileRow } from "files.slint";
 
-export { MenuWindow, MenuItem, DialogWindow, CommitRow, Check }
+export { MenuWindow, MenuItem, DialogWindow, CommitRow, Check, FileRow }
 
 export component Main inherits Window {
     in property <string> repo-name;
@@ -26,6 +27,8 @@ export component Main inherits Window {
     in property <bool> has-checked <=> commit-tab.has-checked;
     in property <bool> locked <=> commit-tab.locked;
     in property <bool> blocked <=> commit-tab.blocked;
+    in property <[FileRow]> files <=> files-tab.rows;
+    in-out property <int> current-file <=> files-tab.current;
     /// The view shows the plain file, and not the diff.
     in-out property <bool> view-as-file;
     in property <bool> view-has-diff;
@@ -50,6 +53,26 @@ export component Main inherits Window {
     callback change-menu <=> commit-tab.context;
     callback commit <=> commit-tab.commit;
     callback set-amend <=> commit-tab.set-amend;
+    callback filter-files <=> files-tab.filter;
+    callback select-file <=> files-tab.select;
+    callback fold-file <=> files-tab.fold;
+    callback next-change();
+    callback previous-change();
+    callback view-changed();
+    /// Finds a text in the editor. The parameter tells if the search goes forward.
+    callback find(string, bool) -> bool;
+    property <bool> find-open;
+    property <bool> find-failed;
+
+    /// Opens or closes the search bar.
+    public function show-find(open: bool) {
+        root.find-open = open && root.view-title != "";
+        root.find-failed = false;
+        if (root.find-open) { find-box.focus(); } else { keys.focus(); }
+    }
+    function run-find(forward: bool) {
+        root.find-failed = find-box.text != "" && !root.find(find-box.text, forward);
+    }
 
     in property <string> window-title;
     title: root.window-title;
@@ -67,6 +90,10 @@ export component Main inherits Window {
     keys := FocusScope {
         capture-key-pressed(event) => {
             if (event.text == Key.F5) { root.refresh(); return accept; }
+            if (event.text == Key.F7 && event.modifiers.shift) { root.previous-change(); return accept; }
+            if (event.text == Key.F7) { root.next-change(); return accept; }
+            if (event.text == "f" && event.modifiers.control) { root.show-find(true); return accept; }
+            if (event.text == Key.Escape && root.find-open) { root.show-find(false); return accept; }
             reject
         }
         VerticalLayout {
@@ -122,6 +149,7 @@ export component Main inherits Window {
                             Rectangle {
                                 vertical-stretch: 1;
                                 commit-tab := CommitTab { visible: root.tab == 0; busy: root.busy != ""; }
+                                files-tab := FilesTab { visible: root.tab == 1; }
                             }
                         }
                     }
@@ -133,7 +161,51 @@ export component Main inherits Window {
                             HorizontalLayout {
                                 padding-left: 10px;
                                 padding-right: 6px;
-                                Label { text: root.view-title; horizontal-stretch: 1; }
+                                Label { text: root.view-title; horizontal-stretch: 1; min-width: 0px; }
+                                if root.view-title != "" && root.view-has-diff: HorizontalLayout {
+                                    padding-top: 3px;
+                                    padding-bottom: 3px;
+                                    spacing: 2px;
+                                    Push { text: "↑"; description: "Previous Change"; clicked => { root.previous-change(); } }
+                                    Push { text: "↓"; description: "Next Change"; clicked => { root.next-change(); } }
+                                    Push { text: "Diff"; selected: !root.view-as-file; clicked => { root.view-as-file = false; root.view-changed(); } }
+                                    Push { text: "File"; selected: root.view-as-file; clicked => { root.view-as-file = true; root.view-changed(); } }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            visible: root.find-open;
+                            height: root.find-open ? 40px : 0px;
+                            HorizontalLayout {
+                                padding: 4px;
+                                spacing: 4px;
+                                Rectangle {
+                                    width: 300px;
+                                    border-width: 1px;
+                                    border-radius: 5px;
+                                    border-color: root.find-failed ? Theme.error : transparent;
+                                    FocusScope {
+                                        x: 1px;
+                                        y: 1px;
+                                        width: parent.width - 2px;
+                                        height: parent.height - 2px;
+                                        capture-key-pressed(event) => {
+                                            if (event.text == Key.Return) { root.run-find(!event.modifiers.shift); return accept; }
+                                            reject
+                                        }
+                                        find-box := LineEdit {
+                                            width: 100%;
+                                            height: 100%;
+                                            enabled: root.find-open;
+                                            placeholder-text: "Find in this file";
+                                            accessible-label: "Find in this file";
+                                            edited => { root.find-failed = false; }
+                                        }
+                                    }
+                                }
+                                Push { text: "↑"; description: "Find Previous"; enabled: root.find-open; clicked => { root.run-find(false); } }
+                                Push { text: "↓"; description: "Find Next"; enabled: root.find-open; clicked => { root.run-find(true); } }
+                                Rectangle { horizontal-stretch: 1; }
                             }
                         }
                         area := Rectangle {
