@@ -6,8 +6,9 @@
 /.vscode/
 *.iml
 
-# Personal Claude Code settings
+# Personal settings
 /.claude/settings.local.json
+/mise.local.toml
 
 # Windows
 Thumbs.db

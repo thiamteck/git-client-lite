@@ -55,6 +55,8 @@ mise exec -- cargo test
 
 The tests for the windows are in [docs/manual-checklist.md](docs/manual-checklist.md).
 
-## Credits
+## License
+
+The code of Git Client Lite has the [MIT license](LICENSE).
 
 The app uses [Slint](https://slint.dev) under its royalty-free license, and [Scintilla and Lexilla](https://www.scintilla.org). The About window shows the Scintilla license.

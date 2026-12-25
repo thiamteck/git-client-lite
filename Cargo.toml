@@ -5,6 +5,9 @@ members = ["scintilla-sys"]
 name = "git-client-lite"
 version = "0.1.0"
 edition = "2024"
+description = "A small Git client for Windows"
+license = "MIT"
+repository = "https://github.com/thiamteck/git-client-lite"
 
 [lib]
 doctest = false
