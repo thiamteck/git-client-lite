@@ -44,7 +44,6 @@
 | `packaging/build.ps1` | Build all release files |
 | `.github/workflows/release.yml` | Test, build, and publish for each tag |
 | `bucket/git-client-lite.json` | Scoop manifest |
-| `packaging/winget/*.yaml` | winget manifests |
 
 ---
 
@@ -218,14 +217,13 @@ Expected: the entry works after the import, and it is gone after the uninstall.
 
 ### Task 8: winget
 
-**Files:** Create `packaging/winget/` with the version, installer, and `en-US` files. Modify `README.md`.
+**Files:** Modify `README.md`. The version, installer, and `en-US` files go only to `microsoft/winget-pkgs`, so that no second copy gets out of date.
 
-- [ ] **Step 1: Write the manifests** for `thiamteck.GitClientLite`: `InstallerType: inno`, `Scope: user`, `Architecture: x64`, and a dependency on `Git.Git`. Use the schema version that the `winget-pkgs` template names on that day.
-- [ ] **Step 2:** Run `winget validate --manifest packaging\winget`. Expected: it succeeds.
-- [ ] **Step 3:** Run `winget install --manifest packaging\winget`, start the app, and uninstall. This needs the winget setting `LocalManifestFiles`, which an administrator turns on. Ask the owner first.
-- [ ] **Step 4:** Commit with the message `feat: add the winget manifests`
-- [ ] **Step 5:** After approval, send the pull request to `microsoft/winget-pkgs`. The owner signs the contributor agreement of Microsoft. A moderator reviews the request, so the date of the result is not in our control.
-- [ ] **Step 6:** After the merge, add the `winget install` command to `README.md`.
+- [ ] **Step 1: Write the manifests** for `thiamteck.GitClientLite`: `InstallerType: inno`, `Scope: user`, and `Architecture: x64`. Do not add a dependency on `Git.Git`, because winget does not see a Git from Scoop and could install a second one. Use the schema version that the `winget-pkgs` template names on that day.
+- [ ] **Step 2:** Run `winget validate --manifest <folder of the files>`. Expected: it succeeds.
+- [ ] **Step 3:** Run `winget install --manifest <folder of the files>`, start the app, and uninstall. This needs the winget setting `LocalManifestFiles`, which an administrator turns on. Ask the owner first.
+- [ ] **Step 4:** After approval, send the pull request to `microsoft/winget-pkgs`. The owner signs the contributor agreement of Microsoft. A moderator reviews the request, so the date of the result is not in our control.
+- [ ] **Step 5:** After the merge, add the `winget install` command to `README.md`.
 
 ## Signing
 

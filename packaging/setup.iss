@@ -51,3 +51,20 @@ Root: HKCU; Subkey: "Software\Classes\Drive\shell\GitClientLite"; ValueType: non
 
 [Run]
 Filename: "{app}\git-client-lite.exe"; Description: "Start Git Client Lite"; Flags: nowait postinstall skipifsilent
+
+[Code]
+// Windows cannot delete a running program, so stop before the uninstall removes anything.
+function InitializeUninstall: Boolean;
+var
+  Exe: String;
+begin
+  Result := True;
+  Exe := ExpandConstant('{app}\git-client-lite.exe');
+  if FileExists(Exe) then
+    try
+      TFileStream.Create(Exe, fmOpenReadWrite).Free;
+    except
+      Result := False;
+      SuppressibleMsgBox('Git Client Lite is open. Close it, and then uninstall it again.', mbError, MB_OK, IDOK);
+    end;
+end;

@@ -74,6 +74,7 @@ Build it with `packaging\build.ps1 -OutDir <empty folder>`. Use `/VERYSILENT /SU
 - Install silently while the app runs. The installer returns an error, the app stays open, and the exe does not change.
 - Close the app and install again.
 - Install again with the task for the right-click menu turned off. The entries are gone.
+- Uninstall while the app runs. A message appears, and nothing changes.
 - Uninstall. The program, the Start menu entry, and the right-click entries are gone. `%APPDATA%\git-client-lite` stays.
 - Start the app on a computer without the Visual C++ runtime.
 
