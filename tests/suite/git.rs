@@ -37,6 +37,17 @@ fn error_has_the_git_output() {
 }
 
 #[test]
+fn accepts_other_exit_codes() {
+    let repo = TestRepo::new();
+    repo.write("a", "one\n");
+    repo.write("b", "two\n");
+    let args = ["diff", "--no-index", "-U0", "a", "b"];
+    assert!(repo.git.run(&args).is_err());
+    assert!(String::from_utf8(repo.git.run_codes(&args, 0..=1).unwrap()).unwrap().contains("+two"));
+    assert!(repo.git.run_codes(&["no-such-command"], 0..=0).is_err());
+}
+
+#[test]
 fn paths_are_literal() {
     let repo = TestRepo::new();
     repo.write("a[1].txt", "x");

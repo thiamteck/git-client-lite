@@ -1,5 +1,6 @@
 use std::fmt;
 use std::io::{ErrorKind, Write};
+use std::ops::RangeInclusive;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -101,7 +102,12 @@ impl Git {
     }
 
     pub fn run(&self, args: &[&str]) -> Result<Vec<u8>, GitError> {
-        self.execute(args, vec![], &Cancel::default())
+        self.run_codes(args, 0..=0)
+    }
+
+    /// Runs a command that also succeeds with other exit codes, such as a diff.
+    pub fn run_codes(&self, args: &[&str], codes: RangeInclusive<i32>) -> Result<Vec<u8>, GitError> {
+        self.execute(args, vec![], &Cancel::default(), codes)
     }
 
     /// Returns the output as text, without the line end.
@@ -112,11 +118,11 @@ impl Git {
     /// Runs a command for a list of paths. Each path is taken literally.
     pub fn run_paths(&self, args: &[&str], paths: &[&str]) -> Result<Vec<u8>, GitError> {
         let args = [args, &["--pathspec-from-file=-", "--pathspec-file-nul"]].concat();
-        self.execute(&args, paths.join("\0").into_bytes(), &Cancel::default())
+        self.execute(&args, paths.join("\0").into_bytes(), &Cancel::default(), 0..=0)
     }
 
     pub fn run_cancellable(&self, args: &[&str], cancel: &Cancel) -> Result<Vec<u8>, GitError> {
-        self.execute(args, vec![], cancel)
+        self.execute(args, vec![], cancel, 0..=0)
     }
 
     /// Returns a copy that sets one more environment variable.
@@ -136,7 +142,13 @@ impl Git {
         if self.run(&["rev-parse", "--verify", "-q", "HEAD"]).is_ok() { "HEAD" } else { EMPTY_TREE }
     }
 
-    fn execute(&self, args: &[&str], input: Vec<u8>, cancel: &Cancel) -> Result<Vec<u8>, GitError> {
+    fn execute(
+        &self,
+        args: &[&str],
+        input: Vec<u8>,
+        cancel: &Cancel,
+        codes: RangeInclusive<i32>,
+    ) -> Result<Vec<u8>, GitError> {
         let error = |output: String| GitError { command: format!("git {}", args.join(" ")), output };
         let mut state = cancel.0.lock().unwrap();
         if state.canceled {
@@ -174,7 +186,7 @@ impl Git {
             return Err(error(CANCELED.into()));
         }
         let out = out.map_err(|e| error(e.to_string()))?;
-        if out.status.success() {
+        if out.status.code().is_some_and(|code| codes.contains(&code)) {
             return Ok(out.stdout);
         }
         let text = [out.stderr, out.stdout].concat();

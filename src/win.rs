@@ -1,11 +1,11 @@
 //! Small Win32 helpers. All `unsafe` code of the app is here and in `editor`.
 
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use std::ptr::null_mut;
+use std::ptr::{null, null_mut};
 use std::rc::Rc;
 use std::time::Duration;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows_sys::Win32::Globalization::{CP_ACP, MultiByteToWideChar};
+use windows_sys::Win32::Globalization::{CP_ACP, MultiByteToWideChar, WideCharToMultiByte};
 use windows_sys::Win32::Graphics::Dwm::{DWM_BB_ENABLE, DWM_BLURBEHIND, DwmEnableBlurBehindWindow};
 use windows_sys::Win32::Graphics::Gdi::{
     ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
@@ -23,6 +23,19 @@ pub fn from_system_code_page(bytes: &[u8]) -> String {
         let mut wide = vec![0u16; size as usize];
         MultiByteToWideChar(CP_ACP, 0, bytes.as_ptr(), length, wide.as_mut_ptr(), size);
         String::from_utf16_lossy(&wide)
+    }
+}
+
+/// Encodes text in the encoding of the Windows language. A character that it does not have becomes another one.
+pub fn to_system_code_page(text: &str) -> Vec<u8> {
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    let length = wide.len() as i32;
+    // SAFETY: Both calls get the real length of each buffer. A null output with length 0 asks for the size.
+    unsafe {
+        let size = WideCharToMultiByte(CP_ACP, 0, wide.as_ptr(), length, null_mut(), 0, null(), null_mut());
+        let mut bytes = vec![0u8; size as usize];
+        WideCharToMultiByte(CP_ACP, 0, wide.as_ptr(), length, bytes.as_mut_ptr(), size, null(), null_mut());
+        bytes
     }
 }
 
