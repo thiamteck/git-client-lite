@@ -1,0 +1,63 @@
+# Manual checklist
+
+Do these tests with the release build before each release. Use throwaway repositories.
+
+## Start
+
+- Start the app in the root of a repository, in a subfolder, and in a plain folder.
+- Start it without an argument. It opens the last repository.
+- Start it with a `PATH` that has no `git`. The window shows the download address.
+- Drag each border, resize the window fast, and maximize it. The editor fills its area.
+- Move the window to a monitor with another scale.
+- Open the repository menu above the editor. A click outside closes it.
+- Open the About window. It shows the version, the Slint credit, and the Scintilla license.
+
+## Commit tab
+
+- Commit some of the changed files. The other files stay changed.
+- Commit an unversioned file, a renamed file, and a deleted file.
+- Commit with a hook that fails. The Git output appears, and the message stays.
+- Select Amend, and clear it. The typed text returns.
+- Amend a pushed commit. The app asks first.
+- Revert a file. The app asks first.
+- Press Ctrl+Enter in the message box. It commits.
+- Use "Commit and Push".
+- Open a merge with a conflict. The banner appears, and Commit is off until each file is resolved.
+
+## Files and diff
+
+- Open an unmodified file, a modified file, and an image.
+- Open Chinese text in UTF-8.
+- Open a file with a change in line 1. The gap above it is correct.
+- Press F7 and Shift+F7 in the editor and in the main window.
+- Press Ctrl+F. Search with Enter and Shift+Enter. A text without a match turns the border red. Escape closes the bar.
+- Filter the files by name.
+
+## Log
+
+- Compare the graph with `git log --graph --oneline --all` in a repository with merges and tags.
+- Scroll to the end of a repository with more than 10,000 commits.
+- Open the diff of a changed, a renamed, and a deleted file.
+- Use "Show File at This Commit".
+
+## Branches and remotes
+
+- Switch to a local branch and to a remote branch.
+- Change a file, and then switch to a branch with another version of it. The Git output appears.
+- Create a branch with a bad name. The window stays open and shows the error.
+- Fetch, pull, and push. The numbers beside Pull and Push are correct.
+- Push a new branch.
+- Pull a branch that has new commits on both sides. The app says that it cannot merge.
+- Push to a remote that has new commits. The Git output appears.
+- Fetch from an address that does not answer, and cancel. No `git` process stays.
+
+## Right-click menu
+
+- Import the install file as the README shows.
+- Use the entry on a folder, inside a folder, on a drive, and inside a drive root.
+- Import the uninstall file. The entries are gone.
+
+## Size
+
+- The program is at most 20 MB.
+- With a normal repository open, private memory is at most 60 MB.

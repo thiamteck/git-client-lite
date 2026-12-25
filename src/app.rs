@@ -217,7 +217,13 @@ impl App {
                 let name = folder.file_name().unwrap_or(folder.as_os_str());
                 item(&name.to_string_lossy(), &display(folder))
             }));
-            this.menu(x, y, items, false, |app, i| if i == 0 { app.pick_folder() } else { app.open_recent(i - 2) });
+            let about = items.len() + 1;
+            items.extend([MenuItem { header: true, ..item("Help", "") }, item("About Git Client Lite", "")]);
+            this.menu(x, y, items, false, move |app, i| match i {
+                0 => app.pick_folder(),
+                i if i == about => spawn(app.clone().about()),
+                i => app.open_recent(i - 2),
+            });
         });
         app
     }
@@ -577,6 +583,32 @@ impl App {
             let reply = reply.clone();
             move |accepted| reply.send(accepted)
         });
+        let size = (window.get_start_width(), window.get_start_height());
+        let accepted = self.modal(&window, size, |window| window.invoke_start(), reply).await;
+        accepted.then(|| window.get_value().to_string())
+    }
+
+    async fn about(self: Rc<Self>) {
+        let window = AboutWindow::new().unwrap();
+        window.set_version(env!("CARGO_PKG_VERSION").into());
+        window.set_license(include_str!("../scintilla-sys/scintilla/License.txt").into());
+        let reply = Reply::new();
+        window.on_done({
+            let reply = reply.clone();
+            move || reply.send(true)
+        });
+        let size = (window.get_start_width(), window.get_start_height());
+        self.modal(&window, size, |window| window.invoke_start(), reply).await;
+    }
+
+    /// Shows a window over the main window, and blocks the main window until the reply.
+    async fn modal<W: ComponentHandle>(
+        &self,
+        window: &W,
+        (width, height): (f32, f32),
+        start: impl Fn(&W),
+        reply: Reply<bool>,
+    ) -> bool {
         window.window().on_close_requested({
             let reply = reply.clone();
             move || {
@@ -584,7 +616,7 @@ impl App {
                 slint::CloseRequestResponse::HideWindow
             }
         });
-        let (main, width, height) = (self.ui.window(), window.get_start_width(), window.get_start_height());
+        let main = self.ui.window();
         let scale = main.scale_factor();
         let (position, outer) = (main.position(), main.size());
         window.window().set_position(PhysicalPosition::new(
@@ -592,7 +624,7 @@ impl App {
             position.y + (outer.height as i32 - (height * scale) as i32) / 2,
         ));
         window.show().unwrap();
-        window.invoke_start();
+        start(window);
         let owner = OWNER.get();
         if let Some(owner) = owner {
             win::enable(owner, false);
@@ -603,7 +635,7 @@ impl App {
             win::enable(owner, true);
         }
         window.hide().unwrap();
-        accepted.then(|| window.get_value().to_string())
+        accepted
     }
 }
 

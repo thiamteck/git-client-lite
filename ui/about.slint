@@ -1,0 +1,49 @@
+import { AboutSlint, ScrollView } from "std-widgets.slint";
+import { Theme, Label, Push } from "theme.slint";
+
+export component AboutWindow inherits Window {
+    in property <string> version;
+    in property <string> license;
+    callback done();
+    title: "About Git Client Lite";
+    background: Theme.background;
+    default-font-family: Theme.font;
+    default-font-size: 13px;
+    out property <length> start-width: 560px;
+    out property <length> start-height: 520px;
+    preferred-width: root.start-width;
+    preferred-height: root.start-height;
+    public function start() {
+        keys.focus();
+    }
+    keys := FocusScope {
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape || event.text == Key.Return) { root.done(); return accept; }
+            reject
+        }
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            Label { text: "Git Client Lite " + root.version; font-size: 16px; }
+            AboutSlint { height: 130px; }
+            Label { text: "The editor uses Scintilla and Lexilla:"; color: Theme.dim; }
+            ScrollView {
+                vertical-stretch: 1;
+                content-width: self.visible-width;
+                content-height: body.preferred-height;
+                body := TextInput {
+                    width: parent.visible-width;
+                    text: root.license;
+                    color: Theme.text;
+                    read-only: true;
+                    single-line: false;
+                    wrap: word-wrap;
+                }
+            }
+            HorizontalLayout {
+                alignment: end;
+                Push { text: "Close"; clicked => { root.done(); } }
+            }
+        }
+    }
+}

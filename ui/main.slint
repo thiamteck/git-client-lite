@@ -2,11 +2,12 @@ import { LineEdit } from "std-widgets.slint";
 import { Theme, Label, Push, Splitter } from "theme.slint";
 import { MenuWindow, MenuItem } from "menu.slint";
 import { DialogWindow } from "dialog.slint";
+import { AboutWindow } from "about.slint";
 import { CommitTab, CommitRow, Check } from "commit.slint";
 import { FilesTab, FileRow } from "files.slint";
 import { LogPanel, BranchRow, LogRow, LogLabel, GraphLine } from "log.slint";
 
-export { MenuWindow, MenuItem, DialogWindow, CommitRow, Check, FileRow, BranchRow, LogRow, LogLabel, GraphLine }
+export { MenuWindow, MenuItem, AboutWindow, DialogWindow, CommitRow, Check, FileRow, BranchRow, LogRow, LogLabel, GraphLine }
 
 export component Main inherits Window {
     in property <string> repo-name;
