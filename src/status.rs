@@ -38,6 +38,8 @@ pub struct Status {
     pub behind: u32,
     pub has_commits: bool,
     pub operation: Operation,
+    /// With `merge.autoStash`, Git hides other changes during a merge, and restores them after it.
+    pub stashed: bool,
     pub entries: Vec<Entry>,
 }
 
@@ -45,6 +47,7 @@ pub fn load(git: &Git) -> Result<Status, GitError> {
     let out = git.run(&["status", "--porcelain=v2", "--branch", "--renames", "-z", "-uall"])?;
     let mut status = parse(&String::from_utf8_lossy(&out));
     status.operation = operation(git);
+    status.stashed = git.git_path("MERGE_AUTOSTASH").exists();
     for entry in &mut status.entries {
         entry.on_disk = entry.kind != Kind::Deleted || git.is_on_disk(&entry.path);
     }
@@ -74,6 +77,7 @@ fn parse(out: &str) -> Status {
         behind: 0,
         has_commits: true,
         operation: Operation::None,
+        stashed: false,
         entries: vec![],
     };
     let mut hash = "";

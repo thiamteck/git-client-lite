@@ -206,7 +206,8 @@ impl App {
         let conflicts = status.entries.iter().filter(|entry| entry.kind == Kind::Conflicted);
         self.drop_solved_merges(&conflicts.map(|entry| entry.path.as_str()).collect::<Vec<_>>());
         let ui = &self.ui;
-        ui.set_banner(banner.into());
+        let stash = " Git stashed your other changes, and restores them after the merge.";
+        ui.set_banner(format!("{banner}{}", if merge && status.stashed { stash } else { "" }).into());
         ui.set_blocked(blocked);
         ui.set_locked(merge);
         ui.set_amend_enabled(status.has_commits && status.operation == Operation::None);

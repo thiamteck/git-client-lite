@@ -172,6 +172,21 @@ fn a_merge_with_conflicts_is_not_an_error() {
 }
 
 #[test]
+fn tells_that_git_stashed_other_changes() {
+    let files = |a| [("a", a), ("x", "x\n")];
+    let repo = TestRepo::merge_of(&files("base\n"), &files("main\n"), &files("side\n"));
+    assert!(!status::load(&repo.git).unwrap().stashed);
+    abort(&repo.git).unwrap();
+    repo.sh(&["config", "merge.autoStash", "true"]);
+    repo.write("x", "local\n");
+    merge(&repo.git, &branch("side", None, false)).unwrap();
+    assert!(status::load(&repo.git).unwrap().stashed);
+    abort(&repo.git).unwrap();
+    assert_eq!(repo.read("x"), "local\n");
+    assert!(!status::load(&repo.git).unwrap().stashed);
+}
+
+#[test]
 fn shows_why_git_refuses_a_merge() {
     let repo = TestRepo::conflict();
     abort(&repo.git).unwrap();

@@ -92,6 +92,9 @@ fn refuses_files_that_it_cannot_write_again() {
     // Two different encodings. A file with only ASCII characters fits to each encoding.
     assert!(notice("\u{FEFF}mine\n".as_bytes(), "订单\n".as_bytes()));
     assert!(!notice("\u{FEFF}mine\n".as_bytes(), b"other\n"));
+    // The editor starts a new line after a single CR, but Git does not.
+    assert!(notice(b"mi\rne\n", b"other\n"));
+    assert!(!notice(b"mine\r\n", b"other\r\n"));
 }
 
 #[test]

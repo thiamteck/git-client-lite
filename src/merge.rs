@@ -120,6 +120,10 @@ pub fn load(git: &Git, path: &str) -> Result<Loaded, GitError> {
     }
 
     let texts = [&*yours.0, &*base.0, &*theirs.0];
+    // The editor starts a new line after a single CR, but Git does not. The line numbers would differ.
+    if texts.iter().any(|text| text.replace("\r\n", "").contains('\r')) {
+        return notice("This file has unusual line ends. Accept one side, or edit it in another program.");
+    }
     // A heading in a text file can look like the marker in the middle. Then all markers must be longer.
     let is_free = |size: &usize| !texts.iter().any(|text| text.lines().any(|line| line == "=".repeat(*size)));
     let size = format!("--marker-size={}", (7..).find(is_free).unwrap());
