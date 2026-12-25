@@ -2,7 +2,8 @@ import { ListView, TextEdit } from "std-widgets.slint";
 import { Theme, Label, Push, Arrow } from "theme.slint";
 
 export enum Check { on, off, mixed }
-export struct CommitRow { group: bool, key: string, name: string, folder: string, kind: int, check: Check, count: int, open: bool }
+/// `group` is true for the two top rows and for a folder.
+export struct CommitRow { group: bool, key: string, name: string, folder: string, kind: int, check: Check, count: int, open: bool, depth: int }
 
 export component CheckMark inherits Rectangle {
     in property <Check> check;
@@ -46,6 +47,7 @@ export component CommitTab inherits Rectangle {
     /// A conflict or a rebase does not allow a commit.
     in property <bool> blocked;
     in property <bool> busy;
+    in property <bool> folder-tree;
     callback toggle(int);
     callback fold(int);
     callback select(int);
@@ -62,6 +64,10 @@ export component CommitTab inherits Rectangle {
         }
     }
 
+    function set-open(open: bool) {
+        if (root.current >= 0 && root.rows[root.current].group && root.rows[root.current].open != open) { root.fold(root.current); }
+    }
+
     VerticalLayout {
         if root.banner != "": Rectangle {
             background: Theme.banner;
@@ -75,6 +81,8 @@ export component CommitTab inherits Rectangle {
             key-pressed(event) => {
                 if (event.text == Key.DownArrow) { root.move(1); return accept; }
                 if (event.text == Key.UpArrow) { root.move(-1); return accept; }
+                if (event.text == Key.RightArrow) { root.set-open(true); return accept; }
+                if (event.text == Key.LeftArrow) { root.set-open(false); return accept; }
                 if (event.text == " " && root.current >= 0) { root.toggle(root.current); return accept; }
                 reject
             }
@@ -99,7 +107,8 @@ export component CommitTab inherits Rectangle {
                         double-clicked => { if (row.group) { root.fold(i); } }
                     }
                     HorizontalLayout {
-                        padding-left: row.group ? 4px : 24px;
+                        // In the tree, a file leaves the space of the arrow empty, so it is in line with the folders beside it.
+                        padding-left: 4px + row.depth * 20px + (root.folder-tree && !row.group ? 20px : 0px);
                         padding-right: 8px;
                         spacing: 4px;
                         if row.group: Rectangle {
@@ -113,7 +122,7 @@ export component CommitTab inherits Rectangle {
                             description: "Include " + row.name;
                             clicked => { root.toggle(i); }
                         }
-                        Label { text: row.name; color: row.group ? Theme.text : Theme.kinds[row.kind]; font-weight: row.group ? 700 : 400; overflow: clip; }
+                        Label { text: row.name; color: row.group ? Theme.text : Theme.kinds[row.kind]; font-weight: row.depth == 0 ? 700 : 400; overflow: clip; }
                         Label { text: row.group ? row.count : row.folder; color: Theme.dim; horizontal-stretch: 1; min-width: 0px; }
                     }
                 }

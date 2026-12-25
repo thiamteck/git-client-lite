@@ -86,7 +86,9 @@ The user can drag the borders between the panels and can hide the Log panel. The
 ### Commit tab
 
 - "Changes" holds tracked files with any difference from `HEAD`. "Unversioned Files" holds untracked files that are not ignored.
-- Each group has a checkbox for the whole group. Each file shows its name, then its folder in gray, with the IntelliJ status colors.
+- Each group has a checkbox for the whole group. Each file shows its name, with the IntelliJ status colors.
+- The files are in a folder tree. The checkbox of a folder is for all files in it. Folders that contain only one other folder share a row with it.
+- The "Tree" button changes to a flat list, which shows the folder in gray after the name. The app remembers the choice. The button also changes the file list in the log panel.
 - New entries in Changes start checked. New entries in Unversioned Files start unchecked. A refresh keeps the user's choices. (call)
 - Git shows a file that was renamed outside Git as one missing file and one unversioned file. If both kinds exist, missing files start unchecked. This prevents a commit that only deletes the old name. (call)
 - A click on a file shows its diff against `HEAD`. An unversioned file opens in the plain view.

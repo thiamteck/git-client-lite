@@ -1,5 +1,5 @@
 use crate::common::TestRepo;
-use git_client_lite::files::{Row, list, rows};
+use git_client_lite::files::{Row, change_rows, list, rows};
 use std::collections::HashSet;
 
 fn paths() -> Vec<String> {
@@ -37,6 +37,26 @@ fn a_filter_opens_the_parents() {
 #[test]
 fn a_filter_ignores_folder_names() {
     assert_eq!(rows(&paths(), &HashSet::new(), "src"), []);
+}
+
+#[test]
+fn changes_as_a_tree() {
+    let paths = ["src/main/java/B.java", "src/main/java/a.java", "docs/x/y.md", "docs/z.md", "top"];
+    let open = change_rows(&paths, true, &|_| false);
+    assert_eq!(names(&open), ["docs", "x", "y.md", "z.md", "src\\main\\java", "a.java", "B.java", "top"]);
+    assert_eq!(open.iter().map(|row| row.depth).collect::<Vec<_>>(), [0, 1, 2, 1, 0, 1, 1, 0]);
+    assert_eq!((open[4].path.as_str(), open[5].path.as_str()), ("src/main/java", "src/main/java/a.java"));
+
+    let closed = change_rows(&paths, true, &|folder| folder == "src/main/java");
+    assert_eq!(names(&closed), ["docs", "x", "y.md", "z.md", "src\\main\\java", "top"]);
+    assert!(closed[4].folder && !closed[4].open);
+}
+
+#[test]
+fn changes_as_a_flat_list_keep_their_order() {
+    let rows = change_rows(&["src/b", "a"], false, &|_| true);
+    assert_eq!(names(&rows), ["b", "a"]);
+    assert!(rows.iter().all(|row| row.depth == 0 && !row.folder));
 }
 
 #[test]

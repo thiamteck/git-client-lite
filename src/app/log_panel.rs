@@ -1,13 +1,15 @@
 //! The branch list, the commit graph, and the details of one commit.
 
-use super::commit_tab::split_path;
+use super::commit_tab::folder_of;
 use super::view::View;
 use super::{App, BranchRow, FileRow, GraphLine, LogLabel, LogRow, MenuItem, Slot, item, model, set_rows, spawn};
 use crate::branches::{self, Branch};
+use crate::files::{self, Row};
 use crate::git::{Git, GitError};
-use crate::log::{self, Commit, Details, GraphRow, LabelKind, Lanes, PAGE, Scope};
+use crate::log::{self, Change, Commit, Details, GraphRow, LabelKind, Lanes, PAGE, Scope};
 use slint::{Model, ModelNotify, ModelRc, ModelTracker, Timer, TimerMode};
 use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -107,6 +109,9 @@ pub struct LogPanel {
     loading: bool,
     /// The commit that the user selected, and its details.
     details: Option<(String, Details)>,
+    /// The visible rows of the changed files, and the closed folders.
+    files: Vec<Row>,
+    closed: HashSet<String>,
     settle: Timer,
 }
 
@@ -121,8 +126,19 @@ impl Default for LogPanel {
             loaded: None,
             loading: false,
             details: None,
+            files: vec![],
+            closed: HashSet::new(),
             settle: Timer::default(),
         }
+    }
+}
+
+impl LogPanel {
+    /// Returns the commit and the changed file of a row. A folder has none.
+    fn change(&self, row: usize) -> Option<(&String, &Details, &Change)> {
+        let row = self.files.get(row).filter(|row| !row.folder)?;
+        let (hash, details) = self.details.as_ref()?;
+        Some((hash, details, details.changes.iter().find(|change| change.path == row.path)?))
     }
 }
 
@@ -154,12 +170,23 @@ impl App {
         let app = self.clone();
         ui.on_commit_file_menu(move |row, x, y| {
             let row = row as usize;
-            let deleted = match &app.log.borrow().details {
-                Some((_, details)) => details.changes.get(row).is_none_or(|change| change.status == 'D'),
-                None => return,
-            };
-            let show = MenuItem { enabled: !deleted, ..item("Show File at This Commit", "") };
+            let status = app.log.borrow().change(row).map(|(_, _, change)| change.status);
+            let Some(status) = status else { return };
+            let show = MenuItem { enabled: status != 'D', ..item("Show File at This Commit", "") };
             app.menu(x, y, vec![show], false, move |app, _| app.view_commit_file(row, true));
+        });
+        let app = self.clone();
+        ui.on_fold_commit_file(move |row, open| {
+            {
+                let mut log = app.log.borrow_mut();
+                let Some(row) = log.files.get(row as usize).filter(|row| row.folder).cloned() else { return };
+                if open {
+                    log.closed.remove(&row.path)
+                } else {
+                    log.closed.insert(row.path)
+                };
+            }
+            app.update_commit_files();
         });
     }
 
@@ -283,40 +310,58 @@ impl App {
     }
 
     fn show_details(&self, details: Option<(String, Details)>) {
-        let (mut files, mut message) = (vec![], String::new());
-        if let Some((hash, details)) = &details {
-            files.extend(details.changes.iter().map(|change| {
-                let (name, detail) = split_path(&change.path);
-                FileRow {
-                    depth: 0,
-                    name: name.into(),
-                    detail: detail.into(),
-                    folder: false,
-                    open: false,
-                    kind: match change.status {
-                        'A' => 1,
-                        'D' => 2,
-                        _ => 0,
-                    },
-                }
-            }));
-            message = format!("{}\n\n{hash}\n{}\n{}", details.message, details.author, details.date);
+        let message = details
+            .as_ref()
+            .map(|(hash, details)| format!("{}\n\n{hash}\n{}\n{}", details.message, details.author, details.date));
+        self.ui.set_commit_message(message.unwrap_or_default().into());
+        {
+            let mut log = self.log.borrow_mut();
+            log.details = details;
+            log.closed.clear();
+            log.files.clear();
         }
-        set_rows(&self.ui.get_commit_files(), files);
-        self.ui.set_current_commit_file(-1);
-        self.ui.set_commit_message(message.into());
-        self.log.borrow_mut().details = details;
+        self.update_commit_files();
+    }
+
+    pub fn update_commit_files(&self) {
+        let mut log = self.log.borrow_mut();
+        let changes = log.details.as_ref().map_or(&[][..], |(_, details)| &details.changes);
+        let kinds: HashMap<&str, i32> = changes
+            .iter()
+            .map(|change| {
+                let kind = match change.status {
+                    'A' => 1,
+                    'D' => 2,
+                    _ => 0,
+                };
+                (change.path.as_str(), kind)
+            })
+            .collect();
+        let paths: Vec<&str> = changes.iter().map(|change| change.path.as_str()).collect();
+        let tree = self.ui.get_folder_tree();
+        let rows = files::change_rows(&paths, tree, &|folder| log.closed.contains(folder));
+        let shown = rows.iter().map(|row| FileRow {
+            depth: row.depth as i32,
+            name: row.name.as_str().into(),
+            detail: if tree { "".into() } else { folder_of(&row.path).into() },
+            folder: row.folder,
+            open: row.open,
+            kind: kinds.get(row.path.as_str()).copied().unwrap_or(0),
+        });
+        // Keep the selection on the same file.
+        let current = log.files.get(self.ui.get_current_commit_file() as usize);
+        let current = current.and_then(|old| rows.iter().position(|row| row.path == old.path));
+        self.ui.set_current_commit_file(current.map_or(-1, |row| row as i32));
+        set_rows(&self.ui.get_commit_files(), shown.collect());
+        log.files = rows;
     }
 
     fn view_commit_file(self: &Rc<Self>, row: usize, as_file: bool) {
-        let view = match &self.log.borrow().details {
-            Some((hash, details)) => details.changes.get(row).map(|change| View::Commit {
-                hash: hash.clone(),
-                parent: details.parent.clone(),
-                change: change.clone(),
-            }),
-            None => None,
-        };
+        let view = self.log.borrow().change(row).map(|(hash, details, change)| View::Commit {
+            hash: hash.clone(),
+            parent: details.parent.clone(),
+            change: change.clone(),
+        });
         if let Some(view) = view {
             self.open_view(view, as_file);
         }

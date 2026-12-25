@@ -64,6 +64,7 @@ export component LogPanel inherits HorizontalLayout {
     callback near-end();
     callback select-file <=> files-list.select;
     callback file-menu <=> files-list.context;
+    callback fold-file <=> files-list.fold;
     property <length> branches-width: 200px;
     property <length> details-width: 360px;
 

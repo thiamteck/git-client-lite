@@ -184,6 +184,7 @@ impl App {
         ui.set_left_width(state.left_width);
         ui.set_log_height(state.log_height);
         ui.set_log_open(state.log_open);
+        ui.set_folder_tree(state.folder_tree);
         drop(state);
         app.show_recent();
         ui.set_changes(model(vec![]));
@@ -197,6 +198,10 @@ impl App {
         ui.on_next_change(app.handler(|app| app.editor_key(EditorKey::NextChange)));
         ui.on_previous_change(app.handler(|app| app.editor_key(EditorKey::PreviousChange)));
         ui.on_view_changed(app.handler(App::load_view));
+        ui.on_folder_tree_changed(app.handler(|app| {
+            app.update_commit_rows();
+            app.update_commit_files();
+        }));
         let this = app.clone();
         ui.on_find(move |text, forward| {
             this.editor.borrow().as_ref().is_some_and(|editor| editor.find(&text, forward))
@@ -285,6 +290,7 @@ impl App {
         state.left_width = ui.get_left_width();
         state.log_height = ui.get_log_height();
         state.log_open = ui.get_log_open();
+        state.folder_tree = ui.get_folder_tree();
         state::save(&state);
     }
 

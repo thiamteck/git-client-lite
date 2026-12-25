@@ -10,8 +10,10 @@ fn keeps_all_values() {
         left_width: 200.0,
         log_height: 150.0,
         log_open: false,
+        folder_tree: false,
     };
     assert_eq!(parse(&format(&state)), state);
+    assert!(State::default().folder_tree);
 }
 
 #[test]

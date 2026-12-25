@@ -16,6 +16,10 @@ Do these tests with the release build before each release. Use throwaway reposit
 
 - Commit some of the changed files. The other files stay changed.
 - Commit an unversioned file, a renamed file, and a deleted file.
+- Clear the checkbox of a folder, and commit. The files in that folder stay changed.
+- Close and open a folder with a click on its arrow, and with the Left and Right keys.
+- Use the "Tree" button. The Commit tab and the files of a commit in the log change to a flat list. The choice stays after a restart.
+- Type a message, open another repository, and return. The message is still there.
 - Commit with a hook that fails. The Git output appears, and the message stays.
 - Select Amend, and clear it. The typed text returns.
 - Amend a pushed commit. The app asks first.

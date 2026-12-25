@@ -3,6 +3,7 @@
 use super::{App, Check, CommitRow, MenuItem, Slot, item, spawn};
 use crate::branches;
 use crate::commit;
+use crate::files;
 use crate::git::GitError;
 use crate::status::{self, Entry, Kind, Operation, Status};
 use std::collections::{HashMap, HashSet};
@@ -23,14 +24,24 @@ pub fn color(kind: &Kind) -> i32 {
     }
 }
 
-/// Splits a Git path into the file name and its folder.
-pub fn split_path(path: &str) -> (&str, String) {
-    let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
-    (name, folder.replace('/', "\\"))
+/// Returns the folder of a Git path, as Windows shows it.
+pub fn folder_of(path: &str) -> String {
+    path.rsplit_once('/').map_or("", |(folder, _)| folder).replace('/', "\\")
 }
 
-/// Builds the visible rows. `closed` has the names of the closed groups.
-pub fn commit_rows(status: &Status, checks: &HashMap<String, bool>, closed: &HashSet<String>) -> Vec<CommitRow> {
+/// Tells if a file is in the group or folder with this key, such as `Changes` or `Changes/src/ui`.
+fn in_group(key: &str, entry: &Entry) -> bool {
+    let group = if entry.kind == Kind::Unversioned { UNVERSIONED } else { CHANGES };
+    format!("{group}/{}", entry.path).strip_prefix(key).is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Builds the visible rows. `closed` has the keys of the closed groups and folders.
+pub fn commit_rows(
+    status: &Status,
+    checks: &HashMap<String, bool>,
+    closed: &HashSet<String>,
+    tree: bool,
+) -> Vec<CommitRow> {
     let checked = |entry: &Entry| checks.get(&status::key(entry)) == Some(&true);
     let (unversioned, mut changes): (Vec<&Entry>, Vec<&Entry>) =
         status.entries.iter().partition(|entry| entry.kind == Kind::Unversioned);
@@ -40,32 +51,54 @@ pub fn commit_rows(status: &Status, checks: &HashMap<String, bool>, closed: &Has
         if entries.is_empty() {
             continue;
         }
-        let open = !closed.contains(name);
-        rows.push(CommitRow {
+        // The number of checked files and of all files, for each folder. The empty path is the group.
+        let mut counts: HashMap<&str, (usize, usize)> = HashMap::new();
+        for entry in &entries {
+            let folders = entry.path.match_indices('/').map(|(end, _)| &entry.path[..end]);
+            for folder in folders.chain([""]) {
+                let count = counts.entry(folder).or_default();
+                count.0 += checked(entry) as usize;
+                count.1 += 1;
+            }
+        }
+        let group = |key: String, name: &str, path: &str, depth: usize, open: bool| CommitRow {
             group: true,
-            key: name.into(),
+            key: key.into(),
             name: name.into(),
             folder: "".into(),
             kind: 0,
-            check: match entries.iter().filter(|entry| checked(entry)).count() {
-                0 => Check::Off,
-                count if count == entries.len() => Check::On,
+            check: match counts[path] {
+                (0, _) => Check::Off,
+                (checked, all) if checked == all => Check::On,
                 _ => Check::Mixed,
             },
-            count: entries.len() as i32,
+            count: counts[path].1 as i32,
             open,
-        });
-        for entry in entries.into_iter().filter(|_| open) {
-            let (name, folder) = split_path(&entry.path);
+            depth: depth as i32,
+        };
+        let open = !closed.contains(name);
+        rows.push(group(name.into(), name, "", 0, open));
+        if !open {
+            continue;
+        }
+        let by_path: HashMap<&str, &Entry> = entries.iter().map(|entry| (entry.path.as_str(), *entry)).collect();
+        let paths: Vec<&str> = entries.iter().map(|entry| entry.path.as_str()).collect();
+        for row in files::change_rows(&paths, tree, &|folder| closed.contains(&format!("{name}/{folder}"))) {
+            if row.folder {
+                rows.push(group(format!("{name}/{}", row.path), &row.name, &row.path, row.depth + 1, row.open));
+                continue;
+            }
+            let entry = by_path[row.path.as_str()];
             rows.push(CommitRow {
                 group: false,
                 key: status::key(entry).into(),
-                name: name.into(),
-                folder: folder.into(),
+                name: row.name.into(),
+                folder: if tree { "".into() } else { folder_of(&row.path).into() },
                 kind: color(&entry.kind),
                 check: if checked(entry) { Check::On } else { Check::Off },
                 count: 0,
                 open: false,
+                depth: row.depth as i32 + 1,
             });
         }
     }
@@ -187,9 +220,9 @@ impl App {
         self.update_commit_rows();
     }
 
-    fn update_commit_rows(&self) {
+    pub fn update_commit_rows(&self) {
         let mut tab = self.commit.borrow_mut();
-        let rows = commit_rows(&tab.status, &tab.active_checks(), &tab.closed);
+        let rows = commit_rows(&tab.status, &tab.active_checks(), &tab.closed, self.ui.get_folder_tree());
         self.ui.set_has_checked(tab.has_content());
         if rows == tab.rows {
             return;
@@ -212,13 +245,8 @@ impl App {
             let Some(row) = tab.rows.get(row).cloned() else { return };
             let on = row.check != Check::On;
             if row.group {
-                let keys: Vec<String> = tab
-                    .status
-                    .entries
-                    .iter()
-                    .filter(|entry| (entry.kind == Kind::Unversioned) == (row.key == UNVERSIONED))
-                    .map(status::key)
-                    .collect();
+                let entries = tab.status.entries.iter();
+                let keys: Vec<String> = entries.filter(|entry| in_group(&row.key, entry)).map(status::key).collect();
                 tab.checks.extend(keys.into_iter().map(|key| (key, on)));
             } else {
                 tab.checks.insert(row.key.to_string(), on);
@@ -344,7 +372,13 @@ mod tests {
     fn rows(entries: Vec<Entry>, off: &[&str], closed: &[&str]) -> Vec<CommitRow> {
         let checks = entries.iter().map(|e| (status::key(e), !off.contains(&e.path.as_str()))).collect();
         let status = Status { entries, ..Status::default() };
-        commit_rows(&status, &checks, &closed.iter().map(|name| name.to_string()).collect())
+        commit_rows(&status, &checks, &closed.iter().map(|name| name.to_string()).collect(), false)
+    }
+
+    fn tree(entries: Vec<Entry>, off: &[&str], closed: &[&str]) -> Vec<CommitRow> {
+        let checks = entries.iter().map(|e| (status::key(e), !off.contains(&e.path.as_str()))).collect();
+        let status = Status { entries, ..Status::default() };
+        commit_rows(&status, &checks, &closed.iter().map(|name| name.to_string()).collect(), true)
     }
 
     fn names(rows: &[CommitRow]) -> Vec<&str> {
@@ -394,5 +428,33 @@ mod tests {
     fn conflicted_files_come_first() {
         let rows = rows(vec![entry("a", Kind::Modified), entry("z", Kind::Conflicted)], &[], &[]);
         assert_eq!(names(&rows), [CHANGES, "z", "a"]);
+    }
+
+    #[test]
+    fn a_folder_has_the_checks_and_the_count_of_its_files() {
+        let entries = vec![
+            entry("src/a", Kind::Modified),
+            entry("src/ui/b", Kind::Modified),
+            entry("docs/c", Kind::Modified),
+            entry("src/new", Kind::Unversioned),
+        ];
+        let rows = tree(entries.clone(), &["src/ui/b", "src/new"], &[]);
+        assert_eq!(names(&rows), [CHANGES, "docs", "c", "src", "ui", "b", "a", UNVERSIONED, "src", "new"]);
+        assert_eq!(rows.iter().map(|row| row.depth).collect::<Vec<_>>(), [0, 1, 2, 1, 2, 3, 2, 0, 1, 2]);
+        assert_eq!([rows[1].check, rows[3].check, rows[4].check], [Check::On, Check::Mixed, Check::Off]);
+        assert_eq!([rows[3].count, rows[8].count], [2, 1]);
+        assert_eq!(rows[6].folder, "");
+
+        // The same folder in the other group stays open.
+        let rows = tree(entries, &[], &["Changes/src"]);
+        assert_eq!(names(&rows), [CHANGES, "docs", "c", "src", UNVERSIONED, "src", "new"]);
+    }
+
+    #[test]
+    fn a_group_key_contains_only_its_own_files() {
+        let changed = entry("src/ui/a", Kind::Modified);
+        assert!(["Changes", "Changes/src", "Changes/src/ui"].iter().all(|key| in_group(key, &changed)));
+        assert!(["Changes/sr", "Changes/src/u", "Unversioned Files/src"].iter().all(|key| !in_group(key, &changed)));
+        assert!(in_group("Unversioned Files/src", &entry("src/new", Kind::Unversioned)));
     }
 }

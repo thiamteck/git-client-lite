@@ -48,6 +48,8 @@ export component Main inherits Window {
     in-out property <length> left-width: 340px;
     in-out property <length> log-height: 220px;
     in-out property <bool> log-open: true;
+    /// The lists of changed files show folders, and not a flat list.
+    in-out property <bool> folder-tree: true;
     out property <length> area-x: area.absolute-position.x;
     out property <length> area-y: area.absolute-position.y;
     out property <length> area-width: area.width;
@@ -73,6 +75,8 @@ export component Main inherits Window {
     callback log-near-end <=> log-panel.near-end;
     callback select-commit-file <=> log-panel.select-file;
     callback commit-file-menu <=> log-panel.file-menu;
+    callback fold-commit-file <=> log-panel.fold-file;
+    callback folder-tree-changed();
     callback branch-menu(length, length);
     callback fetch();
     callback pull();
@@ -182,13 +186,19 @@ export component Main inherits Window {
                             HorizontalLayout {
                                 padding: 4px;
                                 spacing: 4px;
-                                alignment: start;
                                 Push { text: "Commit"; selected: root.tab == 0; clicked => { root.tab = 0; } }
                                 Push { text: "Files"; selected: root.tab == 1; clicked => { root.tab = 1; } }
+                                Rectangle { horizontal-stretch: 1; }
+                                if root.tab == 0: Push {
+                                    text: "Tree";
+                                    description: "Folder Tree";
+                                    selected: root.folder-tree;
+                                    clicked => { root.folder-tree = !root.folder-tree; root.folder-tree-changed(); }
+                                }
                             }
                             Rectangle {
                                 vertical-stretch: 1;
-                                commit-tab := CommitTab { visible: root.tab == 0; busy: root.busy != ""; }
+                                commit-tab := CommitTab { visible: root.tab == 0; busy: root.busy != ""; folder-tree: root.folder-tree; }
                                 files-tab := FilesTab { visible: root.tab == 1; }
                             }
                         }
