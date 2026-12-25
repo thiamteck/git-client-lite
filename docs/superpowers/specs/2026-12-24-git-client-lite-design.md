@@ -212,7 +212,7 @@ One Rust program that runs the installed `git`. It has no Git library.
 - Scoop: a manifest in a `bucket` folder of this repository, with `checkver` and `autoupdate`. It follows the Rebased manifest: `.reg` files, and a note that shows the command to add the right-click entry. A request to the Extras bucket can come later.
 - winget: a manifest of type `inno`, sent to `microsoft/winget-pkgs`.
 - Without a code signing certificate, Windows can show a SmartScreen warning for the installer.
-- Scoop and winget need public download addresses. Before stage 2, the owner decides where the public repository is and which license the app has.
+- Scoop and winget need public download addresses. The owner chose the public repository `github.com/thiamteck/git-client-lite` and the MIT license.
 - Slint is used under its royalty-free license, which requires the Slint credit in an About window. The Scintilla license notice ships with the app.
 
 ## Stages
