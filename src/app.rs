@@ -284,6 +284,11 @@ impl App {
         state::save(&state);
     }
 
+    /// The open repository. An action compares it after a question, because another repository can be open then.
+    fn root(&self) -> Option<PathBuf> {
+        self.git.borrow().as_ref().map(|git| git.root().to_path_buf())
+    }
+
     /// Reads from the repository on a worker thread. Returns nothing if a newer read or repository replaced this one.
     async fn read<T: Send + 'static>(&self, slot: Slot, job: impl FnOnce(&Git) -> T + Send + 'static) -> Option<T> {
         let git = self.git.borrow().clone()?;
@@ -342,6 +347,7 @@ impl App {
                         "Git {version} is too old. This app needs Git 2.34 or later: https://git-scm.com/download/win"
                     ),
                     OpenError::NotARepository(folder) => format!("{} is not in a Git repository.", display(&folder)),
+                    OpenError::Refused(output) => format!("Git cannot open {}.\n\n{output}", display(folder)),
                 };
                 if self.git.borrow().is_some() {
                     self.error("The folder did not open", &text).await;
@@ -351,6 +357,12 @@ impl App {
                 return;
             }
         };
+        // A running action must end in the repository where it started.
+        if self.writing.borrow().is_some() {
+            let text = "A Git command still runs. Open the folder after it ends.";
+            return self.error("The folder did not open", text).await;
+        }
+        self.close_menu();
         let root = git.root().to_path_buf();
         for read in &self.reads {
             read.set(read.get() + 1);

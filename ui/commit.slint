@@ -39,7 +39,7 @@ export component CommitTab inherits Rectangle {
     in property <string> banner;
     in-out property <bool> amend;
     in property <bool> amend-enabled;
-    /// At least one file is checked.
+    /// At least one file is checked, or a merge is in progress.
     in property <bool> has-checked;
     /// A merge has no choice of files.
     in property <bool> locked;

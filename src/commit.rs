@@ -4,11 +4,11 @@ use std::fs;
 
 /// Commits the content on disk of `entries`. All other staged files stay staged.
 pub fn commit(git: &Git, entries: &[Entry], message: &str, amend: bool) -> Result<(), GitError> {
-    // `git commit --only` finds these paths on disk and then sees no change:
-    // a rename that changes only upper or lower case, and a file removed only from the index.
+    // `git commit --only` adds a removed path again if it finds it on disk. This can be an ignored file,
+    // a new file at the old path of a rename, or a rename that changes only upper or lower case.
     let special = entries.iter().any(|entry| match &entry.kind {
-        Kind::Renamed { from } => from.to_lowercase() == entry.path.to_lowercase(),
-        Kind::Deleted => entry.on_disk,
+        Kind::Renamed { from } => git.is_on_disk(from),
+        Kind::Deleted => git.is_on_disk(&entry.path),
         _ => false,
     });
     if special {
@@ -104,6 +104,11 @@ pub fn revert(git: &Git, entry: &Entry) -> Result<(), GitError> {
     let restore = ["restore", "--source=HEAD", "--staged", "--worktree"];
     match &entry.kind {
         Kind::Added => git.run_paths(&["reset", "--quiet"], &[&entry.path]),
+        // The old path of a case-only rename is the file itself.
+        Kind::Renamed { from } if from.to_lowercase() != entry.path.to_lowercase() && git.is_on_disk(from) => {
+            let output = format!("{from} exists again. A revert of the rename would overwrite it.");
+            Err(GitError { command: "git restore".into(), output })
+        }
         Kind::Renamed { from } => {
             git.run_paths(&["reset", "--quiet"], &[from, &entry.path])?;
             git.run_paths(&restore, &[from])

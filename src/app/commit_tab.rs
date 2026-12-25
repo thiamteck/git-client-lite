@@ -98,6 +98,11 @@ impl CommitTab {
         self.status.entries.iter().find(|entry| status::key(entry) == row.key.as_str())
     }
 
+    /// Tells if there is something to commit. A merge can keep all files as they are.
+    fn has_content(&self) -> bool {
+        self.status.operation == Operation::Merge || !self.checked().is_empty()
+    }
+
     fn checked(&self) -> Vec<Entry> {
         let checks = self.active_checks();
         self.status.entries.iter().filter(|entry| checks[&status::key(entry)]).cloned().collect()
@@ -185,7 +190,7 @@ impl App {
     fn update_commit_rows(&self) {
         let mut tab = self.commit.borrow_mut();
         let rows = commit_rows(&tab.status, &tab.active_checks(), &tab.closed);
-        self.ui.set_has_checked(!tab.checked().is_empty());
+        self.ui.set_has_checked(tab.has_content());
         if rows == tab.rows {
             return;
         }
@@ -245,11 +250,17 @@ impl App {
             (tab.checked(), tab.status.operation == Operation::Merge)
         };
         let (message, amend) = (self.ui.get_message().to_string(), self.ui.get_amend());
-        if amend && self.read(Slot::Message, commit::head_is_pushed).await == Some(true) {
+        let root = self.root();
+        if amend {
+            // Without an answer, do not amend.
+            let Some(pushed) = self.read(Slot::Message, commit::head_is_pushed).await else { return };
             let text = "The last commit is already on the remote branch. If you amend it, a normal push fails.";
-            if !self.ask("Amend a pushed commit?", text, "Amend Anyway").await {
+            if pushed && !self.ask("Amend a pushed commit?", text, "Amend Anyway").await {
                 return;
             }
+        }
+        if self.root() != root {
+            return;
         }
         let job = move |git: &_, _: &_| -> Result<(), GitError> {
             if merge { commit::commit_merge(git, &message) } else { commit::commit(git, &entries, &message, amend) }
@@ -290,18 +301,23 @@ impl App {
             Kind::Added => format!("{} becomes unversioned. The file stays on disk.", entry.path),
             _ => format!("{}\n\nThis discards all changes in the file. You cannot undo it.", entry.path),
         };
-        if self.ask("Revert the changes?", &text, "Revert").await {
+        let root = self.root();
+        if self.ask("Revert the changes?", &text, "Revert").await && self.root() == root {
             self.write("Revert", move |git, _| commit::revert(git, &entry)).await;
         }
     }
 
     async fn mark_resolved(self: Rc<Self>, path: String) {
-        let file = path.clone();
+        let (file, root) = (path.clone(), self.root());
         let markers = self.read(Slot::Message, move |git| {
             std::fs::read(git.root().join(file)).is_ok_and(|content| commit::has_conflict_markers(&content))
         });
         let text = format!("{path}\n\nThe file still has conflict markers.");
-        if markers.await == Some(true) && !self.ask("Mark as resolved?", &text, "Mark as Resolved").await {
+        let Some(markers) = markers.await else { return };
+        if markers && !self.ask("Mark as resolved?", &text, "Mark as Resolved").await {
+            return;
+        }
+        if self.root() != root {
             return;
         }
         self.write("Mark as Resolved", move |git, _| commit::mark_resolved(git, &path)).await;
@@ -324,6 +340,14 @@ mod tests {
 
     fn names(rows: &[CommitRow]) -> Vec<&str> {
         rows.iter().map(|row| row.name.as_str()).collect()
+    }
+
+    #[test]
+    fn a_resolved_merge_needs_no_changed_file() {
+        let mut tab = CommitTab::default();
+        assert!(!tab.has_content());
+        tab.status.operation = Operation::Merge;
+        assert!(tab.has_content());
     }
 
     #[test]

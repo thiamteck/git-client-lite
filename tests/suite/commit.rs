@@ -248,3 +248,75 @@ fn pushed_state() {
     repo.commit_all("local");
     assert!(!head_is_pushed(&repo.git));
 }
+
+/// A file that Git no longer tracks, but that stays on disk and is ignored.
+#[test]
+fn stops_tracking_an_ignored_file() {
+    let repo = three_files();
+    repo.write(".gitignore", "b\n");
+    repo.commit_all("ignore");
+    repo.sh(&["rm", "-q", "--cached", "b"]);
+    repo.write("b", "secret\n");
+    commit_paths(&repo.git, &["b"], false).unwrap();
+    assert_eq!(last_commit(&repo), "D\tb");
+    assert_eq!(repo.read("b"), "secret\n");
+}
+
+#[test]
+fn a_rename_does_not_commit_a_new_file_at_the_old_path() {
+    let repo = three_files();
+    repo.write("old", "a longer text\nfor the rename\n");
+    repo.commit_all("old");
+    repo.sh(&["mv", "old", "new"]);
+    repo.write("old", "another file\n");
+    commit_paths(&repo.git, &["new"], false).unwrap();
+    assert_eq!(last_commit(&repo), "R100\told\tnew");
+    assert_eq!(status_text(&repo), "?? old");
+    assert_eq!(repo.read("old"), "another file\n");
+}
+
+#[test]
+fn case_only_rename_with_other_content() {
+    let repo = three_files();
+    repo.write("Foo.txt", "a longer text\nfor the rename\n");
+    repo.commit_all("foo");
+    repo.sh(&["mv", "Foo.txt", "foo.txt"]);
+    repo.write("foo.txt", "nothing in common\n");
+    repo.sh(&["add", "foo.txt"]);
+    commit_paths(&repo.git, &["Foo.txt", "foo.txt"], false).unwrap();
+    assert_eq!(last_commit(&repo), "D\tFoo.txt\nA\tfoo.txt");
+    assert_eq!(status_text(&repo), "");
+}
+
+#[test]
+fn a_folder_replaces_a_file() {
+    let repo = three_files();
+    repo.delete("a");
+    repo.write("a/inside", "x");
+    commit_paths(&repo.git, &["a", "a/inside"], false).unwrap();
+    assert_eq!(last_commit(&repo), "D\ta\nA\ta/inside");
+    assert_eq!(status_text(&repo), "");
+}
+
+#[test]
+fn revert_of_a_rename_keeps_a_new_file_at_the_old_path() {
+    let repo = three_files();
+    repo.write("old", "a longer text\nfor the rename\n");
+    repo.commit_all("old");
+    repo.sh(&["mv", "old", "new"]);
+    repo.write("old", "another file\n");
+    let entries = status::load(&repo.git).unwrap().entries;
+    let rename = entries.iter().find(|entry| entry.path == "new").unwrap();
+    let error = revert(&repo.git, rename).unwrap_err();
+    assert!(error.output.contains("old"), "{error:?}");
+    assert_eq!(repo.read("old"), "another file\n");
+}
+
+#[test]
+fn reverts_a_case_only_rename() {
+    let repo = three_files();
+    case_only_rename(&repo);
+    let entries = status::load(&repo.git).unwrap().entries;
+    revert(&repo.git, entries.iter().find(|entry| entry.path == "foo.txt").unwrap()).unwrap();
+    assert_eq!(status_text(&repo), "M  s");
+}

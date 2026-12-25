@@ -142,7 +142,7 @@ Tests passed for both cases. If the commit fails, the real index does not change
 - The branch menu lists local and remote branches. A click switches with `git switch`. A remote branch creates a local tracking branch, or switches to the existing one.
 - The branch menu has "New Branch", which runs `git switch -c <name>` from the current commit. Delete and rename are not in the first version. (call)
 - Fetch runs `git fetch --all --prune`. (call)
-- Pull runs `git pull --ff-only`, because the first version has no merge screen. If the branches diverged, the app says so. (call)
+- Pull runs `git fetch`, and then `git merge --ff-only`, because the first version has no merge screen. Cancel stops only the fetch. If the branches diverged, the app says so. (call)
 - Push runs `git push`. If the branch has no upstream, it runs `git push -u <remote> HEAD`. The app never uses a force push. (call)
 
 ### Refresh

@@ -1,5 +1,5 @@
 use crate::git::{Git, GitError};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
@@ -45,6 +45,9 @@ pub fn load(git: &Git) -> Result<Status, GitError> {
     let out = git.run(&["status", "--porcelain=v2", "--branch", "--renames", "-z", "-uall"])?;
     let mut status = parse(&String::from_utf8_lossy(&out));
     status.operation = operation(git);
+    for entry in &mut status.entries {
+        entry.on_disk = entry.kind != Kind::Deleted || git.is_on_disk(&entry.path);
+    }
     Ok(status)
 }
 
@@ -118,11 +121,6 @@ fn parse(out: &str) -> Status {
     }
     if status.detached {
         status.head = hash.get(..7).unwrap_or(hash).to_string();
-    }
-    let unversioned: HashSet<String> =
-        status.entries.iter().filter(|e| e.kind == Kind::Unversioned).map(|e| e.path.clone()).collect();
-    for entry in &mut status.entries {
-        entry.on_disk = entry.kind != Kind::Deleted || unversioned.contains(&entry.path);
     }
     status
 }

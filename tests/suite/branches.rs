@@ -129,3 +129,27 @@ fn pull_fast_forward_and_diverged() {
     assert!(pull(&repo.git, &Cancel::default()).is_err());
     assert_eq!(repo.sh(&["rev-parse", "HEAD"]), head);
 }
+
+#[test]
+fn cancel_does_not_stop_a_pull_that_writes_files() {
+    let (_dir, bare, repo) = remote();
+    let other = TestRepo::clone_of(&bare);
+    other.write(".gitattributes", "*.slow filter=slow\n");
+    other.write("x.slow", "x");
+    other.commit_all("slow");
+    push(&other.git, &Cancel::default()).unwrap();
+    repo.sh(&["config", "filter.slow.smudge", "touch .git/started; sleep 2; cat"]);
+    let (cancel, started) = (Cancel::default(), repo.git.root().join(".git/started"));
+    let stop = cancel.clone();
+    let thread = std::thread::spawn(move || {
+        while !started.exists() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        stop.cancel();
+    });
+    let result = pull(&repo.git, &cancel);
+    thread.join().unwrap();
+    assert!(!repo.git.git_path("index.lock").exists());
+    assert_eq!(repo.sh(&["status", "--porcelain"]), "");
+    result.unwrap();
+}

@@ -158,3 +158,14 @@ fn a_choice_of_the_user_stays() {
     assert_eq!(checks(&old, &entries), HashMap::from([("m".into(), false), ("u?".into(), true)]));
     assert_eq!(key(&entries[1]), "u?");
 }
+
+#[test]
+fn a_removed_file_that_is_ignored_is_still_on_disk() {
+    let repo = TestRepo::new();
+    repo.write("b.txt", "b");
+    repo.write(".gitignore", "b.txt\n");
+    repo.sh(&["add", "-f", "b.txt"]);
+    repo.commit_all("one");
+    repo.sh(&["rm", "-q", "--cached", "b.txt"]);
+    assert_eq!(status(&repo).entries, [Entry { path: "b.txt".into(), kind: Kind::Deleted, on_disk: true }]);
+}

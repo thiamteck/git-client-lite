@@ -35,6 +35,8 @@ pub enum OpenError {
     GitMissing,
     GitTooOld(String),
     NotARepository(PathBuf),
+    /// Git found a repository but does not open it. This is the output of Git.
+    Refused(String),
 }
 
 /// The output of a command that the user canceled.
@@ -77,15 +79,25 @@ impl Git {
         let version = version.map_err(|_| OpenError::GitMissing)?;
         check_version(&String::from_utf8_lossy(&version.stdout))?;
         let git = Git { root: folder.to_path_buf(), folder: PathBuf::new(), env: vec![] };
-        let paths = git.text(&["rev-parse", "--show-toplevel", "--absolute-git-dir"]).unwrap_or_default();
-        match paths.split_once('\n') {
-            Some((root, folder)) => Ok(Git { root: root.into(), folder: folder.into(), env: vec![] }),
-            None => Err(OpenError::NotARepository(folder.to_path_buf())),
+        match git.text(&["rev-parse", "--show-toplevel", "--absolute-git-dir"]) {
+            Ok(paths) => {
+                let (root, folder) = paths.split_once('\n').unwrap_or((&paths, ""));
+                Ok(Git { root: root.into(), folder: folder.into(), env: vec![] })
+            }
+            Err(error) if folder.is_dir() && !error.output.contains("not a git repository") => {
+                Err(OpenError::Refused(error.output))
+            }
+            Err(_) => Err(OpenError::NotARepository(folder.to_path_buf())),
         }
     }
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// Tells if a file, a folder, or a link exists at this Git path.
+    pub fn is_on_disk(&self, path: &str) -> bool {
+        self.root.join(path).symlink_metadata().is_ok()
     }
 
     pub fn run(&self, args: &[&str]) -> Result<Vec<u8>, GitError> {

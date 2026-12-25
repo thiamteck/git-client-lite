@@ -77,3 +77,11 @@ fn cancel_stops_a_running_command() {
     assert_eq!(error.output, "Canceled");
     assert!(start.elapsed().as_secs() < 10);
 }
+
+#[test]
+fn a_repository_that_git_refuses_has_the_git_output() {
+    let repo = TestRepo::new();
+    repo.write(".git/config", "[core]\nrepositoryformatversion = 99\n");
+    let Err(OpenError::Refused(output)) = Git::open(repo.git.root()) else { panic!("no error") };
+    assert!(output.contains("99"), "{output}");
+}

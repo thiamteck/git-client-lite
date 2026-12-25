@@ -61,8 +61,12 @@ pub fn fetch(git: &Git, cancel: &Cancel) -> Result<(), GitError> {
 }
 
 /// Pulls only if no merge is necessary, because the app has no merge screen yet.
+/// Only the fetch can stop. A stop while Git writes files breaks the working tree, so this does not use `git pull`.
 pub fn pull(git: &Git, cancel: &Cancel) -> Result<(), GitError> {
-    run_remote(git, &["pull", "--no-rebase", "--ff-only"], cancel)
+    git.run(&["rev-parse", "--verify", "--quiet", "@{upstream}"])
+        .map_err(|_| GitError { command: "git pull".into(), output: "This branch has no upstream branch.".into() })?;
+    run_remote(git, &["fetch"], cancel)?;
+    git.run(&["merge", "--quiet", "--ff-only", "@{upstream}"]).map(drop)
 }
 
 pub fn push(git: &Git, cancel: &Cancel) -> Result<(), GitError> {

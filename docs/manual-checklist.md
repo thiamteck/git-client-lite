@@ -22,7 +22,11 @@ Do these tests with the release build before each release. Use throwaway reposit
 - Revert a file. The app asks first.
 - Press Ctrl+Enter in the message box. It commits.
 - Use "Commit and Push".
+- Add a tracked file to `.gitignore`, run `git rm --cached` for it, and commit. Git deletes it from the repository, and it stays on disk.
+- Rename a file with `git mv`, and create a new file at the old path. The commit has only the rename. Revert does not change the new file.
+- Open another repository while a slow hook runs. The app refuses.
 - Open a merge with a conflict. The banner appears, and Commit is off until each file is resolved.
+- Resolve a merge so that no file changes. Commit is on.
 
 ## Files and diff
 

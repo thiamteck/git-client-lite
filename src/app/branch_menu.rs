@@ -67,10 +67,14 @@ impl App {
     }
 
     async fn new_branch(self: Rc<Self>) {
+        let root = self.root();
         let (mut name, mut error) = (String::new(), String::new());
         while let Some(input) =
             self.dialog("New Branch", "The branch starts at the current commit.", "Create", Some((&name, &error))).await
         {
+            if self.root() != root {
+                return;
+            }
             name = input.trim().to_string();
             let branch = name.clone();
             match self.run_write("New Branch", move |git, _| branches::create(git, &branch)).await {
