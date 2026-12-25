@@ -28,7 +28,7 @@ scoop bucket add git-client-lite https://github.com/thiamteck/git-client-lite
 scoop install git-client-lite/git-client-lite
 ```
 
-After the install, Scoop shows the command that adds the right-click entry.
+Scoop does not add the right-click entry by itself. See [Right-click menu](#right-click-menu).
 
 ## Build
 
@@ -47,20 +47,38 @@ mise puts the build files in `.cargo-target\git-client-lite` in your user profil
 
 ## Right-click menu
 
-The installer and Scoop have their own way to add this entry. For your own build, these commands add "Open Folder in Git Client Lite" to the right-click menu of folders and drives for your user. Set `$exe` to the place where the program stays.
+The entry "Open Folder in Git Client Lite" opens a folder or a drive in the app. On Windows 11, it is under "Show more options".
+
+### Installer
+
+If you keep the option for the right-click menu selected, the installer adds the entry. The uninstall removes it.
+
+### Scoop
+
+Run this command once after the install. `scoop uninstall` removes the entry.
 
 ```powershell
-$exe = "C:\Tools\git-client-lite.exe"
+reg import "$(scoop prefix git-client-lite)\install-context.reg"
+```
+
+### Your own build
+
+Run these commands in the folder of this project:
+
+```powershell
+$exe = "$env:USERPROFILE\.cargo-target\git-client-lite\release\git-client-lite.exe"
 $text = (Get-Content packaging\install-context.reg -Raw).Replace('$app_path', $exe.Replace('\', '\\'))
 $text | Out-File "$env:TEMP\git-client-lite.reg" -Encoding unicode
 reg import "$env:TEMP\git-client-lite.reg"
 ```
 
-On Windows 11, the entry is under "Show more options". To remove it, run this command:
+To remove the entry, run this command:
 
 ```powershell
 reg import packaging\uninstall-context.reg
 ```
+
+If you use the zip, run the same commands in the folder of the zip files. Set `$exe` to the full path of `git-client-lite.exe` there, and leave out `packaging\`.
 
 ## Tests
 
