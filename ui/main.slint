@@ -4,8 +4,9 @@ import { MenuWindow, MenuItem } from "menu.slint";
 import { DialogWindow } from "dialog.slint";
 import { CommitTab, CommitRow, Check } from "commit.slint";
 import { FilesTab, FileRow } from "files.slint";
+import { LogPanel, BranchRow, LogRow, LogLabel, GraphLine } from "log.slint";
 
-export { MenuWindow, MenuItem, DialogWindow, CommitRow, Check, FileRow }
+export { MenuWindow, MenuItem, DialogWindow, CommitRow, Check, FileRow, BranchRow, LogRow, LogLabel, GraphLine }
 
 export component Main inherits Window {
     in property <string> repo-name;
@@ -29,6 +30,16 @@ export component Main inherits Window {
     in property <bool> blocked <=> commit-tab.blocked;
     in property <[FileRow]> files <=> files-tab.rows;
     in-out property <int> current-file <=> files-tab.current;
+    in property <int> ahead;
+    in property <int> behind;
+    in property <[BranchRow]> branches <=> log-panel.branches;
+    in property <int> current-branch <=> log-panel.current-branch;
+    in property <[LogRow]> log-rows <=> log-panel.rows;
+    in-out property <int> current-commit <=> log-panel.current;
+    in property <[FileRow]> commit-files <=> log-panel.files;
+    in-out property <int> current-commit-file <=> log-panel.current-file;
+    in property <string> commit-message <=> log-panel.message;
+    in property <string> log-error <=> log-panel.error;
     /// The view shows the plain file, and not the diff.
     in-out property <bool> view-as-file;
     in property <bool> view-has-diff;
@@ -56,6 +67,15 @@ export component Main inherits Window {
     callback filter-files <=> files-tab.filter;
     callback select-file <=> files-tab.select;
     callback fold-file <=> files-tab.fold;
+    callback select-branch <=> log-panel.select-branch;
+    callback select-commit <=> log-panel.select;
+    callback log-near-end <=> log-panel.near-end;
+    callback select-commit-file <=> log-panel.select-file;
+    callback commit-file-menu <=> log-panel.file-menu;
+    callback branch-menu(length, length);
+    callback fetch();
+    callback pull();
+    callback push();
     callback next-change();
     callback previous-change();
     callback view-changed();
@@ -111,9 +131,28 @@ export component Main inherits Window {
                         description: "Repository";
                         clicked => { root.repo-menu(self.absolute-position.x, self.absolute-position.y + self.height); }
                     }
+                    if root.has-repo: Push {
+                        text: root.branch-name;
+                        arrow: true;
+                        description: "Branch";
+                        clicked => { root.branch-menu(self.absolute-position.x, self.absolute-position.y + self.height); }
+                    }
                     Rectangle { horizontal-stretch: 1; }
-                    if root.busy != "": Label { text: root.busy; color: Theme.dim; }
+                    if root.busy != "": Label { text: root.busy + "..."; color: Theme.dim; }
                     if root.busy != "" && root.can-cancel: Push { text: "Cancel"; clicked => { root.cancel(); } }
+                    if root.has-repo: Push { text: "Fetch"; enabled: root.busy == ""; clicked => { root.fetch(); } }
+                    if root.has-repo: Push {
+                        text: "Pull" + (root.behind > 0 ? " ↓" + root.behind : "");
+                        description: "Pull";
+                        enabled: root.busy == "";
+                        clicked => { root.pull(); }
+                    }
+                    if root.has-repo: Push {
+                        text: "Push" + (root.ahead > 0 ? " ↑" + root.ahead : "");
+                        description: "Push";
+                        enabled: root.busy == "";
+                        clicked => { root.push(); }
+                    }
                 }
             }
             Rectangle { height: 1px; background: Theme.border; }
@@ -232,7 +271,13 @@ export component Main inherits Window {
                         alignment: start;
                         Push { text: root.log-open ? "Hide Log" : "Show Log"; clicked => { root.log-open = !root.log-open; } }
                     }
-                    Rectangle { vertical-stretch: 1; }
+                    Rectangle {
+                        visible: root.log-open;
+                        vertical-stretch: 1;
+                        min-height: 0px;
+                        clip: true;
+                        log-panel := LogPanel { width: 100%; height: 100%; }
+                    }
                 }
             }
         }

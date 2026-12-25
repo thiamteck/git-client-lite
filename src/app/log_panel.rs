@@ -1,0 +1,302 @@
+//! The branch list, the commit graph, and the details of one commit.
+
+use super::commit_tab::split_path;
+use super::view::View;
+use super::{App, BranchRow, FileRow, GraphLine, LogLabel, LogRow, MenuItem, Slot, item, model, set_rows, spawn};
+use crate::branches::{self, Branch};
+use crate::log::{self, Commit, Details, GraphRow, LabelKind, Lanes, PAGE, Scope};
+use slint::{Model, ModelNotify, ModelRc, ModelTracker, Timer, TimerMode};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Duration;
+
+/// The rows of the log. It builds a row only when the list shows it, because a log can have many thousands.
+#[derive(Default)]
+pub struct LogModel {
+    rows: RefCell<Vec<(Commit, GraphRow)>>,
+    lanes: RefCell<Lanes>,
+    notify: ModelNotify,
+}
+
+impl LogModel {
+    fn append(&self, commits: Vec<Commit>) {
+        let start = self.rows.borrow().len();
+        let count = commits.len();
+        let mut lanes = self.lanes.borrow_mut();
+        let graph = commits.into_iter().map(|commit| {
+            let row = lanes.push(&commit.hash, &commit.parents);
+            (commit, row)
+        });
+        self.rows.borrow_mut().extend(graph);
+        self.notify.row_added(start, count);
+    }
+
+    fn replace(&self, commits: Vec<Commit>) {
+        self.rows.borrow_mut().clear();
+        *self.lanes.borrow_mut() = Lanes::default();
+        self.notify.reset();
+        self.append(commits);
+    }
+
+    /// Tells if the log starts with these commits, with the same labels.
+    fn starts_with(&self, commits: &[Commit]) -> bool {
+        let rows = self.rows.borrow();
+        let same = rows.iter().zip(commits).all(|((old, _), new)| old == new);
+        same && rows.len() >= commits.len() && (commits.len() == PAGE || rows.len() == commits.len())
+    }
+
+    fn hash(&self, row: usize) -> Option<String> {
+        self.rows.borrow().get(row).map(|(commit, _)| commit.hash.clone())
+    }
+}
+
+impl Model for LogModel {
+    type Data = LogRow;
+
+    fn row_count(&self) -> usize {
+        self.rows.borrow().len()
+    }
+
+    fn row_data(&self, row: usize) -> Option<LogRow> {
+        let rows = self.rows.borrow();
+        let (commit, graph) = rows.get(row)?;
+        let color = |color: usize| (color % 8) as i32;
+        let lines = [(0, &graph.top), (1, &graph.bottom)].into_iter().flat_map(|(half, lines)| {
+            lines.iter().map(move |line| GraphLine {
+                from: line.from as i32,
+                to: line.to as i32,
+                half,
+                color: color(line.color),
+            })
+        });
+        let label = |label: &log::Label| LogLabel {
+            text: label.name.as_str().into(),
+            kind: match label.kind {
+                LabelKind::Head => 0,
+                LabelKind::Local => 1,
+                LabelKind::Remote => 2,
+                LabelKind::Tag => 3,
+            },
+        };
+        Some(LogRow {
+            subject: commit.subject.as_str().into(),
+            author: commit.author.as_str().into(),
+            date: commit.date.as_str().into(),
+            labels: model(commit.labels.iter().map(label).collect()),
+            lane: graph.lane as i32,
+            color: color(graph.color),
+            width: graph.width as i32,
+            lines: model(lines.collect()),
+        })
+    }
+
+    fn model_tracker(&self) -> &dyn ModelTracker {
+        &self.notify
+    }
+}
+
+pub struct LogPanel {
+    pub branches: Vec<Branch>,
+    /// The scope of each row in the branch list. A header has none.
+    scopes: Vec<Option<Scope>>,
+    scope: Scope,
+    rows: Rc<LogModel>,
+    loading: bool,
+    /// The commit that the user selected, and its details.
+    details: Option<(String, Details)>,
+    settle: Timer,
+}
+
+impl Default for LogPanel {
+    fn default() -> Self {
+        let rows = Rc::default();
+        LogPanel {
+            branches: vec![],
+            scopes: vec![],
+            scope: Scope::All,
+            rows,
+            loading: false,
+            details: None,
+            settle: Timer::default(),
+        }
+    }
+}
+
+impl App {
+    pub fn connect_log(self: &Rc<Self>) {
+        let ui = &self.ui;
+        ui.set_log_rows(ModelRc::from(self.log.borrow().rows.clone()));
+        let app = self.clone();
+        ui.on_select_branch(move |row| {
+            let scope = app.log.borrow().scopes.get(row as usize).cloned().flatten();
+            if let Some(scope) = scope {
+                app.set_scope(scope);
+            }
+        });
+        let app = self.clone();
+        ui.on_select_commit(move |row| {
+            let hash = app.log.borrow().rows.hash(row as usize);
+            if let Some(hash) = hash {
+                // With a held arrow key, load only the commit where the selection stops.
+                let this = app.clone();
+                app.log.borrow().settle.start(TimerMode::SingleShot, Duration::from_millis(100), move || {
+                    spawn(this.clone().load_details(hash.clone()));
+                });
+            }
+        });
+        ui.on_log_near_end(self.handler(|app| spawn(app.clone().load_more())));
+        let app = self.clone();
+        ui.on_select_commit_file(move |row| app.view_commit_file(row as usize, false));
+        let app = self.clone();
+        ui.on_commit_file_menu(move |row, x, y| {
+            let row = row as usize;
+            let deleted = match &app.log.borrow().details {
+                Some((_, details)) => details.changes.get(row).is_none_or(|change| change.status == 'D'),
+                None => return,
+            };
+            let show = MenuItem { enabled: !deleted, ..item("Show File at This Commit", "") };
+            app.menu(x, y, vec![show], false, move |app, _| app.view_commit_file(row, true));
+        });
+    }
+
+    /// Empties the panel for a new repository.
+    pub fn clear_log(&self) {
+        {
+            let mut log = self.log.borrow_mut();
+            log.rows.replace(vec![]);
+            *log = LogPanel { rows: log.rows.clone(), ..LogPanel::default() };
+        }
+        self.show_details(None);
+    }
+
+    fn set_scope(self: &Rc<Self>, scope: Scope) {
+        {
+            let mut log = self.log.borrow_mut();
+            let row = log.scopes.iter().position(|other| other.as_ref() == Some(&scope));
+            self.ui.set_current_branch(row.map_or(-1, |row| row as i32));
+            log.scope = scope;
+        }
+        spawn(self.clone().refresh_log());
+    }
+
+    pub async fn refresh_branches(self: Rc<Self>) {
+        let Some(Ok(branches)) = self.read(Slot::Branches, branches::list).await else { return };
+        let header = |text: &str| (BranchRow { text: text.into(), header: true, current: false }, None);
+        let mut rows = vec![(BranchRow { text: "All".into(), header: false, current: false }, Some(Scope::All))];
+        let mut group = None;
+        for branch in &branches {
+            if group != Some(&branch.remote) {
+                rows.push(header(branch.remote.as_deref().unwrap_or("Local")));
+                group = Some(&branch.remote);
+            }
+            let row = BranchRow { text: branch.name.as_str().into(), header: false, current: branch.current };
+            rows.push((row, Some(Scope::Ref(branch.full_ref()))));
+        }
+        let (rows, scopes): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
+        set_rows(&self.ui.get_branches(), rows);
+        let scope = {
+            let mut log = self.log.borrow_mut();
+            (log.branches, log.scopes) = (branches, scopes);
+            // The branch of the log can be gone now.
+            if log.scopes.contains(&Some(log.scope.clone())) { log.scope.clone() } else { Scope::All }
+        };
+        self.set_scope(scope);
+    }
+
+    async fn refresh_log(self: Rc<Self>) {
+        let scope = self.log.borrow().scope.clone();
+        let Some(result) = self.read(Slot::Log, move |git| log::load(git, &scope, 0)).await else { return };
+        self.log.borrow_mut().loading = false;
+        let commits = match result {
+            Ok(commits) => commits,
+            Err(error) => return self.ui.set_log_error(error.to_string().into()),
+        };
+        self.ui.set_log_error("".into());
+        let rows = self.log.borrow().rows.clone();
+        if rows.starts_with(&commits) {
+            return;
+        }
+        // Keep the selection on the same commit.
+        let current = rows.hash(self.ui.get_current_commit() as usize);
+        let current = current.and_then(|hash| commits.iter().position(|commit| commit.hash == hash));
+        self.ui.set_current_commit(current.map_or(-1, |row| row as i32));
+        rows.replace(commits);
+        if current.is_none() {
+            self.show_details(None);
+        }
+    }
+
+    async fn load_more(self: Rc<Self>) {
+        let (scope, count) = {
+            let mut log = self.log.borrow_mut();
+            let count = log.rows.row_count();
+            // An incomplete page is the last page.
+            if log.loading || count == 0 || !count.is_multiple_of(PAGE) {
+                return;
+            }
+            log.loading = true;
+            (log.scope.clone(), count)
+        };
+        let page = self.read(Slot::Log, move |git| log::load(git, &scope, count)).await;
+        // Without a result, a newer read owns `loading`.
+        let Some(page) = page else { return };
+        let rows = {
+            let mut log = self.log.borrow_mut();
+            log.loading = false;
+            log.rows.clone()
+        };
+        match page {
+            Ok(commits) => rows.append(commits),
+            Err(error) => self.error("The log did not load", &error.to_string()).await,
+        }
+    }
+
+    async fn load_details(self: Rc<Self>, hash: String) {
+        let commit = hash.clone();
+        match self.read(Slot::Details, move |git| log::details(git, &commit)).await {
+            Some(Ok(details)) => self.show_details(Some((hash, details))),
+            Some(Err(error)) => self.error("The commit did not load", &error.to_string()).await,
+            None => {}
+        }
+    }
+
+    fn show_details(&self, details: Option<(String, Details)>) {
+        let (mut files, mut message) = (vec![], String::new());
+        if let Some((hash, details)) = &details {
+            files.extend(details.changes.iter().map(|change| {
+                let (name, detail) = split_path(&change.path);
+                FileRow {
+                    depth: 0,
+                    name: name.into(),
+                    detail: detail.into(),
+                    folder: false,
+                    open: false,
+                    kind: match change.status {
+                        'A' => 1,
+                        'D' => 2,
+                        _ => 0,
+                    },
+                }
+            }));
+            message = format!("{}\n\n{hash}\n{}\n{}", details.message, details.author, details.date);
+        }
+        set_rows(&self.ui.get_commit_files(), files);
+        self.ui.set_current_commit_file(-1);
+        self.ui.set_commit_message(message.into());
+        self.log.borrow_mut().details = details;
+    }
+
+    fn view_commit_file(self: &Rc<Self>, row: usize, as_file: bool) {
+        let view = match &self.log.borrow().details {
+            Some((hash, details)) => details.changes.get(row).map(|change| View::Commit {
+                hash: hash.clone(),
+                parent: details.parent.clone(),
+                change: change.clone(),
+            }),
+            None => None,
+        };
+        if let Some(view) = view {
+            self.open_view(view, as_file);
+        }
+    }
+}

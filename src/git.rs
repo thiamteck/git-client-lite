@@ -37,6 +37,9 @@ pub enum OpenError {
     NotARepository(PathBuf),
 }
 
+/// The output of a command that the user canceled.
+pub const CANCELED: &str = "Canceled";
+
 /// Stops a running command from another thread.
 #[derive(Clone, Default)]
 pub struct Cancel(Arc<Mutex<CancelState>>);
@@ -125,7 +128,7 @@ impl Git {
         let error = |output: String| GitError { command: format!("git {}", args.join(" ")), output };
         let mut state = cancel.0.lock().unwrap();
         if state.canceled {
-            return Err(error("Canceled".into()));
+            return Err(error(CANCELED.into()));
         }
         let mut child = Command::new("git")
             .arg("--literal-pathspecs")
@@ -156,7 +159,7 @@ impl Git {
         let mut state = cancel.0.lock().unwrap();
         state.process = None;
         if state.canceled {
-            return Err(error("Canceled".into()));
+            return Err(error(CANCELED.into()));
         }
         let out = out.map_err(|e| error(e.to_string()))?;
         if out.status.success() {

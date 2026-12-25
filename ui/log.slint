@@ -1,0 +1,173 @@
+import { ListView, ScrollView } from "std-widgets.slint";
+import { Theme, Label, Splitter } from "theme.slint";
+import { FileList, FileRow } from "files.slint";
+
+export struct BranchRow { text: string, header: bool, current: bool }
+/// A line of the graph between two lanes. `half` is 0 for the upper and 1 for the lower half of the row.
+export struct GraphLine { from: int, to: int, half: int, color: int }
+/// `kind` is 0 for HEAD, 1 for a local branch, 2 for a remote branch, and 3 for a tag.
+export struct LogLabel { text: string, kind: int }
+export struct LogRow {
+    subject: string, author: string, date: string, labels: [LogLabel],
+    lane: int, color: int, width: int, lines: [GraphLine],
+}
+
+component Graph inherits Rectangle {
+    in property <LogRow> commit;
+    property <[color]> colors: [#4f8cf7, #57a64a, #d9a343, #c75450, #a571e6, #35a7b3, #d3719c, #8f9d5d];
+    property <length> lane: 14px;
+    property <length> half: Theme.row / 2;
+    width: root.lane * min(root.commit.width, 20);
+    clip: true;
+    for line in root.commit.lines: Rectangle {
+        // A rectangle is much cheaper to draw than a path, and most lines are straight.
+        if line.from == line.to: Rectangle {
+            x: root.lane * line.from + root.lane / 2 - 1px;
+            y: root.half * line.half;
+            width: 2px;
+            height: root.half;
+            background: root.colors[line.color];
+        }
+        if line.from != line.to: Path {
+            x: 0px;
+            y: root.half * line.half;
+            width: root.width;
+            height: root.half;
+            viewbox-width: self.width / 1px;
+            viewbox-height: self.height / 1px;
+            stroke: root.colors[line.color];
+            stroke-width: 2px;
+            MoveTo { x: (root.lane * line.from + root.lane / 2) / 1px; y: 0; }
+            LineTo { x: (root.lane * line.to + root.lane / 2) / 1px; y: root.half / 1px; }
+        }
+    }
+    Rectangle {
+        x: root.lane * root.commit.lane + root.lane / 2 - 4px;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: root.colors[root.commit.color];
+    }
+}
+
+export component LogPanel inherits HorizontalLayout {
+    in property <[BranchRow]> branches;
+    in property <int> current-branch;
+    in property <[LogRow]> rows;
+    in-out property <int> current: -1;
+    in property <[FileRow]> files <=> files-list.rows;
+    in-out property <int> current-file <=> files-list.current;
+    in property <string> message;
+    in property <string> error;
+    callback select-branch(int);
+    callback select(int);
+    callback near-end();
+    callback select-file <=> files-list.select;
+    callback file-menu <=> files-list.context;
+    property <length> branches-width: 200px;
+    property <length> details-width: 360px;
+
+    function go(row: int) {
+        if (row >= 0 && row < root.rows.length) {
+            root.current = row;
+            root.select(row);
+            list.content-y = Theme.reveal(row, list.content-y, list.visible-height);
+        }
+    }
+
+    branch-list := ListView {
+        width: root.branches-width;
+        for row[i] in root.branches: Rectangle {
+            height: Theme.row;
+            background: i == root.current-branch ? Theme.selection : branch-touch.has-hover && !row.header ? Theme.hover : transparent;
+            accessible-role: list-item;
+            accessible-label: row.text;
+            accessible-action-default => { root.select-branch(i); }
+            Label {
+                x: row.header ? 8px : 20px;
+                width: parent.width - self.x;
+                text: row.text;
+                color: row.header ? Theme.dim : Theme.text;
+                font-weight: row.current ? 700 : 400;
+            }
+            branch-touch := TouchArea { clicked => { if (!row.header) { root.select-branch(i); } } }
+        }
+    }
+    Splitter { width: 5px; dragged(by) => { root.branches-width = clamp(branch-list.width + by, 100px, 500px); } }
+    keys := FocusScope {
+        horizontal-stretch: 1;
+        min-width: 200px;
+        key-pressed(event) => {
+            if (event.text == Key.DownArrow) { root.go(root.current + 1); return accept; }
+            if (event.text == Key.UpArrow) { root.go(root.current - 1); return accept; }
+            reject
+        }
+        list := ListView {
+            changed content-y => {
+                if (self.content-height + self.content-y < self.visible-height + 40 * Theme.row) { root.near-end(); }
+            }
+            for row[i] in root.rows: Rectangle {
+                height: Theme.row;
+                background: i == root.current ? Theme.selection : touch.has-hover ? Theme.hover : transparent;
+                accessible-role: list-item;
+                accessible-label: row.subject;
+                accessible-action-default => { root.current = i; root.select(i); }
+                touch := TouchArea { clicked => { keys.focus(); root.current = i; root.select(i); } }
+                HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 8px;
+                    spacing: 8px;
+                    Graph { commit: row; }
+                    Label { text: row.subject; horizontal-stretch: 1; min-width: 60px; preferred-width: 0px; }
+                    // A row with many labels cuts them, so that the author and the date stay visible.
+                    Rectangle {
+                        clip: true;
+                        min-width: 0px;
+                        preferred-width: labels.preferred-width;
+                        max-width: labels.preferred-width;
+                        labels := HorizontalLayout {
+                            x: 0px;
+                            width: self.preferred-width;
+                            spacing: 6px;
+                            padding-top: 4px;
+                            padding-bottom: 4px;
+                            for label in row.labels: Rectangle {
+                                border-radius: 3px;
+                                background: label.kind == 0 ? #6b5a1e : label.kind == 1 ? #2f5a38 : label.kind == 2 ? #4b3f66 : #45484d;
+                                HorizontalLayout {
+                                    padding-left: 5px;
+                                    padding-right: 5px;
+                                    Label { text: label.text; font-size: 11px; overflow: clip; }
+                                }
+                            }
+                        }
+                    }
+                    Label { text: row.author; width: 120px; color: Theme.dim; }
+                    Label { text: row.date; width: 120px; color: Theme.dim; }
+                }
+            }
+        }
+        if root.error != "": Label { text: root.error; color: Theme.error; wrap: word-wrap; horizontal-alignment: center; }
+    }
+    Splitter { width: 5px; dragged(by) => { root.details-width = clamp(details.width - by, 150px, 700px); } }
+    details := VerticalLayout {
+        width: root.details-width;
+        files-list := FileList { vertical-stretch: 1; }
+        Rectangle { height: 1px; background: Theme.border; }
+        ScrollView {
+            vertical-stretch: 1;
+            content-width: self.visible-width;
+            content-height: text.preferred-height + 16px;
+            text := TextInput {
+                x: 8px;
+                y: 8px;
+                width: parent.visible-width - 16px;
+                text: root.message;
+                color: Theme.text;
+                read-only: true;
+                single-line: false;
+                wrap: word-wrap;
+            }
+        }
+    }
+}

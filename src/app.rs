@@ -1,18 +1,21 @@
 //! Connects the window to the Git logic. All `App` code runs on the UI thread, and Git runs on worker threads.
 
+mod branch_menu;
 mod commit_tab;
 mod files_tab;
+mod log_panel;
 mod view;
 
 use crate::diff::{FileDiff, Side};
 use crate::editor::{Editor, EditorKey, Pane};
-use crate::git::{Cancel, Git, GitError, OpenError};
+use crate::git::{CANCELED, Cancel, Git, GitError, OpenError};
 use crate::state::{self, State};
 use crate::status;
 use crate::text::Content;
 use crate::win::{self, WindowEvents};
 use commit_tab::CommitTab;
 use files_tab::FilesTab;
+use log_panel::LogPanel;
 use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
 use slint::{ComponentHandle, LogicalSize, Model, ModelRc, PhysicalPosition, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
@@ -120,6 +123,7 @@ pub struct App {
     view: RefCell<Option<View>>,
     commit: RefCell<CommitTab>,
     files: RefCell<FilesTab>,
+    log: RefCell<LogPanel>,
 }
 
 pub fn run(folder: Option<PathBuf>) {
@@ -167,6 +171,7 @@ impl App {
             view: RefCell::default(),
             commit: RefCell::default(),
             files: RefCell::default(),
+            log: RefCell::default(),
         });
         let ui = &app.ui;
         let state = app.state.borrow();
@@ -181,6 +186,10 @@ impl App {
         app.connect_commit_tab();
         ui.set_files(model(vec![]));
         app.connect_files_tab();
+        ui.set_branches(model(vec![]));
+        ui.set_commit_files(model(vec![]));
+        app.connect_log();
+        app.connect_branches();
         ui.on_next_change(app.handler(|app| app.editor_key(EditorKey::NextChange)));
         ui.on_previous_change(app.handler(|app| app.editor_key(EditorKey::PreviousChange)));
         ui.on_view_changed(app.handler(App::load_view));
@@ -285,10 +294,25 @@ impl App {
         title: &str,
         job: impl FnOnce(&Git, &Cancel) -> Result<(), GitError> + Send + 'static,
     ) -> bool {
-        let Some(git) = self.git.borrow().clone() else { return false };
+        let result = self.run_write(title, job).await;
+        if let Some(Err(error)) = &result
+            && error.output != CANCELED
+        {
+            self.error(&format!("{title} failed"), &error.to_string()).await;
+        }
+        matches!(result, Some(Ok(())))
+    }
+
+    /// Does the same as `write`, but the caller shows the error. Returns nothing if another command still runs.
+    async fn run_write(
+        self: &Rc<Self>,
+        title: &str,
+        job: impl FnOnce(&Git, &Cancel) -> Result<(), GitError> + Send + 'static,
+    ) -> Option<Result<(), GitError>> {
+        let git = self.git.borrow().clone()?;
         // The buttons are off during a command, but a menu can still be open.
         if self.writing.borrow().is_some() {
-            return false;
+            return None;
         }
         let cancel = Cancel::default();
         *self.writing.borrow_mut() = Some(cancel.clone());
@@ -298,10 +322,7 @@ impl App {
         *self.writing.borrow_mut() = None;
         self.ui.set_busy("".into());
         self.refresh();
-        if let Err(error) = &result {
-            self.error(&format!("{title} failed"), &error.to_string()).await;
-        }
-        result.is_ok()
+        Some(result)
     }
 
     async fn open(self: &Rc<Self>, folder: &Path) {
@@ -339,6 +360,7 @@ impl App {
         *self.view.borrow_mut() = None;
         *self.commit.borrow_mut() = CommitTab::default();
         *self.files.borrow_mut() = FilesTab::default();
+        self.clear_log();
         self.ui.set_message("".into());
         self.ui.set_amend(false);
         self.clear_view("Select a file.");
@@ -372,11 +394,14 @@ impl App {
 
     fn refresh(self: &Rc<Self>) {
         spawn(self.clone().refresh_files());
+        spawn(self.clone().refresh_branches());
         let app = self.clone();
         spawn(async move {
             match app.read(Slot::Status, status::load).await {
                 Some(Ok(status)) => {
                     app.ui.set_branch_name(status.head.as_str().into());
+                    app.ui.set_ahead(status.ahead as i32);
+                    app.ui.set_behind(status.behind as i32);
                     app.update_commit_tab(status);
                     app.update_file_rows();
                     // A file in a commit cannot change.
