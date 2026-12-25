@@ -194,6 +194,7 @@ One Rust program that runs the installed `git`. It has no Git library.
 - Start: the branch menu has "Merge into current". Pull then also allows a real merge.
 - A click on a file under "Conflicts" opens three panes: yours, result, theirs. Accept Yours, Accept Theirs, and Apply are above the panes. The right-click menu also has both Accept commands. (call)
 - For a deleted or binary file, the app shows only a message and the Accept buttons. (call)
+- For a submodule, the user solves the conflict in a terminal. The app refuses to accept a side. (call)
 - The result starts from `git merge-file -p --diff3` of the three index versions. Only the result pane is editable.
 - Each conflict block has buttons to take the left side, the right side, or both.
 - Apply writes the file and runs `git add` for it. The app keeps the original encoding and line endings. If it cannot, it refuses the file.
