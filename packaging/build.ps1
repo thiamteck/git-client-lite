@@ -24,9 +24,15 @@ $files = (New-Item -ItemType Directory "$OutDir\$name").FullName
 
 mise exec -- cargo build --release --locked
 Assert-Success 'cargo build'
+# The build gets only the packages for Windows, but cargo-about reads the list for all systems.
+mise exec -- cargo fetch --locked
+Assert-Success 'cargo fetch'
 mise exec -- cargo-about generate --offline --fail -o "$files\THIRD-PARTY-LICENSES.html" packaging\licenses.hbs
 Assert-Success 'cargo-about'
 Copy-Item "$($metadata.target_directory)\release\git-client-lite.exe", LICENSE, packaging\*.reg $files
+$rust = mise exec -- rustc --print sysroot
+Assert-Success 'rustc'
+Copy-Item "$rust\share\doc\rust\COPYRIGHT-library.html" "$files\Rust-Library-Licenses.html"
 Copy-Item scintilla-sys\scintilla\License.txt "$files\Scintilla-License.txt"
 Copy-Item scintilla-sys\lexilla\License.txt "$files\Lexilla-License.txt"
 

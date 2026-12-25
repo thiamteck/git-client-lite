@@ -1,6 +1,7 @@
 # Licenses that packages in the exe can use. cargo-about stops at any other license.
+# Apache-2.0 is first, because many packages have no copyright line for the MIT text.
 accepted = [
-    "MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "BSL-1.0", "Unicode-3.0", "Zlib",
+    "Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "BSL-1.0", "Unicode-3.0", "Zlib",
     "LicenseRef-Slint-Royalty-free-2.0",
 ]
 targets = ["x86_64-pc-windows-msvc"]
@@ -8,3 +9,21 @@ ignore-build-dependencies = true
 ignore-dev-dependencies = true
 # scintilla-sys: its license files are copied by packaging\build.ps1.
 private = { ignore = true }
+
+# cargo-about does not find the copyright lines in these files.
+[libm.clarify]
+license = "MIT"
+[[libm.clarify.files]]
+path = "LICENSE.txt"
+checksum = "3823dda7cf046602f4b4e77ec8e227863dc4736037cc85bb33d9f19febe16bb7"
+
+[dpi.clarify]
+license = "Apache-2.0 AND MIT"
+[[dpi.clarify.files]]
+path = "LICENSE"
+license = "Apache-2.0"
+checksum = "6dc0e068dcf3a5bc8e054205b85b7720e1d49265bbc64bf515d2cf79197df69a"
+[[dpi.clarify.files]]
+path = "LICENSE-LIBM-MIT"
+license = "MIT"
+checksum = "9eff396a99bafd208e7126602420d6864f6066c08b84485a5b032320a9c01997"

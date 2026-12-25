@@ -44,6 +44,10 @@ Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\GitClientLite\c
 Root: HKCU; Subkey: "Software\Classes\Drive\shell\GitClientLite"; ValueType: string; ValueData: "Open Folder in Git Client Lite"; Tasks: contextmenu; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\Drive\shell\GitClientLite"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\git-client-lite.exe"; Tasks: contextmenu
 Root: HKCU; Subkey: "Software\Classes\Drive\shell\GitClientLite\command"; ValueType: string; ValueData: """{app}\git-client-lite.exe"" ""%1"""; Tasks: contextmenu
+; An upgrade without the task removes the entries.
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\GitClientLite"; ValueType: none; Tasks: not contextmenu; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\GitClientLite"; ValueType: none; Tasks: not contextmenu; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\Drive\shell\GitClientLite"; ValueType: none; Tasks: not contextmenu; Flags: deletekey
 
 [Run]
 Filename: "{app}\git-client-lite.exe"; Description: "Start Git Client Lite"; Flags: nowait postinstall skipifsilent

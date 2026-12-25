@@ -196,7 +196,7 @@ Expected: the first passes, and the second stops with a clear message.
 
 Each step needs the approval of the owner.
 
-- [ ] **Step 1:** The owner signs in with `gh auth login` as `thiamteck`..
+- [ ] **Step 1:** The owner signs in with `gh auth login` as `thiamteck`.
 - [ ] **Step 2:** Search all commits of `main` for the work address, the computer user name, and local paths. Expected: no result.
 - [ ] **Step 3:** Create the public repository and push only `main`.
 - [ ] **Step 4:** Start the workflow by hand. Expected: green, and the three files are in the run.
