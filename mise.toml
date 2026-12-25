@@ -1,2 +1,6 @@
 [tools]
 rust = { version = "1.100.1", profile = "minimal", components = "clippy,rustfmt" }
+
+[env]
+# Build files are large, so keep them out of the project folder, which can be a synced folder.
+CARGO_TARGET_DIR = "{{env.USERPROFILE}}\\.cargo-target\\git-client-lite"

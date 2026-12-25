@@ -24,10 +24,10 @@ mise install
 mise exec -- cargo build --release
 ```
 
-The program is `target\release\git-client-lite.exe`. Give it a folder to open that repository:
+mise puts the build files in `.cargo-target\git-client-lite` in your user profile, not in this folder. The program is in the subfolder `release`. Give it a folder to open that repository:
 
 ```powershell
-target\release\git-client-lite.exe C:\path\to\repository
+& "$env:USERPROFILE\.cargo-target\git-client-lite\release\git-client-lite.exe" C:\path\to\repository
 ```
 
 ## Right-click menu
