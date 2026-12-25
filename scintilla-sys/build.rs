@@ -40,7 +40,8 @@ fn main() {
         let words: Vec<&str> = line.split_whitespace().collect();
         if let ["#define", name, value] = words[..]
             && ["SCI_", "SCN_", "SC_", "STYLE_", "ANNOTATION_"].iter().any(|prefix| name.starts_with(prefix))
-            && let Ok(value) = value.parse::<u32>()
+            && let Ok(value) =
+                value.strip_prefix("0x").map_or_else(|| value.parse(), |hex| u32::from_str_radix(hex, 16))
         {
             constants += &format!("pub const {name}: u32 = {value};\n");
         }

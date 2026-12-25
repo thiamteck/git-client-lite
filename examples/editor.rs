@@ -1,7 +1,11 @@
-//! Shows the editor with a small diff. The keys 1, 2, and 3 set the number of panes.
+//! Shows the editor with a small diff. The keys 1, 2, and 3 set the number of panes. Key 3 shows a merge.
+//! Start it in a Git repository.
 
 use git_client_lite::diff::{Side, parse_hunks, sides};
-use git_client_lite::editor::{Editor, Pane};
+use git_client_lite::editor::{Editor, EditorEvent, Pane};
+use git_client_lite::git::Git;
+use git_client_lite::merge::{self, Merge, blocks, button_at, take};
+use git_client_lite::text::Encoding;
 use git_client_lite::win::{WindowEvents, handle, prepare_main_window};
 use slint::ComponentHandle;
 use std::cell::RefCell;
@@ -38,6 +42,43 @@ fn main() {
 
     let ui = Main::new().unwrap();
     let editor: Rc<RefCell<Option<Editor>>> = Rc::default();
+    let block = |yours: &str, theirs: &str| {
+        format!("<<<<<<< yours\n{yours}||||||| base\n    // 说明\n=======\n{theirs}>>>>>>> theirs\n")
+    };
+    let version = |first: &str, second: &str| format!("// 订单\nclass Order {{\n{first}{filler}{second}}}\n");
+    let (yours, theirs) = (["    long total;\n", ""], ["    int sum;\n    int tax;\n", "    // 新的说明\n"]);
+    let merge = Merge {
+        id: String::new(),
+        yours: version(yours[0], yours[1]),
+        theirs: version(theirs[0], theirs[1]),
+        result: version(&block(yours[0], theirs[0]), &block(yours[1], theirs[1])),
+        encoding: Encoding::Utf8,
+    };
+    let git = Git::open(".".as_ref()).unwrap();
+    let realign: Rc<dyn Fn()> = Rc::new({
+        let (editor, merge) = (editor.clone(), merge.clone());
+        move || {
+            if let Some(editor) = &mut *editor.borrow_mut() {
+                let text = editor.text();
+                editor.realign(&merge::sides(&git, &merge.yours, &text, &merge.theirs).unwrap(), &blocks(&text));
+            }
+        }
+    });
+    let on_event = Rc::new({
+        let (editor, merge, realign) = (editor.clone(), merge.clone(), realign.clone());
+        move |event| match event {
+            EditorEvent::Button(line) => {
+                let editor = editor.borrow();
+                let editor = editor.as_ref().unwrap();
+                let text = editor.text();
+                let (block, side) = button_at(&text, line).unwrap();
+                let (range, new) = take(&merge, &text, &block, side);
+                editor.replace(range, &new);
+            }
+            EditorEvent::Changed => realign(),
+            EditorEvent::Key(key) => println!("{key:?}"),
+        }
+    });
     let show = {
         let editor = editor.clone();
         move |count: usize| {
@@ -46,10 +87,17 @@ fn main() {
             let panes = match count {
                 1 => vec![pane(&new, &none)],
                 2 => vec![pane(&old, &left), pane(&new, &right)],
-                _ => vec![pane(&old, &left), pane(&new, &right), pane(&old, &left)],
+                _ => vec![
+                    pane(&merge.yours, &none),
+                    Pane { text: &merge.result, side: &none, read_only: false },
+                    pane(&merge.theirs, &none),
+                ],
             };
             if let Some(editor) = &mut *editor.borrow_mut() {
                 editor.show("Order.java", &panes);
+            }
+            if count == 3 {
+                realign();
             }
         }
     };
@@ -86,8 +134,7 @@ fn main() {
                 window,
                 WindowEvents { activated: Rc::new(|| println!("activated")), resized: place.clone() },
             );
-            let on_key = Rc::new(|key| println!("{key:?}"));
-            *editor.borrow_mut() = Some(Editor::new(window, on_key));
+            *editor.borrow_mut() = Some(Editor::new(window, on_event.clone()));
             place();
             show(2);
         }

@@ -7,7 +7,7 @@ mod log_panel;
 mod view;
 
 use crate::diff::{FileDiff, Side};
-use crate::editor::{Editor, EditorKey, Pane};
+use crate::editor::{Editor, EditorEvent, EditorKey, Pane};
 use crate::git::{CANCELED, Cancel, Git, GitError, OpenError};
 use crate::state::{self, State};
 use crate::status;
@@ -251,8 +251,15 @@ impl App {
         };
         win::prepare_main_window(window, events);
         let app = self.clone();
-        *self.editor.borrow_mut() = Some(Editor::new(window, Rc::new(move |key| app.editor_key(key))));
+        *self.editor.borrow_mut() = Some(Editor::new(window, Rc::new(move |event| app.editor_event(event))));
         self.place_editor();
+    }
+
+    fn editor_event(self: &Rc<Self>, event: EditorEvent) {
+        match event {
+            EditorEvent::Key(key) => self.editor_key(key),
+            EditorEvent::Changed | EditorEvent::Button(_) => {}
+        }
     }
 
     fn editor_key(self: &Rc<Self>, key: EditorKey) {

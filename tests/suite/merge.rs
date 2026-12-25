@@ -1,6 +1,8 @@
 use crate::common::TestRepo;
 use git_client_lite::diff::{Mark, Side};
-use git_client_lite::merge::{Loaded, Merge, Take, abort, accept, apply, blocks, edited_outside, load, sides, take};
+use git_client_lite::merge::{
+    Loaded, Merge, Take, abort, accept, apply, blocks, button_at, edited_outside, load, sides, take,
+};
 
 fn loaded(repo: &TestRepo, path: &str) -> Merge {
     match load(&repo.git, path).unwrap() {
@@ -111,6 +113,15 @@ fn finds_an_edit_in_another_program() {
 #[test]
 fn text_that_looks_like_a_marker_is_not_a_block() {
     assert!(blocks("Title\n=======\n>>>>>>> theirs\n<<<<<<< yours\n").is_empty());
+}
+
+#[test]
+fn each_block_has_three_buttons() {
+    let block = "<<<<<<< yours\nmine\n||||||| base\n=======\nother\n>>>>>>> theirs\n";
+    let text = format!("a\n{block}b\n{block}");
+    let found = |line| button_at(&text, line).map(|(block, take)| (block.start, take));
+    assert_eq!([found(8), found(11), found(13)], [Take::Yours, Take::Both, Take::Theirs].map(|take| Some((8, take))));
+    assert_eq!([found(0), found(2), found(3)], [None; 3]);
 }
 
 /// Makes sure that the lines with these texts have the same screen line in all panes.

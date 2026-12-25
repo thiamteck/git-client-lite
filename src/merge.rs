@@ -137,6 +137,21 @@ pub fn blocks(text: &str) -> Vec<Block> {
     blocks
 }
 
+impl Block {
+    /// The lines that have a button, and what each button takes.
+    pub fn buttons(&self) -> [(usize, Take); 3] {
+        [(self.start, Take::Yours), (self.middle, Take::Both), (self.end, Take::Theirs)]
+    }
+}
+
+/// Finds the block and the button on a line.
+pub fn button_at(text: &str, line: usize) -> Option<(Block, Take)> {
+    blocks(text).into_iter().find_map(|block| {
+        let (_, take) = block.buttons().into_iter().find(|button| button.0 == line)?;
+        Some((block, take))
+    })
+}
+
 /// Returns the byte range to replace in `text`, and the new text for it.
 pub fn take(merge: &Merge, text: &str, block: &Block, take: Take) -> (Range<usize>, String) {
     // The position of the start of each line, and the end of the text.

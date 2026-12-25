@@ -3,20 +3,24 @@
 
 use crate::diff::{Mark, Side};
 use crate::language::{Token, language};
+use crate::merge::{Block, Take};
 use crate::win::{later, listen};
 use scintilla_sys::*;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ffi::{CString, c_void};
+use std::ops::Range;
 use std::ptr::null_mut;
 use std::rc::Rc;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::CreateSolidBrush;
+use windows_sys::Win32::Graphics::Gdi::{CreateSolidBrush, InvalidateRect};
 use windows_sys::Win32::UI::Controls::SetWindowTheme;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_ESCAPE, VK_F5, VK_F7, VK_SHIFT};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::w;
 
 const PANES: usize = 3;
+/// The pane in the middle of a merge. Only this one can be editable.
+const RESULT: usize = 1;
 const BACKGROUND: u32 = 0x1e1f22;
 const TEXT: u32 = 0xbcbec4;
 const LINE_NUMBER: u32 = 0x4b5059;
@@ -24,6 +28,16 @@ const GAP: u32 = 0x2b2d30;
 const SELECTION: u32 = 0x214283;
 /// The style of the gaps. Syntax rules use only the numbers up to 127.
 const GAP_STYLE: usize = 200;
+/// The style of the buttons on a conflict block.
+const BUTTON_STYLE: usize = 201;
+const BUTTON: u32 = 0x3574f0;
+
+type OnEvent = Rc<dyn Fn(EditorEvent)>;
+
+thread_local! {
+    /// The window procedure of the editor has no access to `Editor`. The app has only one.
+    static ON_EVENT: RefCell<Option<OnEvent>> = const { RefCell::new(None) };
+}
 
 pub struct Pane<'a> {
     pub text: &'a str,
@@ -39,6 +53,26 @@ pub enum EditorKey {
     PreviousChange,
     Find,
     Escape,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EditorEvent {
+    Key(EditorKey),
+    /// The text of the editable pane changed.
+    Changed,
+    /// The user clicked the button of a conflict block on this line.
+    Button(usize),
+}
+
+/// Sends an event after the current message. Scintilla does not allow a change of the text during its own messages.
+fn emit(event: EditorEvent) {
+    let callback: Rc<dyn Fn()> = Rc::new(move || {
+        let on_event = ON_EVENT.with_borrow(|on_event| on_event.clone());
+        if let Some(on_event) = on_event {
+            on_event(event);
+        }
+    });
+    later(&callback);
 }
 
 pub struct Editor {
@@ -87,7 +121,8 @@ pub fn has_lexer(name: &str) -> bool {
 }
 
 impl Editor {
-    pub fn new(parent: isize, on_key: Rc<dyn Fn(EditorKey)>) -> Editor {
+    pub fn new(parent: isize, on_event: OnEvent) -> Editor {
+        ON_EVENT.set(Some(on_event));
         // SAFETY: Plain window creation on the thread of `parent`. All results are tested before use.
         let (host, panes) = unsafe {
             let parent = parent as HWND;
@@ -114,7 +149,7 @@ impl Editor {
         let (position, active) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
         for (i, pane) in panes.into_iter().enumerate() {
             prepare_pane(pane);
-            listen(pane as isize, pane_listener(pane, i, on_key.clone(), position.clone(), active.clone()));
+            listen(pane as isize, pane_listener(pane, i, position.clone(), active.clone()));
         }
         Editor { host, panes, visible: 0, changes: vec![], position, active }
     }
@@ -122,13 +157,13 @@ impl Editor {
     /// Shows one to three texts, and scrolls to the first change.
     pub fn show(&mut self, path: &str, panes: &[Pane]) {
         self.visible = panes.len();
-        self.active.set(panes.len() - 1);
+        self.active.set(panes.iter().position(|pane| !pane.read_only).unwrap_or(panes.len() - 1));
         // Scintilla can add space only below a line. For a gap above line 1, all panes get one empty line first.
         let shift = panes.iter().any(|pane| pane.side.gaps.iter().any(|gap| gap.0 == 0)) as usize;
         for (pane, window) in panes.iter().zip(self.panes) {
             fill_pane(window, path, pane, shift);
         }
-        self.changes = self.find_changes(panes, shift);
+        self.changes = self.find_changes(panes.iter().map(|pane| pane.side), shift);
         for (i, window) in self.panes.into_iter().enumerate() {
             // SAFETY: `window` is a live child window.
             unsafe { ShowWindow(window, if i < self.visible { SW_SHOW } else { SW_HIDE }) };
@@ -173,12 +208,67 @@ impl Editor {
         }
     }
 
+    /// Returns the text of the editable pane.
+    pub fn text(&self) -> String {
+        let pane = self.panes[RESULT];
+        let length = send(pane, SCI_GETLENGTH, 0, 0) as usize;
+        let mut text = vec![0u8; length + 1];
+        send(pane, SCI_GETTEXT, length, text.as_mut_ptr() as isize);
+        text.truncate(length);
+        String::from_utf8_lossy(&text).into_owned()
+    }
+
+    /// Replaces a byte range in the editable pane. One Undo takes it back.
+    pub fn replace(&self, range: Range<usize>, text: &str) {
+        let pane = self.panes[RESULT];
+        send(pane, SCI_BEGINUNDOACTION, 0, 0);
+        send(pane, SCI_SETTARGETSTART, range.start, 0);
+        send(pane, SCI_SETTARGETEND, range.end, 0);
+        send_text(pane, SCI_REPLACETARGET, text.len(), text);
+        send(pane, SCI_ENDUNDOACTION, 0, 0);
+    }
+
+    /// Updates the colors, the gaps, and the block buttons of three panes after a change.
+    /// The text, the cursor, the scroll position, and Undo stay.
+    pub fn realign(&mut self, sides: &[Side; 3], blocks: &[Block]) {
+        let result = self.panes[RESULT];
+        let first = send(result, SCI_GETFIRSTVISIBLELINE, 0, 0);
+        let line = send(result, SCI_DOCLINEFROMVISIBLE, first as usize, 0) as usize;
+        let offset = first - send(result, SCI_VISIBLEFROMDOCLINE, line, 0);
+        for (side, window) in sides.iter().zip(self.panes) {
+            send(window, WM_SETREDRAW, 0, 0);
+            mark_pane(window, side, 0);
+        }
+        send(result, SCI_MARGINTEXTCLEARALL, 0, 0);
+        for (line, take) in blocks.iter().flat_map(Block::buttons) {
+            let text = match take {
+                Take::Yours => "Take Yours",
+                Take::Theirs => "Take Theirs",
+                Take::Both => "Take Both",
+            };
+            send_text(result, SCI_MARGINSETTEXT, line, text);
+            send(result, SCI_MARGINSETSTYLE, line, BUTTON_STYLE as isize);
+        }
+        let width = send_text(result, SCI_TEXTWIDTH, BUTTON_STYLE, "Take Theirs ");
+        send(result, SCI_SETMARGINWIDTHN, 1, if blocks.is_empty() { 0 } else { width });
+        self.changes = self.find_changes(sides.iter(), 0);
+        let first = send(result, SCI_VISIBLEFROMDOCLINE, line, 0) + offset;
+        for window in self.panes {
+            send(window, SCI_SETFIRSTVISIBLELINE, first as usize, 0);
+            send(window, WM_SETREDRAW, 1, 0);
+            // SAFETY: `window` is a live child window.
+            unsafe { InvalidateRect(window, null_mut(), 0) };
+        }
+    }
+
     /// Returns the screen lines where a block of colored lines starts, on any side.
-    fn find_changes(&self, panes: &[Pane], shift: usize) -> Vec<isize> {
+    /// With open conflicts, it returns only those.
+    fn find_changes<'a>(&self, sides: impl Iterator<Item = &'a Side> + Clone, shift: usize) -> Vec<isize> {
         let mut changes = vec![];
-        for (pane, window) in panes.iter().zip(self.panes) {
+        let conflicts = sides.clone().any(|side| side.marks.iter().any(|mark| mark.1 == Mark::Conflict));
+        for (side, window) in sides.zip(self.panes) {
             let mut previous = None;
-            for (line, _) in &pane.side.marks {
+            for (line, _) in side.marks.iter().filter(|mark| !conflicts || mark.1 == Mark::Conflict) {
                 if previous.is_none_or(|previous| previous + 1 != *line) {
                     changes.push(send(window, SCI_VISIBLEFROMDOCLINE, line + shift, 0));
                 }
@@ -244,12 +334,18 @@ impl Editor {
 fn prepare_pane(pane: HWND) {
     send(pane, SCI_SETCODEPAGE, SC_CP_UTF8 as usize, 0);
     send(pane, SCI_SETTABWIDTH, 4, 0);
-    send(pane, SCI_SETMARGINWIDTHN, 1, 0);
+    send(pane, SCI_SETMARGINTYPEN, 1, SC_MARGIN_TEXT as isize);
+    send(pane, SCI_SETMARGINSENSITIVEN, 1, 1);
+    send(pane, SCI_SETMARGINCURSORN, 1, SC_CURSORARROW as isize);
+    // The app does not need events for its own changes.
+    send(pane, SCI_SETMODEVENTMASK, 0, 0);
     send(pane, SCI_SETMARGINLEFT, 0, 6);
     send(pane, SCI_SETSCROLLWIDTHTRACKING, 1, 0);
     send(pane, SCI_SETCARETFORE, color(TEXT) as usize, 0);
     send(pane, SCI_ANNOTATIONSETVISIBLE, ANNOTATION_STANDARD as usize, 0);
-    for (mark, rgb) in [(Mark::Added, 0x294436), (Mark::Deleted, 0x484a4a), (Mark::Changed, 0x385570)] {
+    for (mark, rgb) in
+        [(Mark::Added, 0x294436), (Mark::Deleted, 0x484a4a), (Mark::Changed, 0x385570), (Mark::Conflict, 0x45302b)]
+    {
         send(pane, SCI_MARKERDEFINE, mark as usize, SC_MARK_BACKGROUND as isize);
         send(pane, SCI_MARKERSETBACK, mark as usize, color(rgb));
     }
@@ -270,6 +366,8 @@ fn fill_pane(window: HWND, path: &str, pane: &Pane, shift: usize) {
     send(window, SCI_STYLESETFORE, STYLE_LINENUMBER as usize, color(LINE_NUMBER));
     send(window, SCI_STYLESETBACK, STYLE_LINENUMBER as usize, color(BACKGROUND));
     send(window, SCI_STYLESETBACK, GAP_STYLE, color(GAP));
+    send(window, SCI_STYLESETFORE, BUTTON_STYLE, color(0xffffff));
+    send(window, SCI_STYLESETBACK, BUTTON_STYLE, color(BUTTON));
 
     let language = language(path);
     let lexer = language.map_or(null_mut(), |language| {
@@ -286,10 +384,9 @@ fn fill_pane(window: HWND, path: &str, pane: &Pane, shift: usize) {
     }
 
     send(window, SCI_SETREADONLY, 0, 0);
-    // The document that this replaces takes its gaps and marks with it.
-    send(window, SCI_ANNOTATIONCLEARALL, 0, 0);
-    send(window, SCI_MARKERDELETEALL, usize::MAX, 0);
+    send(window, SCI_SETMODEVENTMASK, 0, 0);
     send(window, SCI_MARGINTEXTCLEARALL, 0, 0);
+    send(window, SCI_SETMARGINWIDTHN, 1, 0);
     send(window, SCI_SETSCROLLWIDTH, 1, 0);
     let shifted;
     let text = if shift == 1 {
@@ -301,15 +398,7 @@ fn fill_pane(window: HWND, path: &str, pane: &Pane, shift: usize) {
     send_text(window, SCI_SETTEXT, 0, text);
     send(window, SCI_EMPTYUNDOBUFFER, 0, 0);
 
-    for (line, mark) in &pane.side.marks {
-        send(window, SCI_MARKERADD, line + shift, *mark as isize);
-    }
-    for (above, size) in &pane.side.gaps {
-        let line = above + shift - 1;
-        // The style must cover the text, and an empty text removes the gap.
-        send_text(window, SCI_ANNOTATIONSETTEXT, line, &vec![" "; *size].join("\n"));
-        send(window, SCI_ANNOTATIONSETSTYLE, line, GAP_STYLE as isize);
-    }
+    mark_pane(window, pane.side, shift);
     if shift == 1 {
         send(window, SCI_SETMARGINTYPEN, 0, SC_MARGIN_RTEXT as isize);
         for line in 1..send(window, SCI_GETLINECOUNT, 0, 0) as usize {
@@ -320,13 +409,33 @@ fn fill_pane(window: HWND, path: &str, pane: &Pane, shift: usize) {
         send(window, SCI_SETMARGINTYPEN, 0, SC_MARGIN_NUMBER as isize);
     }
     send(window, SCI_SETREADONLY, pane.read_only as usize, 0);
+    if !pane.read_only {
+        // Enter must add the line end that the file has.
+        let windows = pane.text.split_once('\n').is_some_and(|(line, _)| line.ends_with('\r'));
+        send(window, SCI_SETEOLMODE, if windows { SC_EOL_CRLF } else { SC_EOL_LF } as usize, 0);
+        send(window, SCI_SETMODEVENTMASK, (SC_MOD_INSERTTEXT | SC_MOD_DELETETEXT) as usize, 0);
+    }
+}
+
+/// Replaces the colors and the gaps of a pane.
+fn mark_pane(window: HWND, side: &Side, shift: usize) {
+    send(window, SCI_ANNOTATIONCLEARALL, 0, 0);
+    send(window, SCI_MARKERDELETEALL, usize::MAX, 0);
+    for (line, mark) in &side.marks {
+        send(window, SCI_MARKERADD, line + shift, *mark as isize);
+    }
+    for (above, size) in &side.gaps {
+        let line = above + shift - 1;
+        // The style must cover the text, and an empty text removes the gap.
+        send_text(window, SCI_ANNOTATIONSETTEXT, line, &vec![" "; *size].join("\n"));
+        send(window, SCI_ANNOTATIONSETSTYLE, line, GAP_STYLE as isize);
+    }
 }
 
 /// Handles the keys of the app, and remembers where the user clicked.
 fn pane_listener(
     pane: HWND,
     index: usize,
-    on_key: Rc<dyn Fn(EditorKey)>,
     position: Rc<Cell<isize>>,
     active: Rc<Cell<usize>>,
 ) -> Box<dyn Fn(u32, usize) -> bool> {
@@ -343,13 +452,12 @@ fn pane_listener(
                     key if key == b'F' as u16 && down(VK_CONTROL) => EditorKey::Find,
                     _ => return false,
                 };
-                let on_key = on_key.clone();
-                let callback: Rc<dyn Fn()> = Rc::new(move || on_key(key));
-                later(&callback);
+                emit(EditorEvent::Key(key));
                 true
             }
-            // Ctrl+F and Escape also arrive as characters. The editor must not insert them.
-            WM_CHAR => w == 0x06 || w == 0x1b,
+            // Keys such as Ctrl+F also arrive as control characters. The editor must not insert them.
+            // Enter, Tab, and Backspace already did their work in `WM_KEYDOWN`.
+            WM_CHAR => w < 0x20,
             WM_SETFOCUS => {
                 active.set(index);
                 false
@@ -371,6 +479,7 @@ struct Notification {
     from: HWND,
     id: usize,
     code: u32,
+    position: isize,
 }
 
 /// Keeps all panes at the same scroll position.
@@ -381,6 +490,14 @@ unsafe extern "system" fn host_proc(host: HWND, message: u32, w: WPARAM, l: LPAR
             return DefWindowProcW(host, message, w, l);
         }
         let notification = &*(l as *const Notification);
+        match notification.code {
+            SCN_MODIFIED => emit(EditorEvent::Changed),
+            SCN_MARGINCLICK => {
+                let line = send(notification.from, SCI_LINEFROMPOSITION, notification.position as usize, 0);
+                emit(EditorEvent::Button(line as usize));
+            }
+            _ => {}
+        }
         if notification.code == SCN_UPDATEUI {
             for id in (1..=PANES).filter(|id| *id != notification.id) {
                 let other = GetDlgItem(host, id as i32);
