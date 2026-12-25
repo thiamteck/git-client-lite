@@ -1,0 +1,3 @@
+# Put the Visual C++ runtime into the exe, so that it runs on a computer without that package.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
