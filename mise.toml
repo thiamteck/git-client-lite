@@ -1,5 +1,6 @@
 [tools]
 rust = { version = "1.100.1", profile = "minimal", components = "clippy,rustfmt" }
+"github:EmbarkStudios/cargo-about" = "0.9.3"
 
 [env]
 # Build files are large, so keep them out of the project folder, which can be a synced folder.

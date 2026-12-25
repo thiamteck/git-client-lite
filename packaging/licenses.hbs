@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Git Client Lite: licenses of the included packages</title>
+<style>body { font-family: sans-serif; max-width: 60em; margin: 2em auto; } pre { white-space: pre-wrap; }</style>
+</head>
+<body>
+<h1>Licenses of the included packages</h1>
+<p>The licenses of Scintilla and Lexilla are in separate files next to this file.</p>
+<p>Slint (packages <code>slint</code> and <code>i-slint-*</code>) is used under the <a href="https://github.com/slint-ui/slint/blob/v1.19.1/LICENSES/LicenseRef-Slint-Royalty-free-2.0.md">Slint Royalty-free License 2.0</a>.</p>
+{{#each licenses}}
+<h2>{{name}}</h2>
+<ul>
+{{#each used_by}}
+<li>{{crate.name}} {{crate.version}}</li>
+{{/each}}
+</ul>
+<pre>{{text}}</pre>
+{{/each}}
+</body>
+</html>

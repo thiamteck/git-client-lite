@@ -1,0 +1,10 @@
+# Licenses that packages in the exe can use. cargo-about stops at any other license.
+accepted = [
+    "MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "BSL-1.0", "Unicode-3.0", "Zlib",
+    "LicenseRef-Slint-Royalty-free-2.0",
+]
+targets = ["x86_64-pc-windows-msvc"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# scintilla-sys: its license files are copied by packaging\build.ps1.
+private = { ignore = true }
