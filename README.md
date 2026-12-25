@@ -1,6 +1,6 @@
 # Git Client Lite
 
-A small Git client for Windows. It follows the Git client of IntelliJ IDEA: check the files that you want, and commit them. There is no staging step.
+**A small Git client for Windows, inspired by the Git client of IntelliJ IDEA.** Check the files that you want, and commit them. There is no staging step.
 
 - The Commit tab groups files into "Changes" and "Unversioned Files".
 - The Files tab opens every file, also files without changes.
@@ -60,3 +60,5 @@ The tests for the windows are in [docs/manual-checklist.md](docs/manual-checklis
 The code of Git Client Lite has the [MIT license](LICENSE).
 
 The app uses [Slint](https://slint.dev) under its royalty-free license, and [Scintilla and Lexilla](https://www.scintilla.org). The About window shows the Scintilla license.
+
+IntelliJ IDEA is a product of JetBrains. This project has no connection to JetBrains.
