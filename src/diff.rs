@@ -17,6 +17,7 @@ pub enum Mark {
     Added,
     Deleted,
     Changed,
+    Conflict,
 }
 
 /// How one side of a diff looks.

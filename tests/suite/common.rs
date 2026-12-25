@@ -22,17 +22,31 @@ impl TestRepo {
 
     /// A merge of `side` into `main` with a conflict in the file `a`.
     pub fn conflict() -> TestRepo {
+        TestRepo::merge_of(&[("a", "base\n")], &[("a", "main\n")], &[("a", "side\n")])
+    }
+
+    /// A merge of `side` into `main` with a conflict. Each list has all files of one version.
+    pub fn merge_of(
+        base: &[(&str, impl AsRef<[u8]>)],
+        yours: &[(&str, impl AsRef<[u8]>)],
+        theirs: &[(&str, impl AsRef<[u8]>)],
+    ) -> TestRepo {
         let repo = TestRepo::new();
-        repo.write("a", "base\n");
-        repo.commit_all("base");
+        repo.commit_files("base", base);
         repo.sh(&["switch", "-q", "-c", "side"]);
-        repo.write("a", "side\n");
-        repo.commit_all("side");
+        repo.commit_files("side", theirs);
         repo.sh(&["switch", "-q", "main"]);
-        repo.write("a", "main\n");
-        repo.commit_all("main");
+        repo.commit_files("main", yours);
         assert!(repo.git.run(&["merge", "side"]).is_err());
         repo
+    }
+
+    fn commit_files(&self, message: &str, files: &[(&str, impl AsRef<[u8]>)]) {
+        self.sh(&["rm", "-rq", "--ignore-unmatch", "."]);
+        for (path, content) in files {
+            fs::write(self.git.root().join(path), content).unwrap();
+        }
+        self.commit_all(message);
     }
 
     fn at(dir: tempfile::TempDir) -> TestRepo {

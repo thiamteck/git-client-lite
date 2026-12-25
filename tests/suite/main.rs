@@ -7,6 +7,7 @@ mod diff;
 mod files;
 mod git;
 mod log;
+mod merge;
 mod state;
 mod status;
 mod text;
