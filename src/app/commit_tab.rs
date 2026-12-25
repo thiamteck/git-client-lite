@@ -5,12 +5,22 @@ use crate::branches;
 use crate::commit;
 use crate::files;
 use crate::git::GitError;
+use crate::merge;
 use crate::status::{self, Entry, Kind, Operation, Status};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+const CONFLICTS: &str = "Conflicts";
 const CHANGES: &str = "Changes";
 const UNVERSIONED: &str = "Unversioned Files";
+
+fn group_of(entry: &Entry) -> &'static str {
+    match entry.kind {
+        Kind::Conflicted => CONFLICTS,
+        Kind::Unversioned => UNVERSIONED,
+        _ => CHANGES,
+    }
+}
 
 /// The position of the color in `Theme.kinds`.
 pub fn color(kind: &Kind) -> i32 {
@@ -31,8 +41,7 @@ pub fn folder_of(path: &str) -> String {
 
 /// Tells if a file is in the group or folder with this key, such as `Changes` or `Changes/src/ui`.
 fn in_group(key: &str, entry: &Entry) -> bool {
-    let group = if entry.kind == Kind::Unversioned { UNVERSIONED } else { CHANGES };
-    format!("{group}/{}", entry.path).strip_prefix(key).is_some_and(|rest| rest.starts_with('/'))
+    format!("{}/{}", group_of(entry), entry.path).strip_prefix(key).is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// Builds the visible rows. `closed` has the keys of the closed groups and folders.
@@ -43,11 +52,9 @@ pub fn commit_rows(
     tree: bool,
 ) -> Vec<CommitRow> {
     let checked = |entry: &Entry| checks.get(&status::key(entry)) == Some(&true);
-    let (unversioned, mut changes): (Vec<&Entry>, Vec<&Entry>) =
-        status.entries.iter().partition(|entry| entry.kind == Kind::Unversioned);
-    changes.sort_by_key(|entry| entry.kind != Kind::Conflicted);
     let mut rows = vec![];
-    for (name, entries) in [(CHANGES, changes), (UNVERSIONED, unversioned)] {
+    for name in [CONFLICTS, CHANGES, UNVERSIONED] {
+        let entries: Vec<&Entry> = status.entries.iter().filter(|entry| group_of(entry) == name).collect();
         if entries.is_empty() {
             continue;
         }
@@ -115,6 +122,8 @@ pub struct CommitTab {
     rows: Vec<CommitRow>,
     /// The message that the user typed before Amend replaced it.
     typed: String,
+    /// The message that Git prepared for the open merge.
+    prepared: String,
 }
 
 impl CommitTab {
@@ -148,11 +157,9 @@ fn banner(status: &Status) -> (&'static str, bool) {
     match status.operation {
         Operation::None if conflicts => ("Some files have conflicts. Edit them, and then mark them as resolved.", true),
         Operation::None => ("", false),
-        Operation::Merge if conflicts => (
-            "A merge is in progress. Edit the files with conflicts in another program. \
-             Then right-click each file and select \"Mark as Resolved\".",
-            true,
-        ),
+        Operation::Merge if conflicts => {
+            ("A merge is in progress. Select each file under Conflicts, and solve it.", true)
+        }
         Operation::Merge => ("A merge is in progress. The commit contains all changes.", false),
         Operation::Rebase => ("A rebase is in progress. Finish it in a terminal.", true),
         Operation::CherryPick => ("A cherry-pick is in progress. Finish it in a terminal.", true),
@@ -189,6 +196,7 @@ impl App {
         ui.on_commit(move |push| spawn(app.clone().commit(push)));
         let app = self.clone();
         ui.on_set_amend(move |on| app.set_amend(on));
+        ui.on_abort_merge(self.handler(|app| spawn(app.clone().abort_merge())));
     }
 
     /// Takes a new status from a refresh.
@@ -212,12 +220,33 @@ impl App {
             let app = self.clone();
             spawn(async move {
                 let message = app.read(Slot::Message, commit::merge_message).await;
+                let Some(message) = message.filter(|_| app.in_merge()) else { return };
                 if app.ui.get_message().is_empty() {
-                    app.ui.set_message(message.unwrap_or_default().into());
+                    app.ui.set_message(message.as_str().into());
                 }
+                app.commit.borrow_mut().prepared = message;
             });
         }
+        if was_merge && !merge {
+            let prepared = std::mem::take(&mut self.commit.borrow_mut().prepared);
+            if ui.get_message() == prepared {
+                ui.set_message("".into());
+            }
+        }
         self.update_commit_rows();
+    }
+
+    pub fn in_merge(&self) -> bool {
+        self.commit.borrow().status.operation == Operation::Merge
+    }
+
+    async fn abort_merge(self: Rc<Self>) {
+        let text = "This discards the merge and all solved conflicts. \
+                    Git cannot always restore changes that you did not commit before the merge.";
+        let root = self.root();
+        if self.ask("Abort the merge?", text, "Abort Merge").await && self.root() == root {
+            self.write("Abort Merge", |git, _| merge::abort(git)).await;
+        }
     }
 
     pub fn update_commit_rows(&self) {
@@ -425,9 +454,11 @@ mod tests {
     }
 
     #[test]
-    fn conflicted_files_come_first() {
-        let rows = rows(vec![entry("a", Kind::Modified), entry("z", Kind::Conflicted)], &[], &[]);
-        assert_eq!(names(&rows), [CHANGES, "z", "a"]);
+    fn conflicted_files_have_their_own_group() {
+        let entries = vec![entry("a", Kind::Modified), entry("z", Kind::Conflicted)];
+        for rows in [rows(entries.clone(), &[], &[]), tree(entries.clone(), &[], &[])] {
+            assert_eq!(names(&rows), ["Conflicts", "z", "Changes", "a"]);
+        }
     }
 
     #[test]

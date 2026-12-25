@@ -60,7 +60,31 @@ pub fn fetch(git: &Git, cancel: &Cancel) -> Result<(), GitError> {
     run_remote(git, &["fetch", "--all", "--prune"], cancel)
 }
 
-/// Pulls only if no merge is necessary, because the app has no merge screen yet.
+/// Merges a branch into the current one. A merge that stops with conflicts is no error.
+pub fn merge(git: &Git, branch: &Branch) -> Result<(), GitError> {
+    // The full name cannot mean a tag, but Git would write it into the message.
+    let message = match &branch.remote {
+        Some(remote) => format!("Merge remote-tracking branch '{remote}/{}'", branch.name),
+        None => format!("Merge branch '{}'", branch.name),
+    };
+    run_merge(git, &["-m", &message, &branch.full_ref()])
+}
+
+pub fn merge_upstream(git: &Git) -> Result<(), GitError> {
+    run_merge(git, &["--no-edit", "@{upstream}"])
+}
+
+fn run_merge(git: &Git, args: &[&str]) -> Result<(), GitError> {
+    let in_merge = || git.git_path("MERGE_HEAD").exists();
+    let before = in_merge();
+    git.run(&[&["merge", "--quiet"], args].concat()).map(drop).or_else(|error| {
+        let started = !before && in_merge();
+        let conflicts = started && git.run(&["ls-files", "-u"]).is_ok_and(|files| !files.is_empty());
+        if conflicts { Ok(()) } else { Err(error) }
+    })
+}
+
+/// Pulls only if no merge is necessary. For a merge, the app asks first and calls `merge_upstream`.
 /// Only the fetch can stop. A stop while Git writes files breaks the working tree, so this does not use `git pull`.
 pub fn pull(git: &Git, cancel: &Cancel) -> Result<(), GitError> {
     git.run(&["rev-parse", "--verify", "--quiet", "@{upstream}"])

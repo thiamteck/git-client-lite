@@ -54,6 +54,7 @@ export component CommitTab inherits Rectangle {
     callback context(int, length, length);
     callback commit(bool);
     callback set-amend(bool);
+    callback abort-merge();
     property <bool> can-commit: root.message != "" && (root.has-checked || root.amend) && !root.blocked && !root.busy;
 
     function move(by: int) {
@@ -73,7 +74,12 @@ export component CommitTab inherits Rectangle {
             background: Theme.banner;
             VerticalLayout {
                 padding: 8px;
+                spacing: 6px;
                 Label { text: root.banner; wrap: word-wrap; overflow: clip; }
+                if root.locked: HorizontalLayout {
+                    alignment: start;
+                    Push { text: "Abort Merge..."; selected: true; enabled: !root.busy; clicked => { root.abort-merge(); } }
+                }
             }
         }
         keys := FocusScope {

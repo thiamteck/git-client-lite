@@ -1,7 +1,9 @@
 use crate::common::TestRepo;
 use git_client_lite::branches::*;
+use git_client_lite::commit::merge_message;
 use git_client_lite::git::Cancel;
-use git_client_lite::status;
+use git_client_lite::merge::abort;
+use git_client_lite::status::{self, Operation};
 use std::path::PathBuf;
 
 /// A bare remote with the branches `main` and `feature/x`, and one clone of it.
@@ -128,6 +130,63 @@ fn pull_fast_forward_and_diverged() {
     assert_eq!(status::load(&repo.git).unwrap().behind, 1);
     assert!(pull(&repo.git, &Cancel::default()).is_err());
     assert_eq!(repo.sh(&["rev-parse", "HEAD"]), head);
+    merge_upstream(&repo.git).unwrap();
+    assert_eq!(repo.sh(&["log", "-1", "--format=%s"]), "Merge remote-tracking branch 'origin/main'");
+    assert_eq!((repo.read("a"), repo.read("b")), ("local".into(), "other".into()));
+}
+
+/// A branch `side` and the current branch `main` that both have new commits, but no conflict.
+fn two_branches() -> TestRepo {
+    let repo = TestRepo::new();
+    repo.write("a", "a\n");
+    repo.commit_all("base");
+    repo.sh(&["switch", "-q", "-c", "side"]);
+    repo.write("b", "b\n");
+    repo.commit_all("side");
+    repo.sh(&["switch", "-q", "main"]);
+    repo.write("c", "c\n");
+    repo.commit_all("main");
+    repo
+}
+
+#[test]
+fn merges_a_branch() {
+    let repo = two_branches();
+    // A tag with the same name must not win.
+    repo.sh(&["tag", "side", "main"]);
+    merge(&repo.git, &branch("side", None, false)).unwrap();
+    assert_eq!(repo.read("b"), "b\n");
+    assert_eq!(repo.sh(&["log", "-1", "--format=%s"]), "Merge branch 'side'");
+}
+
+#[test]
+fn a_merge_with_conflicts_is_not_an_error() {
+    let repo = TestRepo::conflict();
+    let side = branch("side", None, false);
+    // The merge of `conflict()` is still open, so Git refuses a second one.
+    assert!(merge(&repo.git, &side).unwrap_err().output.contains("unmerged files"));
+    abort(&repo.git).unwrap();
+    merge(&repo.git, &side).unwrap();
+    assert_eq!(merge_message(&repo.git), "Merge branch 'side'");
+    assert_eq!(status::load(&repo.git).unwrap().operation, Operation::Merge);
+}
+
+#[test]
+fn shows_why_git_refuses_a_merge() {
+    let repo = TestRepo::conflict();
+    abort(&repo.git).unwrap();
+    repo.write("a", "local\n");
+    let error = merge(&repo.git, &branch("side", None, false)).unwrap_err();
+    assert!(error.output.contains("would be overwritten by merge"), "{error}");
+    assert_eq!(repo.read("a"), "local\n");
+}
+
+#[test]
+fn shows_the_output_of_a_failed_merge_hook() {
+    let repo = two_branches();
+    repo.write(".git/hooks/pre-merge-commit", "#!/bin/sh\necho 'hook says no' >&2\nexit 1\n");
+    let error = merge(&repo.git, &branch("side", None, false)).unwrap_err();
+    assert!(error.output.contains("hook says no"), "{error}");
 }
 
 #[test]

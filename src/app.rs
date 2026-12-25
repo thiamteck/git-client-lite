@@ -316,6 +316,11 @@ impl App {
         job: impl FnOnce(&Git, &Cancel) -> Result<(), GitError> + Send + 'static,
     ) -> bool {
         let result = self.run_write(title, job).await;
+        self.report(title, result).await
+    }
+
+    /// Shows the error of `run_write`. Returns true if the command succeeded.
+    async fn report(&self, title: &str, result: Option<Result<(), GitError>>) -> bool {
         if let Some(Err(error)) = &result
             && error.output != CANCELED
         {

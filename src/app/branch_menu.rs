@@ -6,20 +6,24 @@ use crate::git::{Cancel, Git, GitError};
 use crate::status;
 use std::rc::Rc;
 
-const DIVERGED: &str = "Your branch and the remote branch both have new commits. This version cannot merge them. \
-                        Merge in a terminal, and then refresh.";
+/// The output of a pull that needs a merge. The app then asks the user.
+const DIVERGED: &str = "Your branch and the remote branch both have new commits.";
+const NEW: &str = "New Branch...";
+const MERGE: &str = "Merge into Current...";
 
-/// Pulls. If the branches diverged, the error says what to do.
 fn pull(git: &Git, cancel: &Cancel) -> Result<(), GitError> {
     branches::pull(git, cancel).map_err(|error| match status::load(git) {
-        Ok(status) if status.ahead > 0 && status.behind > 0 => GitError { output: DIVERGED.into(), ..error },
+        // The fetch comes first. If it failed, its error is the important one.
+        Ok(status) if status.ahead > 0 && status.behind > 0 && error.command.starts_with("git merge") => {
+            GitError { output: DIVERGED.into(), ..error }
+        }
         _ => error,
     })
 }
 
-/// Builds the branch menu. Each branch has its position in `branches`.
-fn menu_items(branches: &[Branch]) -> Vec<(MenuItem, Option<usize>)> {
-    let mut items = vec![(item("New Branch...", ""), None)];
+/// Builds a branch menu that starts with these commands. Each branch has its position in `branches`.
+fn menu_items(commands: &[&str], branches: &[Branch]) -> Vec<(MenuItem, Option<usize>)> {
+    let mut items: Vec<_> = commands.iter().map(|command| (item(command, ""), None)).collect();
     let mut group = None;
     for (i, branch) in branches.iter().enumerate() {
         if group != Some(&branch.remote) {
@@ -36,12 +40,12 @@ impl App {
     pub fn connect_branches(self: &Rc<Self>) {
         let ui = &self.ui;
         ui.on_fetch(self.handler(|app| app.run_remote("Fetch", branches::fetch)));
-        ui.on_pull(self.handler(|app| app.run_remote("Pull", pull)));
+        ui.on_pull(self.handler(|app| spawn(app.clone().pull())));
         ui.on_push(self.handler(|app| app.run_remote("Push", branches::push)));
         let app = self.clone();
         ui.on_branch_menu(move |x, y| {
             let branches = app.log.borrow().branches.clone();
-            let (items, positions): (Vec<_>, Vec<_>) = menu_items(&branches).into_iter().unzip();
+            let (items, positions): (Vec<_>, Vec<_>) = menu_items(&[NEW, MERGE], &branches).into_iter().unzip();
             app.menu(x, y, items, true, move |app, i| {
                 let app = app.clone();
                 match positions[i].map(|i| branches[i].clone()) {
@@ -49,10 +53,41 @@ impl App {
                     Some(branch) => spawn(async move {
                         app.write("Switch", move |git, _| branches::switch(git, &branch)).await;
                     }),
-                    None => spawn(app.new_branch()),
+                    None if i == 0 => spawn(app.new_branch()),
+                    None => app.merge_menu(x, y),
                 }
             });
         });
+    }
+
+    /// Shows all other branches. A click merges one into the current branch.
+    fn merge_menu(self: &Rc<Self>, x: f32, y: f32) {
+        let mut branches = self.log.borrow().branches.clone();
+        branches.retain(|branch| !branch.current);
+        let title = format!("Merge into {}", self.ui.get_branch_name());
+        let (mut items, positions): (Vec<_>, Vec<_>) = menu_items(&[&title], &branches).into_iter().unzip();
+        items[0].header = true;
+        self.menu(x, y, items, true, move |app, i| {
+            let Some(branch) = positions[i].map(|i| branches[i].clone()) else { return };
+            let app = app.clone();
+            spawn(async move {
+                app.write("Merge", move |git, _| branches::merge(git, &branch)).await;
+            });
+        });
+    }
+
+    async fn pull(self: Rc<Self>) {
+        let root = self.root();
+        match self.run_write("Pull", pull).await {
+            Some(Err(error)) if error.output == DIVERGED => {
+                if self.ask("Merge the remote branch?", DIVERGED, "Merge").await && self.root() == root {
+                    self.write("Merge", |git, _| branches::merge_upstream(git)).await;
+                }
+            }
+            result => {
+                self.report("Pull", result).await;
+            }
+        }
     }
 
     fn run_remote(
@@ -96,14 +131,15 @@ mod tests {
             remote: remote.map(String::from),
             current,
         };
-        let items =
-            menu_items(&[branch("dev", None, false), branch("main", None, true), branch("dev", Some("origin"), false)]);
+        let branches = [branch("dev", None, false), branch("main", None, true), branch("dev", Some("origin"), false)];
+        let items = menu_items(&[NEW, MERGE], &branches);
         let rows: Vec<_> =
             items.iter().map(|(item, i)| (item.text.as_str(), item.header, item.detail.as_str(), *i)).collect();
         assert_eq!(
             rows,
             [
                 ("New Branch...", false, "", None),
+                ("Merge into Current...", false, "", None),
                 ("Local", true, "", None),
                 ("dev", false, "", Some(0)),
                 ("main", false, "✓", Some(1)),
