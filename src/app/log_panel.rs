@@ -4,6 +4,7 @@ use super::commit_tab::split_path;
 use super::view::View;
 use super::{App, BranchRow, FileRow, GraphLine, LogLabel, LogRow, MenuItem, Slot, item, model, set_rows, spawn};
 use crate::branches::{self, Branch};
+use crate::git::{Git, GitError};
 use crate::log::{self, Commit, Details, GraphRow, LabelKind, Lanes, PAGE, Scope};
 use slint::{Model, ModelNotify, ModelRc, ModelTracker, Timer, TimerMode};
 use std::cell::RefCell;
@@ -101,6 +102,8 @@ pub struct LogPanel {
     scopes: Vec<Option<Scope>>,
     scope: Scope,
     rows: Rc<LogModel>,
+    /// The scope and the refs that the rows belong to.
+    loaded: Option<(Scope, String)>,
     loading: bool,
     /// The commit that the user selected, and its details.
     details: Option<(String, Details)>,
@@ -115,6 +118,7 @@ impl Default for LogPanel {
             scopes: vec![],
             scope: Scope::All,
             rows,
+            loaded: None,
             loading: false,
             details: None,
             settle: Timer::default(),
@@ -204,12 +208,30 @@ impl App {
     }
 
     async fn refresh_log(self: Rc<Self>) {
-        let scope = self.log.borrow().scope.clone();
-        let Some(result) = self.read(Slot::Log, move |git| log::load(git, &scope, 0)).await else { return };
+        let (scope, loaded) = {
+            let log = self.log.borrow();
+            (log.scope.clone(), log.loaded.clone())
+        };
+        let job = move |git: &Git| -> Result<_, GitError> {
+            let new = (scope, log::refs(git)?);
+            if loaded.as_ref() == Some(&new) {
+                return Ok(None);
+            }
+            let commits = log::load(git, &new.0, 0)?;
+            Ok(Some((new, commits)))
+        };
+        let Some(result) = self.read(Slot::Log, job).await else { return };
         self.log.borrow_mut().loading = false;
         let commits = match result {
-            Ok(commits) => commits,
-            Err(error) => return self.ui.set_log_error(error.to_string().into()),
+            Ok(None) => return,
+            Ok(Some((loaded, commits))) => {
+                self.log.borrow_mut().loaded = Some(loaded);
+                commits
+            }
+            Err(error) => {
+                self.log.borrow_mut().loaded = None;
+                return self.ui.set_log_error(error.to_string().into());
+            }
         };
         self.ui.set_log_error("".into());
         let rows = self.log.borrow().rows.clone();

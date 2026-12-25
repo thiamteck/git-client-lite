@@ -19,6 +19,7 @@ use log_panel::LogPanel;
 use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
 use slint::{ComponentHandle, LogicalSize, Model, ModelRc, PhysicalPosition, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -122,6 +123,8 @@ pub struct App {
     shown: Cell<u64>,
     view: RefCell<Option<View>>,
     commit: RefCell<CommitTab>,
+    /// The typed commit message of each repository that was open before.
+    drafts: RefCell<HashMap<PathBuf, String>>,
     files: RefCell<FilesTab>,
     log: RefCell<LogPanel>,
 }
@@ -170,6 +173,7 @@ impl App {
             shown: Cell::default(),
             view: RefCell::default(),
             commit: RefCell::default(),
+            drafts: RefCell::default(),
             files: RefCell::default(),
             log: RefCell::default(),
         });
@@ -327,6 +331,9 @@ impl App {
         }
         let cancel = Cancel::default();
         *self.writing.borrow_mut() = Some(cancel.clone());
+        // Drop a status that Git reads right now, for the same reason as in `refresh`.
+        let status = &self.reads[Slot::Status as usize];
+        status.set(status.get() + 1);
         self.ui.set_busy(title.into());
         self.ui.set_can_cancel(matches!(title, "Fetch" | "Pull" | "Push"));
         let result = background(move || job(&git, &cancel)).await;
@@ -367,6 +374,10 @@ impl App {
         for read in &self.reads {
             read.set(read.get() + 1);
         }
+        if let Some(old) = self.root() {
+            self.drafts.borrow_mut().insert(old, self.typed_message());
+        }
+        let draft = self.drafts.borrow().get(&root).cloned().unwrap_or_default();
         *self.git.borrow_mut() = Some(git);
         self.state.borrow_mut().add_recent(&root);
         self.show_recent();
@@ -379,7 +390,7 @@ impl App {
         *self.commit.borrow_mut() = CommitTab::default();
         *self.files.borrow_mut() = FilesTab::default();
         self.clear_log();
-        self.ui.set_message("".into());
+        self.ui.set_message(draft.into());
         self.ui.set_amend(false);
         self.clear_view("Select a file.");
         self.refresh();
@@ -411,6 +422,10 @@ impl App {
     }
 
     fn refresh(self: &Rc<Self>) {
+        // During a commit, a new file looks like an added file for a moment. A refresh follows each command.
+        if self.writing.borrow().is_some() {
+            return;
+        }
         spawn(self.clone().refresh_files());
         spawn(self.clone().refresh_branches());
         let app = self.clone();

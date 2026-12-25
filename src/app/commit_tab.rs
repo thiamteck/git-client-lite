@@ -244,6 +244,11 @@ impl App {
         });
     }
 
+    /// The message that the user typed. With Amend, the message box has another text.
+    pub fn typed_message(&self) -> String {
+        if self.ui.get_amend() { self.commit.borrow().typed.clone() } else { self.ui.get_message().into() }
+    }
+
     async fn commit(self: Rc<Self>, push: bool) {
         let (entries, merge) = {
             let tab = self.commit.borrow();
@@ -262,6 +267,7 @@ impl App {
         if self.root() != root {
             return;
         }
+        let sent = message.clone();
         let job = move |git: &_, _: &_| -> Result<(), GitError> {
             if merge { commit::commit_merge(git, &message) } else { commit::commit(git, &entries, &message, amend) }
         };
@@ -269,7 +275,10 @@ impl App {
             return;
         }
         self.ui.set_amend(false);
-        self.ui.set_message("".into());
+        // The user can type the next message during a slow commit.
+        if self.ui.get_message() == sent {
+            self.ui.set_message("".into());
+        }
         self.commit.borrow_mut().typed.clear();
         if push {
             self.write("Push", branches::push).await;

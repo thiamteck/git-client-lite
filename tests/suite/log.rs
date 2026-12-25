@@ -176,3 +176,28 @@ fn a_lane_that_is_reused_has_no_straight_line() {
     assert_eq!(ends(&merge.top), [(0, 0), (1, 0)]);
     assert_eq!(ends(&merge.bottom), [(0, 0), (0, 1)]);
 }
+
+#[test]
+fn refs_change_only_with_the_history() {
+    let repo = TestRepo::new();
+    let mut seen = vec![refs(&repo.git).unwrap()];
+    let mut next = |change: &dyn Fn()| {
+        change();
+        let new = refs(&repo.git).unwrap();
+        assert_eq!(new, refs(&repo.git).unwrap());
+        assert!(!seen.contains(&new), "{new}");
+        seen.push(new);
+    };
+    repo.write("a", "one\n");
+    next(&|| repo.commit_all("one"));
+    next(&|| drop(repo.sh(&["branch", "other"])));
+    next(&|| drop(repo.sh(&["switch", "-q", "other"])));
+    next(&|| drop(repo.sh(&["tag", "v1"])));
+    next(&|| drop(repo.sh(&["switch", "-q", "--detach"])));
+    next(&|| drop(repo.sh(&["commit", "-q", "--allow-empty", "-m", "two"])));
+
+    let before = refs(&repo.git).unwrap();
+    repo.write("a", "two\n");
+    repo.sh(&["add", "a"]);
+    assert_eq!(refs(&repo.git).unwrap(), before);
+}

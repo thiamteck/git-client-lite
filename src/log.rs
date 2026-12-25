@@ -56,6 +56,13 @@ pub fn load(git: &Git, scope: &Scope, skip: usize) -> Result<Vec<Commit>, GitErr
     Ok(String::from_utf8_lossy(&out).split('\0').filter_map(parse).collect())
 }
 
+/// Returns the position of `HEAD` and of each branch and tag. If this text is the same, the log is the same too.
+pub fn refs(git: &Git) -> Result<String, GitError> {
+    let refs = git.text(&["for-each-ref", "--format=%(HEAD) %(objectname) %(refname)"])?;
+    let head = git.text(&["rev-parse", "--verify", "--quiet", "HEAD"]).unwrap_or_default();
+    Ok(format!("{head}\n{refs}"))
+}
+
 fn parse(record: &str) -> Option<Commit> {
     let mut fields = record.splitn(6, '\x1f').map(String::from);
     Some(Commit {
