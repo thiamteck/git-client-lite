@@ -4,11 +4,11 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::ptr::null_mut;
 use std::rc::Rc;
 use std::time::Duration;
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Globalization::{CP_ACP, MultiByteToWideChar};
 use windows_sys::Win32::Graphics::Dwm::{DWM_BB_ENABLE, DWM_BLURBEHIND, DwmEnableBlurBehindWindow};
 use windows_sys::Win32::Graphics::Gdi::{
-    ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+    ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
@@ -128,6 +128,19 @@ pub fn enable(hwnd: isize, enabled: bool) {
     // SAFETY: `EnableWindow` accepts any value, and it fails for a window that is gone.
     unsafe {
         EnableWindow(hwnd as HWND, enabled as i32);
+    }
+}
+
+/// Tells if a window is not larger than the usable part of its monitor.
+pub fn fits_on_screen(hwnd: isize) -> bool {
+    // SAFETY: All pointers are to local values, and `cbSize` has the real size.
+    unsafe {
+        let (mut window, mut info) = (std::mem::zeroed::<RECT>(), std::mem::zeroed::<MONITORINFO>());
+        info.cbSize = size_of::<MONITORINFO>() as u32;
+        GetWindowRect(hwnd as HWND, &mut window);
+        GetMonitorInfoW(MonitorFromWindow(hwnd as HWND, MONITOR_DEFAULTTONEAREST), &mut info);
+        let area = info.rcWork;
+        window.right - window.left <= area.right - area.left && window.bottom - window.top <= area.bottom - area.top
     }
 }
 

@@ -1,0 +1,168 @@
+import { ListView } from "std-widgets.slint";
+import { Theme, Label, Push, Splitter } from "theme.slint";
+import { MenuWindow, MenuItem } from "menu.slint";
+import { DialogWindow } from "dialog.slint";
+import { CommitTab, CommitRow, Check } from "commit.slint";
+
+export { MenuWindow, MenuItem, DialogWindow, CommitRow, Check }
+
+export component Main inherits Window {
+    in property <string> repo-name;
+    in property <string> branch-name;
+    in property <bool> has-repo;
+    /// The title of the running command, or an empty text.
+    in property <string> busy;
+    in property <bool> can-cancel;
+    in property <string> view-title;
+    /// Shown in place of the editor.
+    in property <string> notice;
+    in property <[string]> recent;
+    in property <[CommitRow]> changes <=> commit-tab.rows;
+    in-out property <int> current-change <=> commit-tab.current;
+    in-out property <string> message <=> commit-tab.message;
+    in property <string> banner <=> commit-tab.banner;
+    in-out property <bool> amend <=> commit-tab.amend;
+    in property <bool> amend-enabled <=> commit-tab.amend-enabled;
+    in property <bool> has-checked <=> commit-tab.has-checked;
+    in property <bool> locked <=> commit-tab.locked;
+    in property <bool> blocked <=> commit-tab.blocked;
+    /// The view shows the plain file, and not the diff.
+    in-out property <bool> view-as-file;
+    in property <bool> view-has-diff;
+    in-out property <int> tab;
+    in-out property <length> left-width: 340px;
+    in-out property <length> log-height: 220px;
+    in-out property <bool> log-open: true;
+    out property <length> area-x: area.absolute-position.x;
+    out property <length> area-y: area.absolute-position.y;
+    out property <length> area-width: area.width;
+    out property <length> area-height: area.height;
+
+    callback relayout();
+    callback repo-menu(length, length);
+    callback open-folder();
+    callback open-recent(int);
+    callback cancel();
+    callback refresh();
+    callback toggle <=> commit-tab.toggle;
+    callback fold <=> commit-tab.fold;
+    callback select-change <=> commit-tab.select;
+    callback change-menu <=> commit-tab.context;
+    callback commit <=> commit-tab.commit;
+    callback set-amend <=> commit-tab.set-amend;
+
+    in property <string> window-title;
+    title: root.window-title;
+    background: Theme.background;
+    default-font-family: Theme.font;
+    default-font-size: 13px;
+    min-width: 760px;
+    min-height: 420px;
+    changed area-x => { root.relayout(); }
+    changed area-y => { root.relayout(); }
+    changed area-width => { root.relayout(); }
+    changed area-height => { root.relayout(); }
+    forward-focus: keys;
+
+    keys := FocusScope {
+        capture-key-pressed(event) => {
+            if (event.text == Key.F5) { root.refresh(); return accept; }
+            reject
+        }
+        VerticalLayout {
+            // A fixed position keeps the size of the window independent of its content.
+            x: 0px;
+            y: 0px;
+            Rectangle {
+                height: 36px;
+                HorizontalLayout {
+                    padding: 5px;
+                    spacing: 4px;
+                    repo-button := Push {
+                        text: root.has-repo ? root.repo-name : "Open";
+                        arrow: true;
+                        description: "Repository";
+                        clicked => { root.repo-menu(self.absolute-position.x, self.absolute-position.y + self.height); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    if root.busy != "": Label { text: root.busy; color: Theme.dim; }
+                    if root.busy != "" && root.can-cancel: Push { text: "Cancel"; clicked => { root.cancel(); } }
+                }
+            }
+            Rectangle { height: 1px; background: Theme.border; }
+            Rectangle {
+                vertical-stretch: 1;
+                if !root.has-repo: VerticalLayout {
+                    alignment: center;
+                    spacing: 12px;
+                    Label { text: root.notice; horizontal-alignment: center; wrap: word-wrap; }
+                    HorizontalLayout {
+                        alignment: center;
+                        Push { text: "Open..."; primary: true; clicked => { root.open-folder(); } }
+                    }
+                    for folder[i] in root.recent: HorizontalLayout {
+                        alignment: center;
+                        Push { text: folder; clicked => { root.open-recent(i); } }
+                    }
+                }
+                HorizontalLayout {
+                    visible: root.has-repo;
+                    vertical-stretch: 1;
+                    left := Rectangle {
+                        width: clamp(root.left-width, 200px, max(200px, root.width - 400px));
+                        clip: true;
+                        VerticalLayout {
+                            HorizontalLayout {
+                                padding: 4px;
+                                spacing: 4px;
+                                alignment: start;
+                                Push { text: "Commit"; selected: root.tab == 0; clicked => { root.tab = 0; } }
+                                Push { text: "Files"; selected: root.tab == 1; clicked => { root.tab = 1; } }
+                            }
+                            Rectangle {
+                                vertical-stretch: 1;
+                                commit-tab := CommitTab { visible: root.tab == 0; busy: root.busy != ""; }
+                            }
+                        }
+                    }
+                    Splitter { width: 5px; dragged(by) => { root.left-width = left.width + by; } }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        Rectangle {
+                            height: 32px;
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 6px;
+                                Label { text: root.view-title; horizontal-stretch: 1; }
+                            }
+                        }
+                        area := Rectangle {
+                            vertical-stretch: 1;
+                            background: Theme.editor;
+                            Label { text: root.notice; color: Theme.dim; horizontal-alignment: center; }
+                        }
+                    }
+                }
+            }
+            if root.has-repo && root.log-open: Splitter {
+                height: 5px;
+                vertical: true;
+                dragged(by) => { root.log-height = log.height - by; }
+            }
+            log := Rectangle {
+                visible: root.has-repo;
+                height: !root.has-repo ? 0px : root.log-open ? clamp(root.log-height, 100px, max(100px, root.height - 260px)) : 30px;
+                clip: true;
+                VerticalLayout {
+                    HorizontalLayout {
+                        height: 30px;
+                        padding: 2px;
+                        alignment: start;
+                        Push { text: root.log-open ? "Hide Log" : "Show Log"; clicked => { root.log-open = !root.log-open; } }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                }
+            }
+        }
+    }
+}

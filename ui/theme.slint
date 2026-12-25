@@ -1,0 +1,91 @@
+export global Theme {
+    out property <color> background: #2b2d30;
+    out property <color> editor: #1e1f22;
+    out property <color> border: #1e1f22;
+    out property <color> line: #43454a;
+    out property <color> text: #dfe1e5;
+    out property <color> dim: #868a91;
+    out property <color> hover: #393b40;
+    out property <color> selection: #2e436e;
+    out property <color> primary: #3574f0;
+    out property <color> banner: #3d3223;
+    out property <color> error: #de6a66;
+    // The order is the order of `Kind` in status.rs. The last color is for unchanged files.
+    out property <[color]> kinds: [#70aeff, #73bd79, #868a91, #70aeff, #de6a66, #d1675a, #dfe1e5];
+    out property <string> font: "Microsoft YaHei UI";
+    out property <length> row: 24px;
+
+    /// Returns the scroll position of a list at which a row is visible.
+    public pure function reveal(row: int, y: length, visible: length) -> length {
+        if (row * root.row < -y) {
+            return -row * root.row;
+        }
+        return min(y, visible - (row + 1) * root.row);
+    }
+}
+
+export component Label inherits Text {
+    color: Theme.text;
+    vertical-alignment: center;
+    overflow: elide;
+    accessible-role: none;
+}
+
+/// The triangle of a list that can open. The font has no such character.
+export component Arrow inherits Rectangle {
+    in property <bool> open: true;
+    in property <bool> visible-arrow: true;
+    width: 10px;
+    Path {
+        visible: root.visible-arrow;
+        width: 8px;
+        height: 8px;
+        viewbox-width: 8;
+        viewbox-height: 8;
+        fill: Theme.dim;
+        commands: root.open ? "M 0 2 L 8 2 L 4 6 Z" : "M 2 0 L 6 4 L 2 8 Z";
+    }
+}
+
+export component Push inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    in property <bool> selected;
+    /// Shows an arrow after the text.
+    in property <bool> arrow;
+    in property <string> description: text;
+    callback clicked();
+    horizontal-stretch: 0;
+    height: 26px;
+    border-radius: 4px;
+    background: root.primary ? (root.enabled ? (touch.has-hover ? Theme.primary.brighter(15%) : Theme.primary) : Theme.hover)
+        : root.selected ? Theme.selection : touch.has-hover && root.enabled ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.description;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { touch.clicked(); }
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        alignment: center;
+        spacing: 6px;
+        Label { text: root.text; color: root.enabled ? Theme.text : Theme.dim; overflow: clip; }
+        if root.arrow: Arrow { }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// A border between two panels that the user can drag.
+export component Splitter inherits Rectangle {
+    in property <bool> vertical;
+    callback dragged(length);
+    background: touch.has-hover || touch.pressed ? Theme.line : Theme.border;
+    touch := TouchArea {
+        mouse-cursor: root.vertical ? ns-resize : ew-resize;
+        moved => { root.dragged(root.vertical ? self.mouse-y - self.pressed-y : self.mouse-x - self.pressed-x); }
+    }
+}

@@ -1,3 +1,4 @@
+pub mod app;
 pub mod branches;
 pub mod commit;
 pub mod diff;

@@ -1,0 +1,569 @@
+//! Connects the window to the Git logic. All `App` code runs on the UI thread, and Git runs on worker threads.
+
+mod commit_tab;
+mod view;
+
+use crate::diff::{FileDiff, Side};
+use crate::editor::{Editor, EditorKey, Pane};
+use crate::git::{Cancel, Git, GitError, OpenError};
+use crate::state::{self, State};
+use crate::status;
+use crate::text::Content;
+use crate::win::{self, WindowEvents};
+use commit_tab::CommitTab;
+use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
+use slint::{ComponentHandle, LogicalSize, Model, ModelRc, PhysicalPosition, SharedString, VecModel};
+use std::cell::{Cell, RefCell};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::task::{Poll, Waker};
+use std::time::Duration;
+use view::View;
+
+slint::include_modules!();
+
+thread_local! {
+    /// The main window. All later windows belong to it, so they stay in front and out of the taskbar.
+    static OWNER: Cell<Option<isize>> = const { Cell::new(None) };
+}
+
+/// A value that arrives later, also from another thread.
+struct Reply<T>(Arc<Mutex<(Option<T>, Option<Waker>)>>);
+
+impl<T> Clone for Reply<T> {
+    fn clone(&self) -> Self {
+        Reply(self.0.clone())
+    }
+}
+
+impl<T> Reply<T> {
+    fn new() -> Self {
+        Reply(Arc::new(Mutex::new((None, None))))
+    }
+
+    fn send(&self, value: T) {
+        let mut state = self.0.lock().unwrap();
+        state.0 = Some(value);
+        if let Some(waker) = state.1.take() {
+            waker.wake();
+        }
+    }
+
+    async fn receive(&self) -> T {
+        std::future::poll_fn(|context| {
+            let mut state = self.0.lock().unwrap();
+            state.1 = Some(context.waker().clone());
+            state.0.take().map_or(Poll::Pending, Poll::Ready)
+        })
+        .await
+    }
+}
+
+/// Runs a job on a new thread, and waits for it without blocking the window.
+async fn background<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> T {
+    let reply = Reply::new();
+    let sender = reply.clone();
+    std::thread::spawn(move || sender.send(job()));
+    reply.receive().await
+}
+
+/// Waits until a window exists, and returns its handle.
+async fn shown(window: &impl ComponentHandle) -> isize {
+    loop {
+        if let Some(handle) = win::handle(window.window()) {
+            return handle;
+        }
+        background(|| std::thread::sleep(Duration::from_millis(5))).await;
+    }
+}
+
+fn spawn(task: impl Future<Output = ()> + 'static) {
+    slint::spawn_local(task).unwrap();
+}
+
+fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
+    Rc::new(VecModel::from(items)).into()
+}
+
+/// Replaces the rows of a list that started with `model`. The list keeps its scroll position.
+fn set_rows<T: Clone + 'static>(list: &ModelRc<T>, rows: Vec<T>) {
+    list.as_any().downcast_ref::<VecModel<T>>().unwrap().set_vec(rows);
+}
+
+/// The kinds of data that the app reads. A newer read replaces an older read of the same kind.
+#[derive(Clone, Copy)]
+pub enum Slot {
+    Status,
+    View,
+    Message,
+    Files,
+    Log,
+    Details,
+    Branches,
+}
+
+pub struct App {
+    ui: Main,
+    editor: RefCell<Option<Editor>>,
+    state: RefCell<State>,
+    git: RefCell<Option<Git>>,
+    reads: [Cell<u64>; 7],
+    /// Set while a command that changes the repository runs.
+    writing: RefCell<Option<Cancel>>,
+    menu: RefCell<Option<MenuWindow>>,
+    /// A hash of what the editor shows, so that a refresh without a change does not scroll.
+    shown: Cell<u64>,
+    view: RefCell<Option<View>>,
+    commit: RefCell<CommitTab>,
+}
+
+pub fn run(folder: Option<PathBuf>) {
+    slint::BackendSelector::new()
+        .backend_name("winit".into())
+        .renderer_name("software".into())
+        .with_winit_window_attributes_hook(|attributes| match OWNER.get() {
+            Some(owner) => attributes.with_owner_window(owner).with_skip_taskbar(true),
+            None => attributes,
+        })
+        .select()
+        .unwrap();
+    let app = App::new();
+    let folder = folder.or_else(|| app.state.borrow().recent.first().cloned());
+    app.ui.show().unwrap();
+    spawn({
+        let app = app.clone();
+        async move {
+            let window = shown(&app.ui).await;
+            app.connect_editor(window);
+            if !win::fits_on_screen(window) {
+                app.ui.window().set_maximized(true);
+            }
+            match folder {
+                Some(folder) => app.open(&folder).await,
+                None => app.ui.set_notice("Open a folder that is in a Git repository.".into()),
+            }
+        }
+    });
+    slint::run_event_loop().unwrap();
+    app.save_state();
+}
+
+impl App {
+    fn new() -> Rc<App> {
+        let app = Rc::new(App {
+            ui: Main::new().unwrap(),
+            editor: RefCell::default(),
+            state: RefCell::new(state::load()),
+            git: RefCell::default(),
+            reads: Default::default(),
+            writing: RefCell::default(),
+            menu: RefCell::default(),
+            shown: Cell::default(),
+            view: RefCell::default(),
+            commit: RefCell::default(),
+        });
+        let ui = &app.ui;
+        let state = app.state.borrow();
+        ui.set_window_title("Git Client Lite".into());
+        ui.window().set_size(LogicalSize::new(state.width, state.height));
+        ui.set_left_width(state.left_width);
+        ui.set_log_height(state.log_height);
+        ui.set_log_open(state.log_open);
+        drop(state);
+        app.show_recent();
+        ui.set_changes(model(vec![]));
+        app.connect_commit_tab();
+
+        ui.on_relayout(app.handler(App::place_editor));
+        ui.on_refresh(app.handler(App::refresh));
+        ui.on_cancel(app.handler(|app| {
+            if let Some(cancel) = app.writing.borrow().clone() {
+                // This waits for `taskkill`.
+                std::thread::spawn(move || cancel.cancel());
+            }
+        }));
+        ui.on_open_folder(app.handler(App::pick_folder));
+        let this = app.clone();
+        ui.on_open_recent(move |i| this.open_recent(i as usize));
+        let this = app.clone();
+        ui.on_repo_menu(move |x, y| {
+            let mut items = vec![item("Open...", "")];
+            items.push(MenuItem { header: true, ..item("Recent", "") });
+            items.extend(this.state.borrow().recent.iter().map(|folder| {
+                let name = folder.file_name().unwrap_or(folder.as_os_str());
+                item(&name.to_string_lossy(), &display(folder))
+            }));
+            this.menu(x, y, items, false, |app, i| if i == 0 { app.pick_folder() } else { app.open_recent(i - 2) });
+        });
+        app
+    }
+
+    /// Makes a callback without parameters.
+    fn handler(self: &Rc<Self>, run: impl Fn(&Rc<App>) + 'static) -> impl Fn() + 'static {
+        let app = self.clone();
+        move || run(&app)
+    }
+
+    fn connect_editor(self: &Rc<Self>, window: isize) {
+        OWNER.set(Some(window));
+        let events = WindowEvents {
+            activated: Rc::new(self.handler(App::refresh)),
+            resized: Rc::new(self.handler(App::place_editor)),
+        };
+        win::prepare_main_window(window, events);
+        let app = self.clone();
+        *self.editor.borrow_mut() = Some(Editor::new(window, Rc::new(move |key| app.editor_key(key))));
+        self.place_editor();
+    }
+
+    fn editor_key(self: &Rc<Self>, key: EditorKey) {
+        match (key, &*self.editor.borrow()) {
+            (EditorKey::Refresh, _) => self.refresh(),
+            (EditorKey::NextChange, Some(editor)) => editor.next_change(),
+            (EditorKey::PreviousChange, Some(editor)) => editor.previous_change(),
+            _ => {}
+        }
+    }
+
+    fn place_editor(self: &Rc<Self>) {
+        let ui = &self.ui;
+        let real = |value: f32| (value * ui.window().scale_factor()).round() as i32;
+        if let Some(editor) = &*self.editor.borrow() {
+            let (width, height) = (real(ui.get_area_width()), real(ui.get_area_height()));
+            editor.place(real(ui.get_area_x()), real(ui.get_area_y()), width, height);
+        }
+    }
+
+    fn save_state(&self) {
+        let ui = &self.ui;
+        let mut state = self.state.borrow_mut();
+        if !ui.window().is_maximized() && !ui.window().is_minimized() {
+            let size = ui.window().size().to_logical(ui.window().scale_factor());
+            (state.width, state.height) = (size.width, size.height);
+        }
+        state.left_width = ui.get_left_width();
+        state.log_height = ui.get_log_height();
+        state.log_open = ui.get_log_open();
+        state::save(&state);
+    }
+
+    /// Reads from the repository on a worker thread. Returns nothing if a newer read or repository replaced this one.
+    async fn read<T: Send + 'static>(&self, slot: Slot, job: impl FnOnce(&Git) -> T + Send + 'static) -> Option<T> {
+        let git = self.git.borrow().clone()?;
+        let count = &self.reads[slot as usize];
+        count.set(count.get() + 1);
+        let current = count.get();
+        let result = background(move || job(&git)).await;
+        (count.get() == current).then_some(result)
+    }
+
+    /// Runs a command that changes the repository, shows its error, and refreshes. Returns true if it succeeded.
+    async fn write(
+        self: &Rc<Self>,
+        title: &str,
+        job: impl FnOnce(&Git, &Cancel) -> Result<(), GitError> + Send + 'static,
+    ) -> bool {
+        let Some(git) = self.git.borrow().clone() else { return false };
+        // The buttons are off during a command, but a menu can still be open.
+        if self.writing.borrow().is_some() {
+            return false;
+        }
+        let cancel = Cancel::default();
+        *self.writing.borrow_mut() = Some(cancel.clone());
+        self.ui.set_busy(title.into());
+        self.ui.set_can_cancel(matches!(title, "Fetch" | "Pull" | "Push"));
+        let result = background(move || job(&git, &cancel)).await;
+        *self.writing.borrow_mut() = None;
+        self.ui.set_busy("".into());
+        self.refresh();
+        if let Err(error) = &result {
+            self.error(&format!("{title} failed"), &error.to_string()).await;
+        }
+        result.is_ok()
+    }
+
+    async fn open(self: &Rc<Self>, folder: &Path) {
+        let path = folder.to_path_buf();
+        let git = match background(move || Git::open(&path)).await {
+            Ok(git) => git,
+            Err(error) => {
+                let text = match error {
+                    OpenError::GitMissing => "Git was not found. Get it from https://git-scm.com/download/win".into(),
+                    OpenError::GitTooOld(version) => format!(
+                        "Git {version} is too old. This app needs Git 2.34 or later: https://git-scm.com/download/win"
+                    ),
+                    OpenError::NotARepository(folder) => format!("{} is not in a Git repository.", display(&folder)),
+                };
+                if self.git.borrow().is_some() {
+                    self.error("The folder did not open", &text).await;
+                } else {
+                    self.ui.set_notice(text.into());
+                }
+                return;
+            }
+        };
+        let root = git.root().to_path_buf();
+        for read in &self.reads {
+            read.set(read.get() + 1);
+        }
+        *self.git.borrow_mut() = Some(git);
+        self.state.borrow_mut().add_recent(&root);
+        self.show_recent();
+        self.save_state();
+        let name = root.file_name().unwrap_or(root.as_os_str()).to_string_lossy().to_string();
+        self.ui.set_window_title(format!("{name} - Git Client Lite").into());
+        self.ui.set_repo_name(name.into());
+        self.ui.set_has_repo(true);
+        *self.view.borrow_mut() = None;
+        *self.commit.borrow_mut() = CommitTab::default();
+        self.ui.set_message("".into());
+        self.ui.set_amend(false);
+        self.clear_view("Select a file.");
+        self.refresh();
+    }
+
+    fn open_recent(self: &Rc<Self>, i: usize) {
+        let folder = self.state.borrow().recent.get(i).cloned();
+        let app = self.clone();
+        spawn(async move {
+            if let Some(folder) = folder {
+                app.open(&folder).await;
+            }
+        });
+    }
+
+    fn pick_folder(self: &Rc<Self>) {
+        let app = self.clone();
+        spawn(async move {
+            let dialog = rfd::AsyncFileDialog::new().set_parent(&app.ui.window().window_handle());
+            if let Some(folder) = dialog.pick_folder().await {
+                app.open(folder.path()).await;
+            }
+        });
+    }
+
+    fn show_recent(&self) {
+        let recent = self.state.borrow().recent.iter().map(|folder| display(folder).into()).collect();
+        self.ui.set_recent(model::<SharedString>(recent));
+    }
+
+    fn refresh(self: &Rc<Self>) {
+        let app = self.clone();
+        spawn(async move {
+            match app.read(Slot::Status, status::load).await {
+                Some(Ok(status)) => {
+                    app.ui.set_branch_name(status.head.as_str().into());
+                    app.update_commit_tab(status);
+                    // A file in a commit cannot change.
+                    if !matches!(*app.view.borrow(), Some(View::Commit { .. })) {
+                        app.load_view();
+                    }
+                }
+                Some(Err(error)) => app.clear_view(&error.to_string()),
+                None => {}
+            }
+        });
+    }
+
+    /// Empties the view area, and shows a notice in it.
+    fn clear_view(&self, notice: &str) {
+        if let Some(editor) = &mut *self.editor.borrow_mut() {
+            editor.hide();
+        }
+        self.shown.set(0);
+        self.ui.set_view_title("".into());
+        self.ui.set_notice(notice.into());
+    }
+
+    pub fn show_diff(&self, title: &str, path: &str, diff: &FileDiff) {
+        let none = Side::default();
+        match (&diff.old, &diff.new) {
+            (Content::Text(old), Content::Text(new)) => {
+                self.show_panes(title, path, &[(old, &diff.left), (new, &diff.right)]);
+            }
+            (Content::Missing, Content::Text(text)) | (Content::Text(text), Content::Missing) => {
+                self.show_panes(title, path, &[(text, &none)]);
+            }
+            (Content::Missing | Content::Text(_), other) | (other, _) => self.show_notice(title, other),
+        }
+    }
+
+    pub fn show_file(&self, title: &str, path: &str, content: &Content) {
+        match content {
+            Content::Text(text) => self.show_panes(title, path, &[(text, &Side::default())]),
+            other => self.show_notice(title, other),
+        }
+    }
+
+    fn show_panes(&self, title: &str, path: &str, panes: &[(&String, &Side)]) {
+        let mut hasher = DefaultHasher::new();
+        (title, path).hash(&mut hasher);
+        for (text, side) in panes {
+            (text, &side.gaps).hash(&mut hasher);
+        }
+        let hash = hasher.finish();
+        if self.shown.replace(hash) == hash {
+            return;
+        }
+        self.ui.set_view_title(title.into());
+        self.ui.set_notice("".into());
+        let panes: Vec<Pane> = panes.iter().map(|(text, side)| Pane { text, side, read_only: true }).collect();
+        if let Some(editor) = &mut *self.editor.borrow_mut() {
+            editor.show(path, &panes);
+        }
+    }
+
+    fn show_notice(&self, title: &str, content: &Content) {
+        self.clear_view(match content {
+            Content::Binary => "This is a binary file.",
+            Content::TooLarge => "This file is larger than 50 MB.",
+            Content::Missing | Content::Text(_) => "This file does not exist.",
+        });
+        self.ui.set_view_title(title.into());
+    }
+
+    /// Shows a menu at a position in the main window. `pick` gets the index in `items`.
+    fn menu(
+        self: &Rc<Self>,
+        x: f32,
+        y: f32,
+        items: Vec<MenuItem>,
+        filter: bool,
+        pick: impl Fn(&Rc<App>, usize) + 'static,
+    ) {
+        self.close_menu();
+        let window = MenuWindow::new().unwrap();
+        window.set_filter(filter);
+        window.set_items(model(items.clone()));
+        // The position in `items` of each row that the filter shows.
+        let rows = Rc::new(RefCell::new((0..items.len()).collect::<Vec<_>>()));
+        let items = Rc::new(items);
+
+        window.on_edited({
+            let (window, items, rows) = (window.as_weak(), items.clone(), rows.clone());
+            move |text| {
+                let text = text.to_lowercase();
+                let fits =
+                    |item: &MenuItem| text.is_empty() || !item.header && item.text.to_lowercase().contains(&text);
+                let found: Vec<usize> = (0..items.len()).filter(|i| fits(&items[*i])).collect();
+                let window = window.unwrap();
+                window.set_items(model(found.iter().map(|i| items[*i].clone()).collect()));
+                window.set_current(if text.is_empty() || found.is_empty() { -1 } else { 0 });
+                *rows.borrow_mut() = found;
+            }
+        });
+        window.on_step({
+            let (window, items, rows) = (window.as_weak(), items.clone(), rows.clone());
+            move |by| {
+                let (window, rows) = (window.unwrap(), rows.borrow());
+                let mut row = window.get_current() + by;
+                while let Some(i) = rows.get(row as usize) {
+                    if items[*i].enabled && !items[*i].header {
+                        return window.set_current(row);
+                    }
+                    row += by;
+                }
+            }
+        });
+        window.on_dismiss(self.handler(|app| app.close_menu()));
+        let app = self.clone();
+        window.on_pick(move |row| {
+            let Some(i) = rows.borrow().get(row as usize).copied() else { return };
+            if items[i].enabled && !items[i].header {
+                app.close_menu();
+                pick(&app, i);
+            }
+        });
+
+        if let Some(owner) = OWNER.get() {
+            let scale = self.ui.window().scale_factor();
+            let real = |value: f32| (value * scale).round() as i32;
+            let (width, height) = (real(window.get_menu_width()), real(window.get_menu_height()));
+            let (x, y) = win::popup_position(owner, real(x), real(y), width, height);
+            window.window().set_position(PhysicalPosition::new(x, y));
+        }
+        window.show().unwrap();
+        window.invoke_start();
+        let app = self.clone();
+        let menu = window.clone_strong();
+        spawn(async move {
+            let handle = shown(&menu).await;
+            win::watch_popup(handle, Rc::new(app.handler(|app| app.close_menu())));
+        });
+        *self.menu.borrow_mut() = Some(window);
+    }
+
+    fn close_menu(&self) {
+        // Take the menu first, because hiding it can call this again.
+        let menu = self.menu.borrow_mut().take();
+        if let Some(menu) = menu {
+            menu.hide().unwrap();
+        }
+    }
+
+    /// Asks a question. Returns true if the user selected the action.
+    async fn ask(&self, heading: &str, text: &str, action: &str) -> bool {
+        self.dialog(heading, text, action, None).await.is_some()
+    }
+
+    async fn error(&self, heading: &str, text: &str) {
+        self.dialog(heading, text, "", None).await;
+    }
+
+    /// Shows a dialog. With `input`, it has a text box with this start text and an error below it.
+    /// Returns the text of the box if the user selected the action.
+    async fn dialog(&self, heading: &str, text: &str, action: &str, input: Option<(&str, &str)>) -> Option<String> {
+        let window = DialogWindow::new().unwrap();
+        window.set_heading(heading.into());
+        window.set_text(text.into());
+        window.set_action(action.into());
+        if let Some((value, error)) = input {
+            window.set_input(true);
+            window.set_value(value.into());
+            window.set_error(error.into());
+        }
+        let reply = Reply::new();
+        window.on_done({
+            let reply = reply.clone();
+            move |accepted| reply.send(accepted)
+        });
+        window.window().on_close_requested({
+            let reply = reply.clone();
+            move || {
+                reply.send(false);
+                slint::CloseRequestResponse::HideWindow
+            }
+        });
+        let (main, width, height) = (self.ui.window(), window.get_start_width(), window.get_start_height());
+        let scale = main.scale_factor();
+        let (position, outer) = (main.position(), main.size());
+        window.window().set_position(PhysicalPosition::new(
+            position.x + (outer.width as i32 - (width * scale) as i32) / 2,
+            position.y + (outer.height as i32 - (height * scale) as i32) / 2,
+        ));
+        window.show().unwrap();
+        window.invoke_start();
+        let owner = OWNER.get();
+        if let Some(owner) = owner {
+            win::enable(owner, false);
+        }
+        let accepted = reply.receive().await;
+        // Enable the main window first. Otherwise Windows activates another program.
+        if let Some(owner) = owner {
+            win::enable(owner, true);
+        }
+        window.hide().unwrap();
+        accepted.then(|| window.get_value().to_string())
+    }
+}
+
+fn item(text: &str, detail: &str) -> MenuItem {
+    MenuItem { text: text.into(), detail: detail.into(), header: false, enabled: true }
+}
+
+/// Git writes paths with slashes.
+fn display(path: &Path) -> String {
+    path.to_string_lossy().replace('/', "\\")
+}

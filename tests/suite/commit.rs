@@ -1,5 +1,4 @@
-mod common;
-use common::TestRepo;
+use crate::common::TestRepo;
 use git_client_lite::commit::*;
 use git_client_lite::git::{Git, GitError};
 use git_client_lite::status::{self, Entry, Kind};

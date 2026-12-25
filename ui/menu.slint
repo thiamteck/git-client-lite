@@ -1,0 +1,75 @@
+import { ListView, LineEdit } from "std-widgets.slint";
+import { Theme, Label } from "theme.slint";
+
+export struct MenuItem { text: string, detail: string, header: bool, enabled: bool }
+
+export component MenuWindow inherits Window {
+    in property <[MenuItem]> items;
+    in property <bool> filter;
+    in-out property <int> current: -1;
+    callback pick(int);
+    callback dismiss();
+    callback edited(string);
+    callback step(int);
+    no-frame: true;
+    always-on-top: true;
+    title: "Menu";
+    background: Theme.line;
+    default-font-family: Theme.font;
+    default-font-size: 13px;
+    out property <length> menu-width: 360px;
+    out property <length> menu-height: min(root.items.length * Theme.row + (root.filter ? 36px : 0px) + 16px, 480px);
+    width: root.menu-width;
+    height: root.menu-height;
+    /// Gives the keyboard to the first field.
+    public function start() {
+        if (root.filter) { box.focus(); } else { keys.focus(); }
+    }
+    keys := FocusScope {
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) { root.dismiss(); return accept; }
+            if (event.text == Key.DownArrow) { root.step(1); return accept; }
+            if (event.text == Key.UpArrow) { root.step(-1); return accept; }
+            if (event.text == Key.Return) { root.pick(root.current); return accept; }
+            reject
+        }
+        Rectangle {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - 2px;
+            background: Theme.background;
+            VerticalLayout {
+                padding: 4px;
+                spacing: 4px;
+                box := LineEdit {
+                    visible: root.filter;
+                    height: root.filter ? 32px : 0px;
+                    placeholder-text: "Filter";
+                    edited(text) => { root.edited(text); }
+                }
+                ListView {
+                    for item[i] in root.items: Rectangle {
+                        height: Theme.row;
+                        border-radius: 4px;
+                        background: i == root.current && !item.header ? Theme.selection : transparent;
+                        accessible-role: list-item;
+                        accessible-label: item.text;
+                        accessible-action-default => { root.pick(i); }
+                        HorizontalLayout {
+                            padding-left: item.header ? 6px : 16px;
+                            padding-right: 8px;
+                            spacing: 8px;
+                            Label { text: item.text; color: item.enabled && !item.header ? Theme.text : Theme.dim; overflow: item.detail == "" ? elide : clip; }
+                            Label { text: item.detail; color: Theme.dim; horizontal-stretch: 1; min-width: 0px; horizontal-alignment: right; }
+                        }
+                        TouchArea {
+                            changed has-hover => { if (self.has-hover) { root.current = i; } }
+                            clicked => { root.pick(i); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

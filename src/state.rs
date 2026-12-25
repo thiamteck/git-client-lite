@@ -14,7 +14,7 @@ pub struct State {
 
 impl Default for State {
     fn default() -> State {
-        State { recent: vec![], width: 1280.0, height: 800.0, left_width: 340.0, log_height: 280.0, log_open: true }
+        State { recent: vec![], width: 1280.0, height: 800.0, left_width: 340.0, log_height: 220.0, log_open: true }
     }
 }
 

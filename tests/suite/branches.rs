@@ -1,5 +1,4 @@
-mod common;
-use common::TestRepo;
+use crate::common::TestRepo;
 use git_client_lite::branches::*;
 use git_client_lite::git::Cancel;
 use git_client_lite::status;

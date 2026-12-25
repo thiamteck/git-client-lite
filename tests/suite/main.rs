@@ -1,0 +1,12 @@
+//! One program for all tests against real repositories, because each test program links the whole app.
+
+mod branches;
+mod commit;
+mod common;
+mod diff;
+mod files;
+mod git;
+mod log;
+mod state;
+mod status;
+mod text;

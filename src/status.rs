@@ -18,8 +18,9 @@ pub struct Entry {
     pub on_disk: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Operation {
+    #[default]
     None,
     Merge,
     Rebase,
@@ -27,7 +28,7 @@ pub enum Operation {
     Revert,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Status {
     /// The branch name, or the short hash for a detached HEAD.
     pub head: String,

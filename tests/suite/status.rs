@@ -1,5 +1,4 @@
-mod common;
-use common::TestRepo;
+use crate::common::TestRepo;
 use git_client_lite::status::{Entry, Kind, Operation, Status, checks, key, load};
 use std::collections::HashMap;
 

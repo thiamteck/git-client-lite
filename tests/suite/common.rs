@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 use git_client_lite::git::Git;
 use std::{fs, path::Path};
 

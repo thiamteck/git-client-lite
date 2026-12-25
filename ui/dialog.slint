@@ -1,0 +1,63 @@
+import { LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme, Label, Push } from "theme.slint";
+
+/// A question, an error, or an input. An error has no action.
+export component DialogWindow inherits Window {
+    in property <string> heading;
+    in property <string> text;
+    in property <string> action;
+    in property <bool> input;
+    in property <string> error;
+    in-out property <string> value;
+    callback done(bool);
+    title: root.heading;
+    background: Theme.background;
+    default-font-family: Theme.font;
+    default-font-size: 13px;
+    out property <length> start-width: 520px;
+    out property <length> start-height: root.input ? 180px : min(max(body.preferred-height + 76px, 130px), 480px);
+    preferred-width: root.start-width;
+    preferred-height: root.start-height;
+    min-width: 360px;
+    min-height: 150px;
+    /// Gives the keyboard to the first field.
+    public function start() {
+        if (root.input) { box.focus(); } else { keys.focus(); }
+    }
+    keys := FocusScope {
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) { root.done(false); return accept; }
+            if (event.text == Key.Return) { root.done(root.action != ""); return accept; }
+            reject
+        }
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            if root.input: Label { text: root.text; }
+            box := LineEdit {
+                visible: root.input;
+                height: root.input ? 32px : 0px;
+                text <=> root.value;
+            }
+            ScrollView {
+                vertical-stretch: 1;
+                content-width: self.visible-width;
+                content-height: body.preferred-height;
+                body := TextInput {
+                    width: parent.visible-width;
+                    text: root.input ? root.error : root.text;
+                    color: root.input ? Theme.error : Theme.text;
+                    read-only: true;
+                    single-line: false;
+                    wrap: word-wrap;
+                }
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                if root.action != "": Push { text: root.action; primary: true; clicked => { root.done(true); } }
+                Push { text: root.action == "" ? "Close" : "Cancel"; clicked => { root.done(false); } }
+            }
+        }
+    }
+}

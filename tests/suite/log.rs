@@ -1,5 +1,4 @@
-mod common;
-use common::TestRepo;
+use crate::common::TestRepo;
 use git_client_lite::log::*;
 
 fn push(lanes: &mut Lanes, hash: &str, parents: &[&str]) -> GraphRow {

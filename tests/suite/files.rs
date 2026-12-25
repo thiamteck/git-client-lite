@@ -1,5 +1,4 @@
-mod common;
-use common::TestRepo;
+use crate::common::TestRepo;
 use git_client_lite::files::{Row, list, rows};
 use std::collections::HashSet;
 

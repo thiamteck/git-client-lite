@@ -1,5 +1,4 @@
-mod common;
-use common::TestRepo;
+use crate::common::TestRepo;
 use git_client_lite::diff::*;
 use git_client_lite::status::{self, Entry};
 use git_client_lite::text::Content;
