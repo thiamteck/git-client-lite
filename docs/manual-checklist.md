@@ -29,8 +29,23 @@ Do these tests with the release build before each release. Use throwaway reposit
 - Add a tracked file to `.gitignore`, run `git rm --cached` for it, and commit. Git deletes it from the repository, and it stays on disk.
 - Rename a file with `git mv`, and create a new file at the old path. The commit has only the rename. Revert does not change the new file.
 - Open another repository while a slow hook runs. The app refuses.
-- Open a merge with a conflict. The banner appears, and Commit is off until each file is resolved.
+
+## Merge
+
+Use a merge with these conflicts: a normal text, a file with CRLF line ends and Chinese text, a deleted file, and a binary file.
+
+- Start it with "Merge into Current..." in the branch menu. The banner and the group "Conflicts" appear, as a tree and as a flat list. Commit is off.
+- Type in the result pane. The left and right panes accept no text, and equal lines stay at the same height.
+- Click each block button. One Ctrl+Z takes back one button.
+- Press F7 and Shift+F7. They go to the open conflicts.
+- Type in the result, switch to another program, and return. The text, the cursor, and Undo stay.
+- Type in the result, select another file, and return. The text is still there.
+- Type in the result, and close the window. The app asks first.
+- Edit a conflicted file in another program, and use Apply or Accept. The app asks first.
+- Use Apply while a conflict is still open. The app asks first.
+- Solve each file. Commit turns on, and the commit has two parents.
 - Resolve a merge so that no file changes. Commit is on.
+- Abort a merge. The files and the message box are as before.
 
 ## Files and diff
 
@@ -55,7 +70,7 @@ Do these tests with the release build before each release. Use throwaway reposit
 - Create a branch with a bad name. The window stays open and shows the error.
 - Fetch, pull, and push. The numbers beside Pull and Push are correct.
 - Push a new branch.
-- Pull a branch that has new commits on both sides. The app says that it cannot merge.
+- Pull a branch that has new commits on both sides. The app asks before it merges.
 - Push to a remote that has new commits. The Git output appears.
 - Fetch from an address that does not answer, and cancel. No `git` process stays.
 

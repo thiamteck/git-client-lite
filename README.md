@@ -7,8 +7,27 @@
 - The diff and the file view use Scintilla, the engine of Notepad++.
 - The log shows the history of local and remote branches.
 - Fetch, pull, push, and branch switches are in the top bar.
+- You can merge a branch, and solve conflicts in three panes: yours, result, and theirs.
 
-This version cannot merge. If two branches have different new commits, merge them in a terminal.
+![The Commit tab with checked files, a diff, and the log](docs/images/commit.png)
+
+## Merge a branch
+
+1. Open the branch menu, and select "Merge into Current...". Then select the branch.
+2. Select a file under "Conflicts". The pane in the middle is the result, and you can edit it.
+3. For each conflict, click "Take Yours", "Take Both", or "Take Theirs".
+
+   ![A conflict in three panes, with a button for each side](docs/images/merge-conflict.png)
+
+4. Click "Apply". This writes the file and marks it as resolved.
+
+   ![The same file after a click on Take Yours](docs/images/merge-solved.png)
+
+5. After the last file, click "Commit".
+
+"Accept Yours" and "Accept Theirs" take one version of the whole file. "Abort Merge..." stops the merge.
+
+The app does not start a rebase. If a rebase has conflicts, finish it in a terminal.
 
 ## Requirements
 

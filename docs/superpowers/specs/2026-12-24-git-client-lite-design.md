@@ -144,7 +144,7 @@ Tests passed for both cases. If the commit fails, the real index does not change
 - The branch menu lists local and remote branches. A click switches with `git switch`. A remote branch creates a local tracking branch, or switches to the existing one.
 - The branch menu has "New Branch", which runs `git switch -c <name>` from the current commit. Delete and rename are not in the first version. (call)
 - Fetch runs `git fetch --all --prune`. (call)
-- Pull runs `git fetch`, and then `git merge --ff-only`, because the first version has no merge screen. Cancel stops only the fetch. If the branches diverged, the app says so. (call)
+- Pull runs `git fetch`, and then `git merge --ff-only`. Cancel stops only the fetch. If the branches diverged, the app asks before it merges. It never rebases. (call)
 - Push runs `git push`. If the branch has no upstream, it runs `git push -u <remote> HEAD`. The app never uses a force push. (call)
 
 ### Refresh
@@ -153,9 +153,9 @@ Three events refresh the app: the end of one of its own commands, a switch to it
 
 ### Merge or rebase in progress
 
-Git refuses a partial commit during a merge. In the first version, the app shows a banner with the state and the list of conflicted files.
+Git refuses a partial commit during a merge. The app shows a banner with the state, and a group "Conflicts" with the conflicted files.
 
-- During a merge with open conflicts, Commit is off. The user edits the files with another tool, and then selects "Mark as Resolved" in the right-click menu. This runs `git add` for the file. If the file still has conflict markers, the app asks first. (call)
+- During a merge with open conflicts, Commit is off. The user solves the files in the app, as "Merge (stage 3)" describes. After an edit in another tool, the user selects "Mark as Resolved" in the right-click menu. This runs `git add` for the file. If the file still has conflict markers, the app asks first. (call)
 - During a merge without open conflicts, all tracked changes are checked and locked. The message box starts with the message that Git prepared. Commit runs `git add -u` and then `git commit -m <message>`.
 - During a rebase, cherry-pick, or revert, Commit is off. The banner tells the user to finish in the terminal. (call)
 
@@ -192,11 +192,15 @@ One Rust program that runs the installed `git`. It has no Git library.
 ## Merge (stage 3)
 
 - Start: the branch menu has "Merge into current". Pull then also allows a real merge.
-- The conflict list shows each file with Accept Yours, Accept Theirs, and Merge.
-- Merge opens three panes: yours, result, theirs. The result starts from `git merge-file -p --diff3` of the three index versions. Only the result pane is editable.
+- A click on a file under "Conflicts" opens three panes: yours, result, theirs. Accept Yours, Accept Theirs, and Apply are above the panes. The right-click menu also has both Accept commands. (call)
+- For a deleted or binary file, the app shows only a message and the Accept buttons. (call)
+- The result starts from `git merge-file -p --diff3` of the three index versions. Only the result pane is editable.
 - Each conflict block has buttons to take the left side, the right side, or both.
 - Apply writes the file and runs `git add` for it. The app keeps the original encoding and line endings. If it cannot, it refuses the file.
 - If a conflict remains, Commit is off. Commit runs `git commit -m <message>`, and the message box starts with the prepared merge message. Abort asks the user first, and then runs `git merge --abort`.
+- The app keeps an unfinished result in memory for each file. If one exists, the app asks before the window closes. (call)
+- If another program changed the conflicted file, Accept and Apply ask before they overwrite it. The app compares the file with `AUTO_MERGE`, the tree that Git writes for each merge. (call)
+- For a rebase, Git swaps the meaning of "yours" and "theirs". The three panes and both Accept commands exist only for a merge. (call)
 
 ## Right-click menu
 
