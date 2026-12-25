@@ -65,6 +65,18 @@ Do these tests with the release build before each release. Use throwaway reposit
 - Use the entry on a folder, inside a folder, on a drive, and inside a drive root.
 - Import the uninstall file. The entries are gone.
 
+## Installer
+
+Build it with `packaging\build.ps1 -OutDir <empty folder>`. Use `/VERYSILENT /SUPPRESSMSGBOXES` for the silent tests.
+
+- Install into a folder with a space and Chinese characters in its name. Windows asks for no administrator rights.
+- Use the three right-click entries.
+- Install silently while the app runs. The installer returns an error, the app stays open, and the exe does not change.
+- Close the app and install again.
+- Install with the task for the right-click menu turned off. No entry appears.
+- Uninstall. The program, the Start menu entry, and the right-click entries are gone. `%APPDATA%\git-client-lite` stays.
+- Start the app on a computer without the Visual C++ runtime.
+
 ## Size
 
 - The program is at most 20 MB.
