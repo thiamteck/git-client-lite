@@ -80,8 +80,8 @@ fn old_paths(entries: &[Entry]) -> impl Iterator<Item = &str> {
 
 /// Commits a merge without open conflicts. Git allows only a commit of all changes here.
 pub fn commit_merge(git: &Git, message: &str) -> Result<(), GitError> {
-    git.run(&["add", "--update"])?;
-    git.run(&["commit", "--quiet", "-m", message]).map(drop)
+    // If this fails, `--all` stages nothing. An abort of the merge discards staged changes.
+    git.run(&["commit", "--quiet", "--all", "-m", message]).map(drop)
 }
 
 /// Returns the message that Git prepared for the merge, without its comments.
@@ -122,6 +122,11 @@ pub fn mark_resolved(git: &Git, path: &str) -> Result<(), GitError> {
     git.run_paths(&["add", "--all"], &[path]).map(drop)
 }
 
+/// Finds markers with 7 or more characters, because Git writes longer ones for some conflicts.
 pub fn has_conflict_markers(content: &[u8]) -> bool {
-    content.split(|byte| *byte == b'\n').any(|line| line.starts_with(b"<<<<<<< ") || line.starts_with(b">>>>>>> "))
+    let is_marker = |line: &[u8], mark: u8| {
+        let size = line.iter().take_while(|byte| **byte == mark).count();
+        size >= 7 && line.get(size) == Some(&b' ')
+    };
+    content.split(|byte| *byte == b'\n').any(|line| is_marker(line, b'<') || is_marker(line, b'>'))
 }

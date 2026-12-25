@@ -218,6 +218,11 @@ impl Editor {
         String::from_utf8_lossy(&text).into_owned()
     }
 
+    /// Locks the result pane while the app saves its text.
+    pub fn lock(&self, on: bool) {
+        send(self.panes[RESULT], SCI_SETREADONLY, on as usize, 0);
+    }
+
     /// Replaces a byte range in the editable pane. One Undo takes it back.
     pub fn replace(&self, range: Range<usize>, text: &str) {
         let pane = self.panes[RESULT];

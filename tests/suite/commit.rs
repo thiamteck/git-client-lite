@@ -211,6 +211,18 @@ fn merge_commit() {
 }
 
 #[test]
+fn a_failed_merge_commit_and_an_abort_keep_other_changes() {
+    let files = |a| [("a", a), ("x", "x\n")];
+    let repo = TestRepo::merge_of(&files("base\n"), &files("main\n"), &files("side\n"));
+    repo.write("x", "local\n");
+    mark_resolved(&repo.git, "a").unwrap();
+    failing_hook(&repo);
+    assert!(commit_merge(&repo.git, "merged").is_err());
+    git_client_lite::merge::abort(&repo.git).unwrap();
+    assert_eq!(repo.read("x"), "local\n");
+}
+
+#[test]
 fn resolves_with_a_deleted_file() {
     let repo = TestRepo::conflict();
     repo.delete("a");

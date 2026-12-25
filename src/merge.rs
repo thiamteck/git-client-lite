@@ -1,6 +1,6 @@
 //! Solves the conflicts of a merge.
 
-use crate::commit::mark_resolved;
+use crate::commit::{has_conflict_markers, mark_resolved};
 use crate::diff::{self, Hunk, Mark, Side, parse_hunks};
 use crate::git::{Git, GitError};
 use crate::text::{Encoding, decode_exact, encode};
@@ -42,7 +42,12 @@ pub enum Take {
     Both,
 }
 
-const MARKERS: [&str; 4] = ["<<<<<<< yours", "||||||| base", "=======", ">>>>>>> theirs"];
+const SUBMODULE: &str = "This is a submodule. Solve the conflict in a terminal.";
+
+/// The marker lines of a block. `size` is the number of marker characters, normally 7.
+fn markers(size: usize) -> [String; 4] {
+    [("<", " yours"), ("|", " base"), ("=", ""), (">", " theirs")].map(|(mark, label)| mark.repeat(size) + label)
+}
 
 /// Returns the index entries of a file with conflicts.
 fn entries(git: &Git, path: &str) -> Result<String, GitError> {
@@ -54,11 +59,29 @@ fn has_stage(entries: &str, stage: usize) -> bool {
     entries.split('\0').any(|entry| entry.split(['\t', ' ']).nth(2) == Some(&stage.to_string()))
 }
 
+fn has_submodule(entries: &str) -> bool {
+    entries.split('\0').any(|entry| entry.starts_with("160000"))
+}
+
 pub fn load(git: &Git, path: &str) -> Result<Loaded, GitError> {
     let id = entries(git, path)?;
     let notice = |text: &str| Ok(Loaded::Notice(text.into()));
+    if has_submodule(&id) {
+        return notice(SUBMODULE);
+    }
     match (has_stage(&id, 2), has_stage(&id, 3)) {
         (true, true) => {}
+        // Without a base, no side deleted the file. The branches gave it different names.
+        (false, true) if !has_stage(&id, 1) => {
+            return notice(
+                "Only the other branch uses this file name. Accept Theirs keeps the file, and Accept Yours removes it.",
+            );
+        }
+        (true, false) if !has_stage(&id, 1) => {
+            return notice(
+                "Only your branch uses this file name. Accept Yours keeps the file, and Accept Theirs removes it.",
+            );
+        }
         (false, true) => {
             return notice("Your branch deleted this file, and the other branch changed it. Accept one side.");
         }
@@ -86,7 +109,7 @@ pub fn load(git: &Git, path: &str) -> Result<Loaded, GitError> {
         "The app cannot keep the content of this file exactly. Accept one side, or edit it in another program.";
     let (Some(base), Some(yours), Some(theirs)) = versions else { return notice(inexact) };
     // A text with only ASCII characters is the same in UTF-8 and in each code page.
-    let encodings: Vec<Encoding> = [&yours, &theirs, &base]
+    let encodings: Vec<Encoding> = [&yours, &theirs]
         .into_iter()
         .filter(|(text, encoding)| *encoding != Encoding::Utf8 || !text.is_ascii())
         .map(|(_, encoding)| *encoding)
@@ -96,10 +119,14 @@ pub fn load(git: &Git, path: &str) -> Result<Loaded, GitError> {
         return notice(inexact);
     }
 
-    let result = with_files(git, &[&yours.0, &base.0, &theirs.0], |files| {
+    let texts = [&*yours.0, &*base.0, &*theirs.0];
+    // A heading in a text file can look like the marker in the middle. Then all markers must be longer.
+    let is_free = |size: &usize| !texts.iter().any(|text| text.lines().any(|line| line == "=".repeat(*size)));
+    let size = format!("--marker-size={}", (7..).find(is_free).unwrap());
+    let result = with_files(git, &texts, |files| {
         let labels = ["-L", "yours", "-L", "base", "-L", "theirs"];
         // The exit code is the number of conflicts.
-        git.run_codes(&[&["merge-file", "-p", "--diff3"], &labels[..], files].concat(), 0..=127)
+        git.run_codes(&[&["merge-file", "-p", "--diff3", &size], &labels[..], files].concat(), 0..=127)
     })?;
     let result = String::from_utf8_lossy(&result).into_owned();
     Ok(Loaded::Merge(Merge { id, yours: yours.0, theirs: theirs.0, result, encoding }))
@@ -121,12 +148,14 @@ fn with_files<T>(git: &Git, texts: &[&str], job: impl FnOnce(&[&str]) -> Result<
 
 /// Finds the conflict blocks that `load` made, and that are still complete.
 pub fn blocks(text: &str) -> Vec<Block> {
-    let (mut blocks, mut found) = (vec![], vec![]);
+    let (mut blocks, mut found, mut expected) = (vec![], vec![], markers(7));
     for (i, line) in text.split('\n').enumerate() {
         let line = line.strip_suffix('\r').unwrap_or(line);
-        if line == MARKERS[0] {
+        let size = line.bytes().take_while(|byte| *byte == b'<').count();
+        if size >= 7 && line[size..] == *" yours" {
             found = vec![i];
-        } else if !found.is_empty() && line == MARKERS[found.len()] {
+            expected = markers(size);
+        } else if !found.is_empty() && line == expected[found.len()] {
             found.push(i);
         }
         if let [start, base, middle, end] = found[..] {
@@ -234,6 +263,12 @@ pub fn edited_outside(git: &Git, path: &str) -> bool {
     git.run(&["diff", "--quiet", "AUTO_MERGE", "--", path]).is_err()
 }
 
+/// Tells if one side already has conflict markers. Git writes them there if both branches renamed the file.
+pub fn side_has_markers(git: &Git, path: &str, take: Take) -> bool {
+    let stage = if take == Take::Yours { 2 } else { 3 };
+    git.run(&["cat-file", "blob", &format!(":{stage}:{path}")]).is_ok_and(|content| has_conflict_markers(&content))
+}
+
 /// Replaces the file with your version or their version, and marks it as resolved.
 pub fn accept(git: &Git, path: &str, take: Take) -> Result<(), GitError> {
     let (stage, option) = match take {
@@ -241,7 +276,17 @@ pub fn accept(git: &Git, path: &str, take: Take) -> Result<(), GitError> {
         Take::Theirs => (3, "--theirs"),
         Take::Both => unreachable!("A file has only two sides"),
     };
-    if !has_stage(&entries(git, path)?, stage) {
+    let entries = entries(git, path)?;
+    let error = |output: &str| Err(GitError { command: format!("accept {path}"), output: output.into() });
+    if entries.is_empty() {
+        // Without this, a second click removes the file, because a solved file has no stages.
+        return error("This file has no conflict anymore.");
+    }
+    if has_submodule(&entries) {
+        // `git checkout --theirs` does nothing for a submodule, and reports no error.
+        return error(SUBMODULE);
+    }
+    if !has_stage(&entries, stage) {
         return git.run_paths(&["rm", "--quiet", "--force"], &[path]).map(drop);
     }
     git.run_paths(&["checkout", "--quiet", option], &[path])?;

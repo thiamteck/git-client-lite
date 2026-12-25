@@ -1,5 +1,6 @@
 //! The three panes of a file with conflicts, and the commands that solve it.
 
+use super::view::View;
 use super::{App, Slot, spawn};
 use crate::commit;
 use crate::editor::Pane;
@@ -29,8 +30,7 @@ impl App {
         let ui = &self.ui;
         let app = self.clone();
         ui.on_accept_side(move |yours| {
-            let path = app.merging.borrow().as_ref().map(|key| key.1.clone());
-            if let Some(path) = path {
+            if let Some((_, path)) = app.solving() {
                 spawn(app.clone().accept(path, if yours { Take::Yours } else { Take::Theirs }));
             }
         });
@@ -49,6 +49,14 @@ impl App {
             });
             slint::CloseRequestResponse::KeepWindowShown
         });
+    }
+
+    /// The file that the buttons above the panes solve. After a click on another file, `merging` is still the
+    /// old file until the new one is loaded. Then this returns nothing.
+    fn solving(&self) -> Option<Key> {
+        let key = self.merging.borrow().clone()?;
+        let same = matches!(&*self.view.borrow(), Some(View::Worktree { path, .. }) if *path == key.1);
+        same.then_some(key)
     }
 
     /// Loads a file with conflicts. If the panes already show it, they stay as they are.
@@ -169,7 +177,13 @@ impl App {
 
     pub async fn accept(self: Rc<Self>, path: String, take: Take) {
         let root = self.root();
-        if !self.can_discard_result(&path).await || !self.can_replace_file(&path).await || self.root() != root {
+        if !self.can_discard_result(&path).await || !self.can_replace_file(&path).await {
+            return;
+        }
+        let file = path.clone();
+        let markers = self.read(Slot::Message, move |git| merge::side_has_markers(git, &file, take)).await;
+        let Some(markers) = markers else { return };
+        if markers && !self.ask_about_markers(&path).await || self.root() != root {
             return;
         }
         let title = if take == Take::Yours { "Accept Yours" } else { "Accept Theirs" };
@@ -177,16 +191,33 @@ impl App {
     }
 
     async fn apply_merge(self: Rc<Self>) {
-        let Some(key) = self.merging.borrow().clone() else { return };
+        let Some(key) = self.solving() else { return };
         let Some(merge) = self.merges.borrow().get(&key).map(|draft| draft.merge.clone()) else { return };
+        // Text that the user types from now on would be lost.
+        self.lock_result(&key, true);
+        if !self.apply(&key, merge).await {
+            self.lock_result(&key, false);
+        }
+    }
+
+    fn lock_result(&self, key: &Key, on: bool) {
+        if let Some(editor) = &*self.editor.borrow()
+            && self.merging.borrow().as_ref() == Some(key)
+        {
+            editor.lock(on);
+        }
+    }
+
+    /// Returns true if the file is solved.
+    async fn apply(self: &Rc<Self>, key: &Key, merge: Merge) -> bool {
         let path = key.1.clone();
         if commit::has_conflict_markers(merge.result.as_bytes()) && !self.ask_about_markers(&path).await {
-            return;
+            return false;
         }
         if !self.can_replace_file(&path).await || self.root().as_ref() != Some(&key.0) {
-            return;
+            return false;
         }
-        self.write("Apply", move |git, _| merge::apply(git, &path, &merge.result, merge.encoding)).await;
+        self.write("Apply", move |git, _| merge::apply(git, &path, &merge.result, merge.encoding)).await
     }
 
     pub async fn ask_about_markers(&self, path: &str) -> bool {

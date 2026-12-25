@@ -1,8 +1,10 @@
 use crate::common::TestRepo;
+use git_client_lite::commit::has_conflict_markers;
 use git_client_lite::diff::{Mark, Side};
 use git_client_lite::merge::{
-    Loaded, Merge, Take, abort, accept, apply, blocks, button_at, edited_outside, load, sides, take,
+    Loaded, Merge, Take, abort, accept, apply, blocks, button_at, edited_outside, load, side_has_markers, sides, take,
 };
+use git_client_lite::text::Encoding;
 
 fn loaded(repo: &TestRepo, path: &str) -> Merge {
     match load(&repo.git, path).unwrap() {
@@ -90,6 +92,63 @@ fn refuses_files_that_it_cannot_write_again() {
     // Two different encodings. A file with only ASCII characters fits to each encoding.
     assert!(notice("\u{FEFF}mine\n".as_bytes(), "订单\n".as_bytes()));
     assert!(!notice("\u{FEFF}mine\n".as_bytes(), b"other\n"));
+}
+
+#[test]
+fn a_second_accept_does_not_delete_the_file() {
+    for take in [Take::Yours, Take::Theirs] {
+        let repo = TestRepo::conflict();
+        accept(&repo.git, "a", take).unwrap();
+        assert_eq!(accept(&repo.git, "a", take).unwrap_err().output, "This file has no conflict anymore.");
+        assert!(repo.git.is_on_disk("a"));
+    }
+}
+
+#[test]
+fn does_not_accept_a_side_of_a_submodule() {
+    let repo = TestRepo::conflict();
+    let [yours, theirs] = ["main", "side"].map(|name| repo.sh(&["rev-parse", name]));
+    repo.sh(&["update-index", "--force-remove", "a"]);
+    let entries = format!("160000 {yours} 2\ta\n160000 {theirs} 3\ta\n");
+    repo.write("entries", &entries);
+    let input = std::fs::File::open(repo.git.root().join("entries")).unwrap();
+    let mut command = std::process::Command::new("git");
+    let status = command.args(["update-index", "--index-info"]).current_dir(repo.git.root()).stdin(input).status();
+    assert!(status.unwrap().success());
+    let text = "This is a submodule. Solve the conflict in a terminal.";
+    assert!(matches!(load(&repo.git, "a").unwrap(), Loaded::Notice(notice) if notice == text));
+    assert_eq!(accept(&repo.git, "a", Take::Theirs).unwrap_err().output, text);
+}
+
+#[test]
+fn a_heading_that_looks_like_a_marker() {
+    let versions = ["Changes\n=======\n", "Changelog\n=========\n", "History\n-------\n"];
+    let repo = TestRepo::merge_of(&[("a", versions[0])], &[("a", versions[1])], &[("a", versions[2])]);
+    let merge = loaded(&repo, "a");
+    assert_eq!(taken(&merge, Take::Yours), versions[1]);
+    assert_eq!(taken(&merge, Take::Theirs), versions[2]);
+    assert!(has_conflict_markers(merge.result.as_bytes()));
+}
+
+#[test]
+fn finds_the_markers_of_two_renames() {
+    let base = "1\n2\n3\n4\n5\nline\n6\n7\n8\n9\n";
+    let (yours, theirs) = (base.replace("line", "mine"), base.replace("line", "other"));
+    let repo = TestRepo::merge_of(&[("o", base)], &[("y", &yours)], &[("t", &theirs)]);
+    // Git stores the text with its markers as your version of `y`.
+    assert!(side_has_markers(&repo.git, "y", Take::Yours));
+    assert!(!side_has_markers(&TestRepo::conflict().git, "a", Take::Yours));
+    let Loaded::Notice(text) = load(&repo.git, "y").unwrap() else { panic!() };
+    assert_eq!(
+        text,
+        "Only your branch uses this file name. Accept Yours keeps the file, and Accept Theirs removes it."
+    );
+}
+
+#[test]
+fn an_old_encoding_does_not_come_back() {
+    let repo = TestRepo::merge_of(&[("a", "\u{FEFF}base\n")], &[("a", "mine\n")], &[("a", "other\n")]);
+    assert_eq!(loaded(&repo, "a").encoding, Encoding::Utf8);
 }
 
 #[test]
