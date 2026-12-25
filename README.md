@@ -15,6 +15,21 @@ This version cannot merge. If two branches have different new commits, merge the
 - Windows 10 or 11
 - Git 2.34 or later in `PATH`
 
+## Install
+
+Download the installer from the [latest release](https://github.com/thiamteck/git-client-lite/releases/latest). It installs the app for your user, without administrator rights, and it can add the right-click entry.
+
+The installer is not signed, so Windows can show a SmartScreen warning. Compare the file with `SHA256SUMS.txt` of the release. If the hash is the same, select "More info", and then "Run anyway".
+
+You can also use [Scoop](https://scoop.sh):
+
+```powershell
+scoop bucket add git-client-lite https://github.com/thiamteck/git-client-lite
+scoop install git-client-lite/git-client-lite
+```
+
+After the install, Scoop shows the command that adds the right-click entry.
+
 ## Build
 
 Install [mise](https://mise.jdx.dev) and the C++ build tools of Visual Studio. Then run these commands in this folder:
@@ -32,7 +47,7 @@ mise puts the build files in `.cargo-target\git-client-lite` in your user profil
 
 ## Right-click menu
 
-These commands add "Open Folder in Git Client Lite" to the right-click menu of folders and drives for your user. Set `$exe` to the place where the program stays.
+The installer and Scoop have their own way to add this entry. For your own build, these commands add "Open Folder in Git Client Lite" to the right-click menu of folders and drives for your user. Set `$exe` to the place where the program stays.
 
 ```powershell
 $exe = "C:\Tools\git-client-lite.exe"

@@ -1,0 +1,45 @@
+{
+    "version": "0.1.0",
+    "description": "A small Git client, inspired by the Git client of IntelliJ IDEA.",
+    "homepage": "https://github.com/thiamteck/git-client-lite",
+    "license": "MIT",
+    "notes": [
+        "To add Git Client Lite to the right-click menu, run:",
+        "reg import \"$dir\\install-context.reg\""
+    ],
+    "suggest": {
+        "Git": "git"
+    },
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/thiamteck/git-client-lite/releases/download/v0.1.0/git-client-lite-0.1.0-x64.zip",
+            "hash": "4da446bce1033f8e9cae061ca9c845692a475465f821baa87d7140063de83ebd"
+        }
+    },
+    "post_install": [
+        "$app_path = \"$dir\\git-client-lite.exe\".Replace('\\', '\\\\')",
+        "$content = (Get-Content \"$dir\\install-context.reg\" -Raw).Replace('$app_path', $app_path)",
+        "Set-Content \"$dir\\install-context.reg\" $content -Encoding Unicode"
+    ],
+    "uninstaller": {
+        "script": "if ($cmd -eq 'uninstall') { reg import \"$dir\\uninstall-context.reg\" }"
+    },
+    "bin": "git-client-lite.exe",
+    "shortcuts": [
+        [
+            "git-client-lite.exe",
+            "Git Client Lite"
+        ]
+    ],
+    "checkver": "github",
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/thiamteck/git-client-lite/releases/download/v$version/git-client-lite-$version-x64.zip"
+            }
+        },
+        "hash": {
+            "url": "$baseurl/SHA256SUMS.txt"
+        }
+    }
+}
