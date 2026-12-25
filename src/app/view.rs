@@ -53,6 +53,10 @@ impl App {
                     .iter()
                     .find(|entry| entry.path == path && (entry.kind == Kind::Unversioned) == unversioned)
                     .cloned();
+                if self.in_merge() && entry.as_ref().is_some_and(|entry| entry.kind == Kind::Conflicted) {
+                    self.ui.set_view_has_diff(false);
+                    return spawn(app.load_merge(path));
+                }
                 let entry = entry.filter(|entry| entry.kind != Kind::Unversioned);
                 self.ui.set_view_has_diff(entry.is_some());
                 let title = match entry.as_ref().map(|entry| &entry.kind) {

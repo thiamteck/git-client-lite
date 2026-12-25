@@ -5,7 +5,7 @@ use crate::branches;
 use crate::commit;
 use crate::files;
 use crate::git::GitError;
-use crate::merge;
+use crate::merge::{self, Take};
 use crate::status::{self, Entry, Kind, Operation, Status};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -203,6 +203,8 @@ impl App {
     pub fn update_commit_tab(self: &Rc<Self>, status: Status) {
         let (banner, blocked) = banner(&status);
         let merge = status.operation == Operation::Merge;
+        let conflicts = status.entries.iter().filter(|entry| entry.kind == Kind::Conflicted);
+        self.drop_solved_merges(&conflicts.map(|entry| entry.path.as_str()).collect::<Vec<_>>());
         let ui = &self.ui;
         ui.set_banner(banner.into());
         ui.set_blocked(blocked);
@@ -344,19 +346,22 @@ impl App {
 
     fn change_menu(self: &Rc<Self>, row: usize, x: f32, y: f32) {
         let Some(entry) = self.commit.borrow().entry(row).cloned() else { return };
-        let text = match entry.kind {
+        let commands: &[&str] = match entry.kind {
             Kind::Unversioned => return,
-            Kind::Conflicted => "Mark as Resolved",
-            _ => "Revert...",
+            Kind::Conflicted if self.in_merge() => &["Mark as Resolved", "Accept Yours", "Accept Theirs"],
+            Kind::Conflicted => &["Mark as Resolved"],
+            _ => &["Revert..."],
         };
         let enabled = self.writing.borrow().is_none();
-        self.menu(x, y, vec![MenuItem { enabled, ..item(text, "") }], false, move |app, _| {
+        let items = commands.iter().map(|text| MenuItem { enabled, ..item(text, "") }).collect();
+        self.menu(x, y, items, false, move |app, i| {
             let (app, entry) = (app.clone(), entry.clone());
             spawn(async move {
-                if entry.kind == Kind::Conflicted {
-                    app.mark_resolved(entry.path).await;
-                } else {
-                    app.revert(entry).await;
+                match i {
+                    0 if entry.kind != Kind::Conflicted => app.revert(entry).await,
+                    0 => app.mark_resolved(entry.path).await,
+                    1 => app.accept(entry.path, Take::Yours).await,
+                    _ => app.accept(entry.path, Take::Theirs).await,
                 }
             });
         });
@@ -375,12 +380,14 @@ impl App {
 
     async fn mark_resolved(self: Rc<Self>, path: String) {
         let (file, root) = (path.clone(), self.root());
+        if !self.can_discard_result(&path).await {
+            return;
+        }
         let markers = self.read(Slot::Message, move |git| {
             std::fs::read(git.root().join(file)).is_ok_and(|content| commit::has_conflict_markers(&content))
         });
-        let text = format!("{path}\n\nThe file still has conflict markers.");
         let Some(markers) = markers.await else { return };
-        if markers && !self.ask("Mark as resolved?", &text, "Mark as Resolved").await {
+        if markers && !self.ask_about_markers(&path).await {
             return;
         }
         if self.root() != root {

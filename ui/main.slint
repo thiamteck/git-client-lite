@@ -44,6 +44,8 @@ export component Main inherits Window {
     /// The view shows the plain file, and not the diff.
     in-out property <bool> view-as-file;
     in property <bool> view-has-diff;
+    /// 1: a file with conflicts that has only a notice. 2: the three panes of a merge.
+    in property <int> merge-view;
     in-out property <int> tab;
     in-out property <length> left-width: 340px;
     in-out property <length> log-height: 220px;
@@ -85,6 +87,9 @@ export component Main inherits Window {
     callback next-change();
     callback previous-change();
     callback view-changed();
+    /// Solves the conflict with your file (true) or their file (false).
+    callback accept-side(bool);
+    callback apply-merge();
     /// Finds a text in the editor. The parameter tells if the search goes forward.
     callback find(string, bool) -> bool;
     property <bool> find-open;
@@ -222,6 +227,16 @@ export component Main inherits Window {
                                     Push { text: "↓"; description: "Next Change"; clicked => { root.next-change(); } }
                                     Push { text: "Diff"; selected: !root.view-as-file; clicked => { root.view-as-file = false; root.view-changed(); } }
                                     Push { text: "File"; selected: root.view-as-file; clicked => { root.view-as-file = true; root.view-changed(); } }
+                                }
+                                if root.merge-view > 0: HorizontalLayout {
+                                    padding-top: 3px;
+                                    padding-bottom: 3px;
+                                    spacing: 2px;
+                                    if root.merge-view == 2: Push { text: "↑"; description: "Previous Change"; clicked => { root.previous-change(); } }
+                                    if root.merge-view == 2: Push { text: "↓"; description: "Next Change"; clicked => { root.next-change(); } }
+                                    Push { text: "Accept Yours"; enabled: root.busy == ""; clicked => { root.accept-side(true); } }
+                                    Push { text: "Accept Theirs"; enabled: root.busy == ""; clicked => { root.accept-side(false); } }
+                                    if root.merge-view == 2: Push { text: "Apply"; primary: true; enabled: root.busy == ""; clicked => { root.apply-merge(); } }
                                 }
                             }
                         }

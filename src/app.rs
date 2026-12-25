@@ -4,6 +4,7 @@ mod branch_menu;
 mod commit_tab;
 mod files_tab;
 mod log_panel;
+mod merge_view;
 mod view;
 
 use crate::diff::{FileDiff, Side};
@@ -16,6 +17,7 @@ use crate::win::{self, WindowEvents};
 use commit_tab::CommitTab;
 use files_tab::FilesTab;
 use log_panel::LogPanel;
+use merge_view::Draft;
 use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
 use slint::{ComponentHandle, LogicalSize, Model, ModelRc, PhysicalPosition, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
@@ -108,6 +110,7 @@ pub enum Slot {
     Log,
     Details,
     Branches,
+    Align,
 }
 
 pub struct App {
@@ -115,7 +118,7 @@ pub struct App {
     editor: RefCell<Option<Editor>>,
     state: RefCell<State>,
     git: RefCell<Option<Git>>,
-    reads: [Cell<u64>; 7],
+    reads: [Cell<u64>; 8],
     /// Set while a command that changes the repository runs.
     writing: RefCell<Option<Cancel>>,
     menu: RefCell<Option<MenuWindow>>,
@@ -127,6 +130,10 @@ pub struct App {
     drafts: RefCell<HashMap<PathBuf, String>>,
     files: RefCell<FilesTab>,
     log: RefCell<LogPanel>,
+    merges: RefCell<HashMap<merge_view::Key, Draft>>,
+    /// The file with conflicts that the view area shows.
+    merging: RefCell<Option<merge_view::Key>>,
+    align_timer: slint::Timer,
 }
 
 pub fn run(folder: Option<PathBuf>) {
@@ -176,6 +183,9 @@ impl App {
             drafts: RefCell::default(),
             files: RefCell::default(),
             log: RefCell::default(),
+            merges: RefCell::default(),
+            merging: RefCell::default(),
+            align_timer: slint::Timer::default(),
         });
         let ui = &app.ui;
         let state = app.state.borrow();
@@ -195,6 +205,7 @@ impl App {
         ui.set_commit_files(model(vec![]));
         app.connect_log();
         app.connect_branches();
+        app.connect_merge_view();
         ui.on_next_change(app.handler(|app| app.editor_key(EditorKey::NextChange)));
         ui.on_previous_change(app.handler(|app| app.editor_key(EditorKey::PreviousChange)));
         ui.on_view_changed(app.handler(App::load_view));
@@ -258,7 +269,8 @@ impl App {
     fn editor_event(self: &Rc<Self>, event: EditorEvent) {
         match event {
             EditorEvent::Key(key) => self.editor_key(key),
-            EditorEvent::Changed | EditorEvent::Button(_) => {}
+            EditorEvent::Changed => self.result_changed(),
+            EditorEvent::Button(line) => self.block_button(line),
         }
     }
 
@@ -472,6 +484,7 @@ impl App {
             editor.hide();
         }
         self.shown.set(0);
+        self.leave_merge();
         self.ui.set_view_title("".into());
         self.ui.set_notice(notice.into());
     }
@@ -506,6 +519,7 @@ impl App {
         if self.shown.replace(hash) == hash {
             return;
         }
+        self.leave_merge();
         self.ui.set_view_title(title.into());
         self.ui.set_notice("".into());
         let panes: Vec<Pane> = panes.iter().map(|(text, side)| Pane { text, side, read_only: true }).collect();
@@ -589,7 +603,14 @@ impl App {
         let menu = window.clone_strong();
         spawn(async move {
             let handle = shown(&menu).await;
-            win::watch_popup(handle, Rc::new(app.handler(|app| app.close_menu())));
+            let close = move |app: &Rc<App>| {
+                // This arrives late, so another menu can be open already.
+                let current = app.menu.borrow().as_ref().and_then(|menu| win::handle(menu.window()));
+                if current == Some(handle) {
+                    app.close_menu();
+                }
+            };
+            win::watch_popup(handle, Rc::new(app.handler(close)));
         });
         *self.menu.borrow_mut() = Some(window);
     }
