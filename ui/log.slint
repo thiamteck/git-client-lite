@@ -1,5 +1,5 @@
-import { ListView, ScrollView } from "std-widgets.slint";
-import { Theme, Label, Splitter } from "theme.slint";
+import { LineEdit, ListView, ScrollView } from "std-widgets.slint";
+import { Theme, Label, Push, Splitter } from "theme.slint";
 import { FileList, FileRow } from "files.slint";
 
 export struct BranchRow { text: string, header: bool, current: bool }
@@ -50,6 +50,56 @@ component Graph inherits Rectangle {
     }
 }
 
+component FilterField inherits FocusScope {
+    in-out property <string> text <=> edit.text;
+    in property <string> name;
+    callback changed(bool);
+    horizontal-stretch: 1;
+    min-width: 60px;
+    preferred-width: 200px;
+    max-width: 260px;
+    capture-key-pressed(event) => {
+        if (event.text == Key.Return) { root.changed(true); return accept; }
+        if (event.text == Key.Escape && root.text != "") { root.text = ""; root.changed(true); return accept; }
+        reject
+    }
+    edit := LineEdit {
+        width: 100%;
+        height: 100%;
+        placeholder-text: root.name;
+        accessible-label: root.name;
+        edited => { root.changed(false); }
+    }
+}
+
+/// The filters above the list of commits.
+export component LogFilter inherits HorizontalLayout {
+    in-out property <string> text;
+    in-out property <string> author;
+    in-out property <string> path;
+    in-out property <int> days;
+    callback changed(bool);
+    callback date-menu(length, length);
+    callback clear();
+    spacing: 4px;
+    FilterField { name: "Search text or hash"; text <=> root.text; changed(now) => { root.changed(now); } }
+    FilterField { name: "Filter by author"; text <=> root.author; changed(now) => { root.changed(now); } }
+    FilterField { name: "Filter by path"; text <=> root.path; changed(now) => { root.changed(now); } }
+    Push {
+        text: root.days == 0 ? "Any date" : "Last " + root.days + " days";
+        description: "Filter by date";
+        arrow: true;
+        selected: root.days > 0;
+        clicked => { root.date-menu(self.absolute-position.x, self.absolute-position.y + self.height); }
+    }
+    if root.text != "" || root.author != "" || root.path != "" || root.days > 0: Push {
+        text: "Clear";
+        description: "Clear Filters";
+        clicked => { root.clear(); root.changed(true); }
+    }
+    Rectangle { horizontal-stretch: 1; }
+}
+
 export component LogPanel inherits HorizontalLayout {
     in property <[BranchRow]> branches;
     in property <int> current-branch;
@@ -59,6 +109,7 @@ export component LogPanel inherits HorizontalLayout {
     in-out property <int> current-file <=> files-list.current;
     in property <string> message;
     in property <string> error;
+    in property <string> notice;
     callback select-branch(int);
     callback select(int);
     callback near-end();
@@ -68,11 +119,14 @@ export component LogPanel inherits HorizontalLayout {
     property <length> branches-width: 200px;
     property <length> details-width: 360px;
 
+    public function reveal(row: int) {
+        list.content-y = Theme.reveal(row, list.content-y, list.visible-height);
+    }
     function go(row: int) {
         if (row >= 0 && row < root.rows.length) {
             root.current = row;
             root.select(row);
-            list.content-y = Theme.reveal(row, list.content-y, list.visible-height);
+            root.reveal(row);
         }
     }
 
@@ -148,6 +202,7 @@ export component LogPanel inherits HorizontalLayout {
                 }
             }
         }
+        if root.notice != "": Label { text: root.notice; color: Theme.dim; horizontal-alignment: center; }
         if root.error != "": Label { text: root.error; color: Theme.error; wrap: word-wrap; horizontal-alignment: center; }
     }
     Splitter { width: 5px; dragged(by) => { root.details-width = clamp(details.width - by, 150px, 700px); } }

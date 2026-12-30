@@ -37,8 +37,7 @@ The spec leaves these points open, or this plan changes them. Task 7 writes them
 - `git log --follow` with `--skip` or with `--grep` loses the commits before a rename.
 - With `-z --name-status` and a format that starts with `%x1e`, a record is `\x1e<fields>\0\nM\0<path>\0`. A rename is `R100\0<old>\0<new>\0`.
 - With `--follow`, Git leaves out every merge commit. With `-c`, it lists them. If the file is different from all parents, the merge has a status with one letter for each parent, such as `MM`. With `--combined-all-paths`, the names in all parents and the new name follow. All other merges have no path.
-- A backslash does not escape `[` in a path pattern on Windows. `[[]` works.
-- `:(icase)` needs a call without `--literal-pathspecs`.
+- A path pattern such as `:(icase)*text*` needs 5 seconds for 60,000 commits, because Git compares it in each folder of each commit.
 - `git blame --porcelain` gives the author and the time only for the first line of each commit.
 
 ## Review Focus
@@ -53,7 +52,6 @@ The spec leaves these points open, or this plan changes them. Task 7 writes them
 
 | File | Change |
 |---|---|
-| `src/git.rs` | A call for path patterns |
 | `src/log.rs` | `Filter`, a filter in `load`, and `history` |
 | `src/blame.rs` (new), `src/lib.rs` | The commit of each line |
 | `src/branches.rs`, `src/app/branch_menu.rs` | The message for a merge that has nothing to do |
@@ -68,10 +66,9 @@ The spec leaves these points open, or this plan changes them. Task 7 writes them
 
 ### Task 1: Filters in the log data
 
-**Files:** Modify `src/git.rs`, `src/log.rs`, `src/app/log_panel.rs` (only the two calls of `load`). Test: `tests/suite/log.rs`.
+**Files:** Modify `src/log.rs`, `src/app/log_panel.rs` (only the two calls of `load`). Test: `tests/suite/log.rs`.
 
 **Interfaces:**
-- Produces: `Git::run_patterns(&self, args: &[&str]) -> Result<Vec<u8>, GitError>`. It is `run` without `--literal-pathspecs`.
 - Produces: `#[derive(Clone, Debug, Default, PartialEq)] pub struct Filter { pub text: String, pub author: String, pub path: String, pub days: u32 }`. Zero days means any date.
 - Produces: `Filter::is_empty(&self) -> bool`.
 - Changes: `log::load(git: &Git, scope: &Scope, filter: &Filter, skip: usize) -> Result<Vec<Commit>, GitError>`.
@@ -172,12 +169,10 @@ fn a_branch_name_is_not_a_hash() {
 
 - [ ] **Step 2: Run the tests.** Run: `mise exec -- cargo test --test suite log::` Expected: a compile error, because `Filter` does not exist.
 
-- [ ] **Step 3: Implement `run_patterns` in `src/git.rs`.** `execute` gets a parameter that turns `--literal-pathspecs` off.
-
-- [ ] **Step 4: Implement `Filter` and the new `load` in `src/log.rs`.**
+- [ ] **Step 3: Implement `Filter` and the new `load` in `src/log.rs`.**
   - Trim each text. Ignore a filter that is empty after that.
   - Options: `--regexp-ignore-case`, `--fixed-strings`, `--grep=<text>`, `--author=<text>`, `--since=<days>.days`.
-  - Path: replace `\` with `/`, and then `[`, `*`, `?` with `[[]`, `[*]`, `[?]`. The path spec is `:(icase)*<path>*` after `--`. Use `run_patterns` only with a path filter.
+  - Path: replace `\` with `/`. Run 8 processes at the same time with `--name-only -c --no-renames`, each for 7,500 commits, and the last one for all older commits. Keep a commit if one of its paths contains the text, without a difference between upper and lower case.
   - Hash: the text has 7 to 40 hexadecimal digits, `git rev-parse --verify --quiet <text>^{commit}` succeeds, and the result starts with the text in lower case. Then return only this commit, with the same format and `-n1`.
 
 - [ ] **Step 5: Run the tests.** Run: `mise exec -- cargo test --test suite log::` Expected: PASS

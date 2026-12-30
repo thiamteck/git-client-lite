@@ -16,8 +16,9 @@ use std::time::Duration;
 /// The rows of the log. It builds a row only when the list shows it, because a log can have many thousands.
 #[derive(Default)]
 pub struct LogModel {
-    rows: RefCell<Vec<(Commit, GraphRow)>>,
-    lanes: RefCell<Lanes>,
+    rows: RefCell<Vec<(Commit, Option<GraphRow>)>>,
+    /// A list with gaps has no graph.
+    lanes: RefCell<Option<Lanes>>,
     notify: ModelNotify,
 }
 
@@ -27,16 +28,16 @@ impl LogModel {
         let count = commits.len();
         let mut lanes = self.lanes.borrow_mut();
         let graph = commits.into_iter().map(|commit| {
-            let row = lanes.push(&commit.hash, &commit.parents);
+            let row = lanes.as_mut().map(|lanes| lanes.push(&commit.hash, &commit.parents));
             (commit, row)
         });
         self.rows.borrow_mut().extend(graph);
         self.notify.row_added(start, count);
     }
 
-    fn replace(&self, commits: Vec<Commit>) {
+    fn replace(&self, commits: Vec<Commit>, graph: bool) {
         self.rows.borrow_mut().clear();
-        *self.lanes.borrow_mut() = Lanes::default();
+        *self.lanes.borrow_mut() = graph.then(Lanes::default);
         self.notify.reset();
         self.append(commits);
     }
@@ -64,7 +65,8 @@ impl Model for LogModel {
         let rows = self.rows.borrow();
         let (commit, graph) = rows.get(row)?;
         let color = |color: usize| (color % 8) as i32;
-        let lines = [(0, &graph.top), (1, &graph.bottom)].into_iter().flat_map(|(half, lines)| {
+        let halves = graph.iter().flat_map(|graph| [(0, &graph.top), (1, &graph.bottom)]);
+        let lines = halves.flat_map(|(half, lines)| {
             lines.iter().map(move |line| GraphLine {
                 from: line.from as i32,
                 to: line.to as i32,
@@ -86,9 +88,9 @@ impl Model for LogModel {
             author: commit.author.as_str().into(),
             date: commit.date.as_str().into(),
             labels: model(commit.labels.iter().map(label).collect()),
-            lane: graph.lane as i32,
-            color: color(graph.color),
-            width: graph.width as i32,
+            lane: graph.as_ref().map_or(0, |graph| graph.lane as i32),
+            color: graph.as_ref().map_or(0, |graph| color(graph.color)),
+            width: graph.as_ref().map_or(0, |graph| graph.width as i32),
             lines: model(lines.collect()),
         })
     }
@@ -98,14 +100,28 @@ impl Model for LogModel {
     }
 }
 
+/// What the list shows.
+#[derive(Clone, PartialEq)]
+enum Source {
+    Log(Scope, Filter),
+}
+
+impl Source {
+    fn load(&self, git: &Git, skip: usize) -> Result<Vec<Commit>, GitError> {
+        match self {
+            Source::Log(scope, filter) => log::load(git, scope, filter, skip),
+        }
+    }
+}
+
 pub struct LogPanel {
     pub branches: Vec<Branch>,
     /// The scope of each row in the branch list. A header has none.
     scopes: Vec<Option<Scope>>,
     scope: Scope,
     rows: Rc<LogModel>,
-    /// The scope and the refs that the rows belong to.
-    loaded: Option<(Scope, String)>,
+    /// The source and the refs that the rows belong to.
+    loaded: Option<(Source, String)>,
     loading: bool,
     /// The commit that the user selected, and its details.
     details: Option<(String, Details)>,
@@ -113,6 +129,8 @@ pub struct LogPanel {
     files: Vec<Row>,
     closed: HashSet<String>,
     settle: Timer,
+    /// Runs after a pause in the typing.
+    typing: Timer,
 }
 
 impl Default for LogPanel {
@@ -129,6 +147,7 @@ impl Default for LogPanel {
             files: vec![],
             closed: HashSet::new(),
             settle: Timer::default(),
+            typing: Timer::default(),
         }
     }
 }
@@ -164,6 +183,28 @@ impl App {
                 });
             }
         });
+        let app = self.clone();
+        ui.on_filter_changed(move |now| {
+            let this = app.clone();
+            let refresh = move || spawn(this.clone().refresh_log());
+            let log = app.log.borrow();
+            if now {
+                log.typing.stop();
+                refresh();
+            } else {
+                log.typing.start(TimerMode::SingleShot, Duration::from_millis(300), refresh);
+            }
+        });
+        let app = self.clone();
+        ui.on_date_menu(move |x, y| {
+            let days = [0, 7, 30, 365];
+            let name = |days| if days == 0 { "Any date".into() } else { format!("Last {days} days") };
+            let items = days.iter().map(|days| item(&name(*days), "")).collect();
+            app.menu(x, y, items, false, move |app, i| {
+                app.ui.set_filter_days(days[i]);
+                app.ui.invoke_filter_changed(true);
+            });
+        });
         ui.on_log_near_end(self.handler(|app| spawn(app.clone().load_more())));
         let app = self.clone();
         ui.on_select_commit_file(move |row| app.view_commit_file(row as usize, false));
@@ -194,9 +235,11 @@ impl App {
     pub fn clear_log(&self) {
         {
             let mut log = self.log.borrow_mut();
-            log.rows.replace(vec![]);
+            log.rows.replace(vec![], true);
             *log = LogPanel { rows: log.rows.clone(), ..LogPanel::default() };
         }
+        self.ui.invoke_clear_filter();
+        self.ui.set_log_notice("".into());
         self.show_details(None);
     }
 
@@ -235,58 +278,78 @@ impl App {
     }
 
     async fn refresh_log(self: Rc<Self>) {
-        let (scope, loaded) = {
-            let log = self.log.borrow();
-            (log.scope.clone(), log.loaded.clone())
+        let ui = &self.ui;
+        let filter = Filter {
+            text: ui.get_filter_text().into(),
+            author: ui.get_filter_author().into(),
+            path: ui.get_filter_path().into(),
+            days: ui.get_filter_days() as u32,
         };
+        let (source, loaded) = {
+            let mut log = self.log.borrow_mut();
+            // The next page belongs to the old list, and must not replace this read.
+            log.loading = true;
+            (Source::Log(log.scope.clone(), filter), log.loaded.clone())
+        };
+        let old = loaded.as_ref().map(|(source, _)| source.clone());
         let job = move |git: &Git| -> Result<_, GitError> {
-            let new = (scope, log::refs(git)?);
+            let new = (source, log::refs(git)?);
             if loaded.as_ref() == Some(&new) {
                 return Ok(None);
             }
-            let commits = log::load(git, &new.0, &Filter::default(), 0)?;
+            let commits = new.0.load(git, 0)?;
             Ok(Some((new, commits)))
         };
         let Some(result) = self.read(Slot::Log, job).await else { return };
         self.log.borrow_mut().loading = false;
-        let commits = match result {
+        let (source, commits) = match result {
             Ok(None) => return,
             Ok(Some((loaded, commits))) => {
+                let source = loaded.0.clone();
                 self.log.borrow_mut().loaded = Some(loaded);
-                commits
+                (source, commits)
             }
             Err(error) => {
                 self.log.borrow_mut().loaded = None;
                 return self.ui.set_log_error(error.to_string().into());
             }
         };
-        self.ui.set_log_error("".into());
+        ui.set_log_error("".into());
+        let Source::Log(_, filter) = &source;
+        let filtered = !filter.is_empty();
+        ui.set_log_notice(if filtered && commits.is_empty() { "No commits match." } else { "" }.into());
         let rows = self.log.borrow().rows.clone();
-        if rows.starts_with(&commits) {
+        let same_source = old.as_ref() == Some(&source);
+        if same_source && rows.starts_with(&commits) {
             return;
         }
         // Keep the selection on the same commit.
-        let current = rows.hash(self.ui.get_current_commit() as usize);
+        let current = rows.hash(ui.get_current_commit() as usize);
         let current = current.and_then(|hash| commits.iter().position(|commit| commit.hash == hash));
-        self.ui.set_current_commit(current.map_or(-1, |row| row as i32));
-        rows.replace(commits);
+        ui.set_current_commit(current.map_or(-1, |row| row as i32));
+        rows.replace(commits, !filtered);
+        if !same_source {
+            ui.invoke_reveal_commit(0);
+            ui.invoke_reveal_commit(current.unwrap_or(0) as i32);
+        }
         if current.is_none() {
             self.show_details(None);
         }
     }
 
     async fn load_more(self: Rc<Self>) {
-        let (scope, count) = {
+        let (source, count) = {
             let mut log = self.log.borrow_mut();
             let count = log.rows.row_count();
             // An incomplete page is the last page.
             if log.loading || count == 0 || !count.is_multiple_of(PAGE) {
                 return;
             }
+            let Some((source, _)) = log.loaded.clone() else { return };
             log.loading = true;
-            (log.scope.clone(), count)
+            (source, count)
         };
-        let page = self.read(Slot::Log, move |git| log::load(git, &scope, &Filter::default(), count)).await;
+        let page = self.read(Slot::Log, move |git| source.load(git, count)).await;
         // Without a result, a newer read owns `loading`.
         let Some(page) = page else { return };
         let rows = {
@@ -365,5 +428,29 @@ impl App {
         if let Some(view) = view {
             self.open_view(view, as_file);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_filtered_list_has_no_graph() {
+        let commit = |hash: &str| Commit {
+            hash: hash.into(),
+            parents: vec!["base".into()],
+            author: "Ann".into(),
+            date: "2026-12-30 10:00".into(),
+            subject: hash.into(),
+            labels: vec![],
+        };
+        let rows = LogModel::default();
+        let graph = |row| rows.row_data(row).map(|row| (row.width, row.lines.row_count())).unwrap();
+        rows.replace(vec![commit("a")], false);
+        rows.append(vec![commit("b")]);
+        assert_eq!([graph(0), graph(1)], [(0, 0), (0, 0)]);
+        rows.replace(vec![commit("a"), commit("b")], true);
+        assert_eq!([graph(0), graph(1)], [(1, 1), (2, 3)]);
     }
 }

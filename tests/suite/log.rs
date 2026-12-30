@@ -194,6 +194,18 @@ fn filters_by_path() {
 }
 
 #[test]
+fn a_path_filter_finds_renames_and_solved_conflicts() {
+    let repo = TestRepo::conflict();
+    repo.write("a", "both\n");
+    repo.commit_all("merge");
+    repo.sh(&["mv", "a", "Größe"]);
+    repo.commit_all("rename");
+    let path = |text: &str| found(&repo, Filter { path: text.into(), ..Filter::default() });
+    assert_eq!(path("a"), ["base", "main", "merge", "rename", "side"]);
+    assert_eq!(path("GRÖ"), ["rename"]);
+}
+
+#[test]
 fn filters_by_date() {
     let repo = searchable();
     let days = |days| found(&repo, Filter { days, ..Filter::default() });

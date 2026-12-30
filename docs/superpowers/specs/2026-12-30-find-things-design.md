@@ -81,12 +81,12 @@ Hide Log  [Search text or hash    ] [Author   ] [Path      ] [Any date v]  Clear
 | Text | `--regexp-ignore-case --fixed-strings --grep=<text>` |
 | Author | `--regexp-ignore-case --fixed-strings --author=<text>` |
 | Date | `--since=<n>.days` |
-| Path | `-- :(icase)*<path>*` |
+| Path | `--name-only`, and the app compares the names |
 | Hash | `git rev-parse --verify --quiet <text>^{commit}`, and then `git log -n1 <hash>` |
 
 - A branch name can also look like a hash. If the resulting hash does not start with the text, the app ignores it.
 - In a path, the characters `[`, `*`, and `?` become `[[]`, `[*]`, and `[?]`.
-- `Git` runs each command with `--literal-pathspecs`. Only the path filter needs a call without it.
+- A path pattern of Git needs 5 seconds for 60,000 commits. So 8 processes list the names at the same time, and each reads a part of the history.
 
 ## File history
 
@@ -138,7 +138,6 @@ main already contains all commits of feature/discount.
 
 | Part | Change |
 |---|---|
-| `git` | One call without `--literal-pathspecs` |
 | `log` | A filter for `load`, and a function for the history of a file |
 | `blame` (new) | Turns the output of `git blame` into one entry for each line |
 | `editor` | A margin for annotations, and an event for a click on it |

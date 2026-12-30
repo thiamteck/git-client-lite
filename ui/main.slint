@@ -5,7 +5,7 @@ import { DialogWindow } from "dialog.slint";
 import { AboutWindow } from "about.slint";
 import { CommitTab, CommitRow, Check } from "commit.slint";
 import { FilesTab, FileRow } from "files.slint";
-import { LogPanel, BranchRow, LogRow, LogLabel, GraphLine } from "log.slint";
+import { LogPanel, LogFilter, BranchRow, LogRow, LogLabel, GraphLine } from "log.slint";
 
 export { MenuWindow, MenuItem, AboutWindow, DialogWindow, CommitRow, Check, FileRow, BranchRow, LogRow, LogLabel, GraphLine }
 
@@ -41,6 +41,11 @@ export component Main inherits Window {
     in-out property <int> current-commit-file <=> log-panel.current-file;
     in property <string> commit-message <=> log-panel.message;
     in property <string> log-error <=> log-panel.error;
+    in property <string> log-notice <=> log-panel.notice;
+    in-out property <string> filter-text;
+    in-out property <string> filter-author;
+    in-out property <string> filter-path;
+    in-out property <int> filter-days;
     /// The view shows the plain file, and not the diff.
     in-out property <bool> view-as-file;
     in property <bool> view-has-diff;
@@ -76,6 +81,9 @@ export component Main inherits Window {
     callback select-branch <=> log-panel.select-branch;
     callback select-commit <=> log-panel.select;
     callback log-near-end <=> log-panel.near-end;
+    /// The parameter tells if the search starts at once, and not after a pause.
+    callback filter-changed(bool);
+    callback date-menu(length, length);
     callback select-commit-file <=> log-panel.select-file;
     callback commit-file-menu <=> log-panel.file-menu;
     callback fold-commit-file <=> log-panel.fold-file;
@@ -104,6 +112,14 @@ export component Main inherits Window {
     function run-find(forward: bool) {
         root.find-failed = find-box.text != "" && !root.find(find-box.text, forward);
     }
+
+    public function clear-filter() {
+        root.filter-text = "";
+        root.filter-author = "";
+        root.filter-path = "";
+        root.filter-days = 0;
+    }
+    public function reveal-commit(row: int) { log-panel.reveal(row); }
 
     in property <string> window-title;
     title: root.window-title;
@@ -296,8 +312,19 @@ export component Main inherits Window {
                     HorizontalLayout {
                         height: 30px;
                         padding: 2px;
-                        alignment: start;
+                        spacing: 4px;
                         Push { text: root.log-open ? "Hide Log" : "Show Log"; clicked => { root.log-open = !root.log-open; } }
+                        if root.log-open: LogFilter {
+                            horizontal-stretch: 1;
+                            text <=> root.filter-text;
+                            author <=> root.filter-author;
+                            path <=> root.filter-path;
+                            days <=> root.filter-days;
+                            changed(now) => { root.filter-changed(now); }
+                            date-menu(x, y) => { root.date-menu(x, y); }
+                            clear => { root.clear-filter(); }
+                        }
+                        if !root.log-open: Rectangle { horizontal-stretch: 1; }
                     }
                     Rectangle {
                         visible: root.log-open;
