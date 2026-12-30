@@ -142,7 +142,7 @@ fn changed_file(record: &str) -> Option<(Commit, Change)> {
     let mut fields = fields.map(|field| field.trim_start_matches('\n')).filter(|field| !field.is_empty());
     let status = fields.next()?.chars().next()?;
     let old_path = fields.next()?.to_string();
-    let path = fields.last().map_or_else(|| old_path.clone(), String::from);
+    let path = fields.next_back().map_or_else(|| old_path.clone(), String::from);
     Some((commit, Change { status, old_path, path }))
 }
 
