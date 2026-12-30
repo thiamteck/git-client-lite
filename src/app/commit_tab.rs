@@ -179,6 +179,11 @@ fn can_stash(status: &Status) -> bool {
     !status.entries.is_empty() && !status.is_open()
 }
 
+/// Puts the message of an undone commit below the text that the user typed.
+fn joined_message(typed: &str, old: &str) -> String {
+    if typed.is_empty() { old.into() } else { format!("{typed}\n\n{old}") }
+}
+
 /// Tells if an open operation decides which files the commit contains.
 fn has_fixed_files(status: &Status) -> bool {
     status.operation != Operation::None && status.can_solve()
@@ -364,6 +369,14 @@ impl App {
                 app.ui.set_message(message.into());
             }
         });
+    }
+
+    /// Turns Amend off, and gives the message of an undone commit back to the user.
+    pub fn restore_message(self: &Rc<Self>, old: &str) {
+        if self.ui.get_amend() {
+            self.set_amend(false);
+        }
+        self.ui.set_message(joined_message(&self.ui.get_message(), old).into());
     }
 
     /// The message that the user typed. With Amend, the message box has another text.
@@ -566,6 +579,12 @@ mod tests {
         assert!(["Changes", "Changes/src", "Changes/src/ui"].iter().all(|key| in_group(key, &changed)));
         assert!(["Changes/sr", "Changes/src/u", "Unversioned Files/src"].iter().all(|key| !in_group(key, &changed)));
         assert!(in_group("Unversioned Files/src", &entry("src/new", Kind::Unversioned)));
+    }
+
+    #[test]
+    fn an_undone_message_goes_below_the_typed_one() {
+        assert_eq!(joined_message("", "old"), "old");
+        assert_eq!(joined_message("typed", "old"), "typed\n\nold");
     }
 
     #[test]

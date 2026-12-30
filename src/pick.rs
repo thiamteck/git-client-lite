@@ -1,7 +1,16 @@
 //! Takes a commit from another branch, or takes a commit back.
 
 use crate::git::{Git, GitError};
-use crate::status::Operation;
+use crate::status::{self, Kind, Operation};
+
+#[derive(Debug, PartialEq)]
+pub enum Outcome {
+    Done,
+    /// Conflicts, or a solution that Git knew already. The user must commit it.
+    Conflicts,
+    /// The current branch already has the result.
+    Nothing,
+}
 
 /// Goes back to the state before the operation. Other open changes stay.
 pub fn abort(git: &Git, operation: Operation) -> Result<(), GitError> {
@@ -12,4 +21,70 @@ pub fn abort(git: &Git, operation: Operation) -> Result<(), GitError> {
         Operation::None | Operation::Rebase => unreachable!("The app offers no abort here"),
     };
     git.run(&[command, "--abort"]).map(drop)
+}
+
+pub fn cherry_pick(git: &Git, hash: &str) -> Result<Outcome, GitError> {
+    apply(git, &["cherry-pick", hash])
+}
+
+/// Creates a commit that takes back the changes of another commit.
+pub fn revert(git: &Git, hash: &str) -> Result<Outcome, GitError> {
+    apply(git, &["revert", "--no-edit", hash])
+}
+
+fn error(command: &str, output: impl Into<String>) -> GitError {
+    GitError { command: format!("git {command}"), output: output.into() }
+}
+
+fn apply(git: &Git, command: &[&str]) -> Result<Outcome, GitError> {
+    let status = status::load(git)?;
+    if status.is_open() {
+        return Err(error(command[0], "Finish the open operation first."));
+    }
+    if !status.partly_staged.is_empty() {
+        let text = "These files are partly staged. Commit them, or unstage them in the other program:";
+        return Err(error(command[0], format!("{text}\n{}", status.partly_staged.join("\n"))));
+    }
+    // Git refuses to start with staged changes, also if a file is only marked as new.
+    let new = status.entries.iter().filter(|entry| matches!(entry.kind, Kind::Added | Kind::Renamed { .. }));
+    let new: Vec<_> = new.map(|entry| entry.path.as_str()).collect();
+    if !status.staged.is_empty() || !new.is_empty() {
+        git.run(&["reset", "--quiet"])?;
+    }
+    let result = run(git, command);
+    let is_open = status::load(git).map_or(true, |status| status.is_open());
+    if !new.is_empty() && !is_open {
+        git.run_paths(&["add", "--intent-to-add", "--force"], &new)?;
+    }
+    result
+}
+
+fn run(git: &Git, command: &[&str]) -> Result<Outcome, GitError> {
+    let before = git.text(&["rev-parse", "HEAD"])?;
+    // The exit code is 1 for conflicts and for no effect. A refused command and a failed commit have another code.
+    git.run_codes(command, 0..=1)?;
+    let status = status::load(git)?;
+    if git.text(&["rev-parse", "HEAD"])? != before {
+        return Ok(Outcome::Done);
+    }
+    if status.has_conflicts() || !status.staged.is_empty() {
+        return Ok(Outcome::Conflicts);
+    }
+    if status.operation != Operation::None {
+        abort(git, status.operation)?;
+    }
+    Ok(Outcome::Nothing)
+}
+
+/// Removes the last commit, and keeps its changes as open changes. Returns its message.
+pub fn undo(git: &Git, hash: &str) -> Result<String, GitError> {
+    if git.text(&["rev-parse", "HEAD"])? != hash {
+        return Err(error("reset", "This is not the last commit anymore."));
+    }
+    if !git.text(&["for-each-ref", "--contains", hash, "refs/remotes"])?.is_empty() {
+        return Err(error("reset", "A remote branch already contains this commit. Use Revert Commit."));
+    }
+    let message = git.text(&["log", "-1", "--format=%B", hash])?;
+    git.run(&["reset", "--quiet", "--soft", &format!("{hash}^")])?;
+    Ok(message)
 }

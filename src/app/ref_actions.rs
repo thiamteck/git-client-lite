@@ -4,7 +4,8 @@ use super::log_panel::Target;
 use super::{App, MenuItem, Slot, item, spawn};
 use crate::branches;
 use crate::git::{Git, GitError};
-use crate::log::Commit;
+use crate::log::{Commit, LabelKind};
+use crate::pick::{self, Outcome};
 use crate::tags;
 use std::rc::Rc;
 
@@ -15,6 +16,17 @@ const RENAME: &str = "Rename...";
 const DELETE: &str = "Delete...";
 const PUSH_TAG: &str = "Push Tag...";
 const DELETE_TAG: &str = "Delete Tag...";
+const CHERRY_PICK: &str = "Cherry-Pick";
+const REVERT_COMMIT: &str = "Revert Commit";
+const UNDO: &str = "Undo Commit";
+
+/// Returns the menu entries of a commit, and tells which ones are on. `open` is true during another operation.
+fn commit_commands(commit: &Commit, open: bool) -> [(&'static str, bool); 5] {
+    let single = commit.parents.len() < 2 && !open;
+    let last = commit.labels.iter().any(|label| label.kind == LabelKind::Head);
+    let undo = single && last && !commit.parents.is_empty();
+    [(NEW_BRANCH, true), (NEW_TAG, true), (CHERRY_PICK, single), (REVERT_COMMIT, single), (UNDO, undo)]
+}
 
 impl App {
     /// Shows the menu of a row in the branch list. The first line names the branch or the tag.
@@ -51,16 +63,49 @@ impl App {
     }
 
     pub fn commit_menu(self: &Rc<Self>, commit: Commit, x: f32, y: f32) {
-        let commands = [NEW_BRANCH, NEW_TAG];
+        let commands = commit_commands(&commit, self.commit.borrow().status.is_open());
         let idle = self.writing.borrow().is_none();
-        let items = commands.map(|text| MenuItem { enabled: idle, ..item(text, "") });
+        let items = commands.map(|(text, on)| MenuItem { enabled: on && idle, ..item(text, "") });
         self.menu(x, y, items.into(), false, move |app, i| {
             let (app, commit) = (app.clone(), commit.clone());
-            match commands[i] {
+            match commands[i].0 {
                 NEW_BRANCH => spawn(app.new_branch(Some(commit.hash.clone()), commit.hash[..8].into())),
-                _ => spawn(app.new_tag(commit)),
+                NEW_TAG => spawn(app.new_tag(commit)),
+                UNDO => spawn(app.undo_commit(commit.hash)),
+                command => spawn(app.pick_commit(command, commit.hash)),
             }
         });
+    }
+
+    /// Does "Cherry-Pick" or "Revert Commit".
+    async fn pick_commit(self: Rc<Self>, command: &'static str, hash: String) {
+        let picks = command == CHERRY_PICK;
+        let action = if picks { pick::cherry_pick } else { pick::revert };
+        match self.run_write(command, move |git, _| action(git, &hash)).await {
+            Some(Ok(Outcome::Conflicts)) => self.ui.set_tab(0),
+            Some(Ok(Outcome::Nothing)) => {
+                let branch = self.ui.get_branch_name();
+                let (heading, text) = match picks {
+                    true => ("Nothing to cherry-pick", format!("{branch} already contains these changes.")),
+                    false => ("Nothing to revert", format!("{branch} does not contain these changes anymore.")),
+                };
+                self.error(heading, &text).await;
+            }
+            Some(Err(error)) => {
+                self.report(command, Some(Err(error))).await;
+            }
+            Some(Ok(Outcome::Done)) | None => {}
+        }
+    }
+
+    async fn undo_commit(self: Rc<Self>, hash: String) {
+        match self.run_write(UNDO, move |git, _| pick::undo(git, &hash)).await {
+            Some(Ok(message)) => self.restore_message(&message),
+            Some(Err(error)) => {
+                self.report(UNDO, Some(Err(error))).await;
+            }
+            None => {}
+        }
     }
 
     /// Asks for a name until the command succeeds. Returns the name, or nothing if the user cancels.
@@ -152,5 +197,28 @@ impl App {
         if self.ask(&format!("Delete the tag {name}?"), text, "Delete").await && self.root() == root {
             self.write("Delete Tag", move |git, _| tags::delete(git, &name)).await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::log::Label;
+
+    #[test]
+    fn commands_of_a_commit() {
+        let on = |parents: usize, head: bool, open: bool| {
+            let labels = if head { vec![Label { name: "main".into(), kind: LabelKind::Head }] } else { vec![] };
+            let (hash, author, date, subject) = Default::default();
+            let commit = Commit { hash, parents: vec![String::new(); parents], author, date, subject, labels };
+            let commands = commit_commands(&commit, open);
+            assert_eq!(commands.map(|(text, _)| text), [NEW_BRANCH, NEW_TAG, CHERRY_PICK, REVERT_COMMIT, UNDO]);
+            commands.map(|(_, on)| on)
+        };
+        assert_eq!(on(1, true, false), [true; 5]);
+        assert_eq!(on(1, false, false), [true, true, true, true, false]);
+        assert_eq!(on(2, true, false), [true, true, false, false, false]);
+        assert_eq!(on(0, true, false), [true, true, true, true, false]);
+        assert_eq!(on(1, true, true), [true, true, false, false, false]);
     }
 }
