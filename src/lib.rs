@@ -12,5 +12,6 @@ pub mod merge;
 pub mod startup;
 pub mod state;
 pub mod status;
+pub mod tags;
 pub mod text;
 pub mod win;

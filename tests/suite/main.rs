@@ -11,4 +11,5 @@ mod log;
 mod merge;
 mod state;
 mod status;
+mod tags;
 mod text;
