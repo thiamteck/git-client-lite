@@ -52,8 +52,40 @@ pub fn switch(git: &Git, branch: &Branch) -> Result<(), GitError> {
     .map(drop)
 }
 
-pub fn create(git: &Git, name: &str) -> Result<(), GitError> {
-    git.run(&["switch", "--quiet", "-c", name]).map(drop)
+/// Creates a branch and switches to it. Without a start, it starts at the current commit.
+pub fn create(git: &Git, name: &str, start: Option<&str>) -> Result<(), GitError> {
+    let mut args = vec!["switch", "--quiet", "--no-track", "-c", name];
+    args.extend(start);
+    git.run(&args).map(drop)
+}
+
+/// Renames a local branch. The next push creates a branch with the new name on the same remote.
+pub fn rename(git: &Git, old: &str, new: &str) -> Result<(), GitError> {
+    // On Windows, Git finds the old branch at the new name if only upper or lower case is different.
+    let option = if old.to_lowercase() == new.to_lowercase() { "-M" } else { "-m" };
+    git.run(&["branch", option, old, new])?;
+    let upstream = format!("branch.{new}.merge");
+    if git.run(&["config", "--get", &upstream]).is_ok() {
+        git.run(&["config", "--unset", &upstream])?;
+    }
+    Ok(())
+}
+
+/// Counts the commits of a branch that are not in `HEAD`. If its upstream branch has all of them, this is 0.
+pub fn unmerged(git: &Git, name: &str) -> Result<usize, GitError> {
+    let branch = format!("refs/heads/{name}");
+    let count = |other: &str| -> Result<usize, GitError> {
+        Ok(git.text(&["rev-list", "--count", &branch, "--not", other, "--"])?.parse().unwrap_or(0))
+    };
+    let missing = count("HEAD")?;
+    if missing > 0 && count(&format!("{name}@{{upstream}}")).is_ok_and(|count| count == 0) {
+        return Ok(0);
+    }
+    Ok(missing)
+}
+
+pub fn delete(git: &Git, name: &str) -> Result<(), GitError> {
+    git.run(&["branch", "-D", name]).map(drop)
 }
 
 pub fn fetch(git: &Git, cancel: &Cancel) -> Result<(), GitError> {
@@ -99,25 +131,37 @@ pub fn pull(git: &Git, cancel: &Cancel) -> Result<(), GitError> {
 }
 
 pub fn push(git: &Git, cancel: &Cancel) -> Result<(), GitError> {
-    let error = |output: &str| Err(GitError { command: "git push".into(), output: output.into() });
     if git.run(&["symbolic-ref", "--quiet", "HEAD"]).is_err() {
-        return error("Switch to a branch before you push.");
+        let output = "Switch to a branch before you push.".into();
+        return Err(GitError { command: "git push".into(), output });
     }
     if git.run(&["rev-parse", "--verify", "--quiet", "@{upstream}"]).is_ok() {
         return run_remote(git, &["push"], cancel);
     }
+    run_remote(git, &["push", "--set-upstream", &push_remote(git)?, "HEAD"], cancel)
+}
+
+/// Returns the remote for the first push of the current branch, or for a tag.
+pub fn push_remote(git: &Git) -> Result<String, GitError> {
+    let error = |output: &str| Err(GitError { command: "git push".into(), output: output.into() });
+    let branch = git.text(&["symbolic-ref", "--quiet", "--short", "HEAD"]).unwrap_or_default();
     let remotes = remotes(git)?;
-    let remote = match remotes.as_slice() {
-        [] => return error("This repository has no remote."),
-        [only] => only,
-        _ if remotes.iter().any(|remote| remote == "origin") => "origin",
-        _ => return error("This branch has no upstream branch, and there is more than one remote."),
-    };
-    run_remote(git, &["push", "--set-upstream", remote, "HEAD"], cancel)
+    // The value `.` means a local branch.
+    if let Ok(remote) = git.text(&["config", "--get", &format!("branch.{branch}.remote")])
+        && remotes.contains(&remote)
+    {
+        return Ok(remote);
+    }
+    match remotes.as_slice() {
+        [] => error("This repository has no remote."),
+        [only] => Ok(only.clone()),
+        _ if remotes.iter().any(|remote| remote == "origin") => Ok("origin".into()),
+        _ => error("This branch has no upstream branch, and there is more than one remote."),
+    }
 }
 
 /// Runs a command that can ask for an SSH passphrase. The helper of Git for Windows shows a window for it.
-fn run_remote(git: &Git, args: &[&str], cancel: &Cancel) -> Result<(), GitError> {
+pub(crate) fn run_remote(git: &Git, args: &[&str], cancel: &Cancel) -> Result<(), GitError> {
     let mut git = git.clone();
     let helper = Path::new(&git.text(&["--exec-path"])?).join("../../bin/git-askpass.exe");
     if helper.exists() {

@@ -60,16 +60,16 @@ fn switch_keeps_local_changes() {
 #[test]
 fn creates_a_branch() {
     let (_dir, _, repo) = remote();
-    create(&repo.git, "x").unwrap();
+    create(&repo.git, "x", None).unwrap();
     assert!(list(&repo.git).unwrap().contains(&branch("x", None, true)));
-    assert!(create(&repo.git, "a b").is_err());
-    assert!(create(&repo.git, "-d").is_err());
+    assert!(create(&repo.git, "a b", None).is_err());
+    assert!(create(&repo.git, "-d", None).is_err());
 }
 
 #[test]
 fn push_sets_the_upstream() {
     let (_dir, _, repo) = remote();
-    create(&repo.git, "new").unwrap();
+    create(&repo.git, "new", None).unwrap();
     repo.write("b", "b");
     repo.commit_all("two");
     push(&repo.git, &Cancel::default()).unwrap();
@@ -85,7 +85,7 @@ fn push_sets_the_upstream() {
 fn push_uses_the_only_remote() {
     let (_dir, _, repo) = remote();
     repo.sh(&["remote", "rename", "origin", "server"]);
-    create(&repo.git, "new").unwrap();
+    create(&repo.git, "new", None).unwrap();
     push(&repo.git, &Cancel::default()).unwrap();
     assert_eq!(status::load(&repo.git).unwrap().upstream.as_deref(), Some("server/new"));
 }
@@ -235,4 +235,79 @@ fn knows_a_merged_branch() {
     assert!(!is_merged(&repo.git, &side));
     merge(&repo.git, &side).unwrap();
     assert!(is_merged(&repo.git, &side));
+}
+
+#[test]
+fn creates_a_branch_at_an_old_commit() {
+    let repo = two_branches();
+    let first = repo.sh(&["rev-list", "--max-parents=0", "HEAD"]);
+    create(&repo.git, "old", Some(&first)).unwrap();
+    assert_eq!(repo.sh(&["branch", "--show-current"]), "old");
+    assert_eq!(repo.sh(&["rev-parse", "HEAD"]), first);
+}
+
+#[test]
+fn a_branch_from_a_remote_branch_has_no_upstream() {
+    let (_dir, _, repo) = remote();
+    create(&repo.git, "mine", Some("refs/remotes/origin/main")).unwrap();
+    assert!(repo.git.run(&["rev-parse", "--verify", "--quiet", "@{upstream}"]).is_err());
+}
+
+#[test]
+fn a_renamed_branch_goes_to_its_old_remote() {
+    let (_dir, path, repo) = remote();
+    repo.sh(&["remote", "add", "fork", path.to_str().unwrap()]);
+    create(&repo.git, "f", None).unwrap();
+    repo.sh(&["push", "-q", "-u", "fork", "f"]);
+    rename(&repo.git, "f", "feature/g").unwrap();
+    assert_eq!(push_remote(&repo.git).unwrap(), "fork");
+    push(&repo.git, &Cancel::default()).unwrap();
+    assert_eq!(repo.sh(&["rev-parse", "--abbrev-ref", "@{upstream}"]), "fork/feature/g");
+}
+
+#[test]
+fn renames_only_upper_and_lower_case() {
+    let repo = two_branches();
+    create(&repo.git, "new", None).unwrap();
+    rename(&repo.git, "new", "New").unwrap();
+    assert_eq!(repo.sh(&["branch", "--show-current"]), "New");
+}
+
+#[test]
+fn a_rename_does_not_replace_a_branch() {
+    let repo = two_branches();
+    create(&repo.git, "x", None).unwrap();
+    assert!(rename(&repo.git, "x", "main").is_err());
+}
+
+#[test]
+fn counts_commits_that_only_a_branch_has() {
+    let (_dir, _, repo) = remote();
+    create(&repo.git, "f", None).unwrap();
+    assert_eq!(unmerged(&repo.git, "f").unwrap(), 0);
+    for text in ["1", "2"] {
+        repo.write("f", text);
+        repo.commit_all(text);
+    }
+    repo.sh(&["switch", "-q", "main"]);
+    assert_eq!(unmerged(&repo.git, "f").unwrap(), 2);
+    repo.sh(&["push", "-q", "-u", "origin", "f"]);
+    assert_eq!(unmerged(&repo.git, "f").unwrap(), 0);
+}
+
+#[test]
+fn deletes_a_branch_with_the_name_of_a_tag() {
+    let repo = two_branches();
+    repo.sh(&["branch", "v1", "side"]);
+    repo.sh(&["tag", "v1", "main"]);
+    assert_eq!(unmerged(&repo.git, "v1").unwrap(), 1);
+    delete(&repo.git, "v1").unwrap();
+    assert_eq!(repo.sh(&["for-each-ref", "--format=%(refname)"]), "refs/heads/main\nrefs/heads/side\nrefs/tags/v1");
+}
+
+#[test]
+fn a_local_upstream_is_no_remote() {
+    let (_dir, _, repo) = remote();
+    repo.sh(&["config", "branch.main.remote", "."]);
+    assert_eq!(push_remote(&repo.git).unwrap(), "origin");
 }

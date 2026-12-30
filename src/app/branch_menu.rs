@@ -123,7 +123,7 @@ impl App {
             }
             name = input.trim().to_string();
             let branch = name.clone();
-            match self.run_write("New Branch", move |git, _| branches::create(git, &branch)).await {
+            match self.run_write("New Branch", move |git, _| branches::create(git, &branch, None)).await {
                 Some(Err(failure)) => error = failure.output,
                 _ => return,
             }
