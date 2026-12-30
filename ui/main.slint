@@ -51,6 +51,9 @@ export component Main inherits Window {
     /// The view shows the plain file, and not the diff.
     in-out property <bool> view-as-file;
     in property <bool> view-has-diff;
+    /// The view shows one text that Git can annotate.
+    in property <bool> can-annotate;
+    in-out property <bool> annotate;
     /// 1: a file with conflicts that has only a notice. 2: the three panes of a merge.
     in property <int> merge-view;
     in-out property <int> tab;
@@ -99,6 +102,7 @@ export component Main inherits Window {
     callback next-change();
     callback previous-change();
     callback view-changed();
+    callback annotate-changed();
     /// Solves the conflict with your file (true) or their file (false).
     callback accept-side(bool);
     callback apply-merge();
@@ -239,6 +243,12 @@ export component Main inherits Window {
                                 padding-left: 10px;
                                 padding-right: 6px;
                                 Label { text: root.view-title; horizontal-stretch: 1; min-width: 0px; }
+                                if root.can-annotate: HorizontalLayout {
+                                    padding-top: 3px;
+                                    padding-bottom: 3px;
+                                    padding-right: 2px;
+                                    Push { text: "Annotate"; selected: root.annotate; clicked => { root.annotate = !root.annotate; root.annotate-changed(); } }
+                                }
                                 if root.view-title != "" && root.view-has-diff: HorizontalLayout {
                                     padding-top: 3px;
                                     padding-bottom: 3px;

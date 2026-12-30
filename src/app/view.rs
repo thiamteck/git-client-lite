@@ -1,6 +1,8 @@
 //! What the view area shows, and how it loads it again after a refresh.
 
+use super::commit_tab::commands;
 use super::{App, Slot, spawn};
+use crate::blame;
 use crate::diff::{FileDiff, commit_diff, file_at, worktree_diff, worktree_file};
 use crate::git::GitError;
 use crate::log::Change;
@@ -55,6 +57,7 @@ impl App {
                     .cloned();
                 if self.in_merge() && entry.as_ref().is_some_and(|entry| entry.kind == Kind::Conflicted) {
                     self.ui.set_view_has_diff(false);
+                    self.ui.set_can_annotate(false);
                     return spawn(app.load_merge(path));
                 }
                 let entry = entry.filter(|entry| entry.kind != Kind::Unversioned);
@@ -69,7 +72,8 @@ impl App {
                         Some(entry) => worktree_diff(git, &entry).map(Loaded::Diff),
                         None => Ok(Loaded::File(worktree_file(git, &file))),
                     });
-                    app.show_loaded(&title, &path, loaded.await);
+                    let loaded = loaded.await;
+                    app.show_loaded(&title, &path, loaded).await;
                 });
             }
             View::Commit { hash, parent, change } => {
@@ -87,18 +91,77 @@ impl App {
                         }
                         commit_diff(git, parent.as_deref(), &hash, &change.old_path, &change.path).map(Loaded::Diff)
                     });
-                    app.show_loaded(&title, &path, loaded.await);
+                    let loaded = loaded.await;
+                    app.show_loaded(&title, &path, loaded).await;
                 });
             }
         }
     }
 
-    fn show_loaded(&self, title: &str, path: &str, loaded: Option<Result<Loaded, GitError>>) {
+    async fn show_loaded(self: Rc<Self>, title: &str, path: &str, loaded: Option<Result<Loaded, GitError>>) {
+        let one_text = matches!(loaded, Some(Ok(Loaded::File(Content::Text(_)))));
         match loaded {
             Some(Ok(Loaded::Diff(diff))) => self.show_diff(title, path, &diff),
             Some(Ok(Loaded::File(content))) => self.show_file(title, path, &content),
             Some(Err(error)) => self.clear_view(&error.to_string()),
-            None => {}
+            None => return,
         }
+        self.ui.set_can_annotate(one_text && self.blame_source().is_some());
+        self.load_blame().await;
+    }
+
+    /// Opens a file with annotations.
+    pub fn annotate(self: &Rc<Self>, view: View) {
+        self.blame_asked.set(true);
+        self.ui.set_annotate(true);
+        self.open_view(view, true);
+    }
+
+    /// Returns the commit and the path for the annotations. A file on disk has no commit.
+    fn blame_source(&self) -> Option<(Option<String>, String)> {
+        match self.view.borrow().clone()? {
+            View::Worktree { path, unversioned } => {
+                let commit = self.commit.borrow();
+                let mut entries: Vec<_> = commit.status.entries.iter().filter(|entry| entry.path == path).collect();
+                // The Files tab opens an unversioned file without this mark.
+                entries.sort_by_key(|entry| (entry.kind == Kind::Unversioned) != unversioned);
+                let entry = entries.first();
+                let commands = commands(entry.map(|entry| &entry.kind), false);
+                commands.last()?.1.then_some((None, path))
+            }
+            View::Commit { hash, change, .. } => Some((Some(hash), change.path)),
+        }
+    }
+
+    /// Shows who changed each line of the file in the view, or removes this information.
+    pub async fn load_blame(self: Rc<Self>) {
+        let ui = &self.ui;
+        let source = self.blame_source().filter(|_| ui.get_can_annotate() && ui.get_annotate());
+        let Some((commit, path)) = source else {
+            self.show_blame(vec![]);
+            return self.blame_asked.set(false);
+        };
+        let shown = self.shown.get();
+        let lines = self.read(Slot::Blame, move |git| blame::load(git, commit.as_deref(), &path)).await;
+        // The user can open another file, or turn this off, while Git runs.
+        let Some(lines) = lines.filter(|_| self.shown.get() == shown && ui.get_annotate()) else { return };
+        let result = lines.map_err(|error| error.to_string()).and_then(|lines| {
+            self.show_blame(lines).ok_or("Git counts the lines of this file in a different way.".into())
+        });
+        if let Err(error) = &result {
+            self.show_blame(vec![]);
+            if self.blame_asked.get() {
+                self.error("No annotations", error).await;
+            }
+        }
+        self.blame_asked.set(false);
+    }
+
+    /// Returns nothing if the lines do not fit the text in the editor.
+    fn show_blame(&self, lines: Vec<blame::Line>) -> Option<()> {
+        let labels: Vec<String> = lines.iter().map(blame::Line::label).collect();
+        let fits = self.editor.borrow().as_ref()?.annotate(&labels);
+        *self.blame.borrow_mut() = if fits { lines } else { vec![] };
+        fits.then_some(())
     }
 }

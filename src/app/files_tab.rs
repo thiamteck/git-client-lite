@@ -1,6 +1,7 @@
 //! The tree of all files in the repository.
 
 use super::commit_tab::{HISTORY, color, commands};
+use super::view::View;
 use super::{App, FileRow, MenuItem, Slot, item};
 use crate::files::{self, Row};
 use std::collections::{HashMap, HashSet};
@@ -59,9 +60,10 @@ impl App {
         let commands = commands.split_off(commands.len() - 2);
         let items = commands.iter().map(|(text, enabled)| MenuItem { enabled: *enabled, ..item(text, "") });
         self.menu(x, y, items.collect(), false, move |app, i| {
-            let path = entry.as_ref().map_or(path.as_str(), |entry| entry.committed_path());
             if commands[i].0 == HISTORY {
-                app.show_history(None, path);
+                app.show_history(None, entry.as_ref().map_or(&path, |entry| entry.committed_path()));
+            } else {
+                app.annotate(View::Worktree { path: path.clone(), unversioned: false });
             }
         });
     }

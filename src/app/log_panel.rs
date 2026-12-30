@@ -244,7 +244,11 @@ impl App {
             app.menu(x, y, items.into(), false, move |app, i| match i {
                 0 => app.view_commit_file(row, true),
                 1 => app.show_history(Some(&hash), &change.path),
-                _ => {}
+                _ => {
+                    if let Some(view) = app.commit_view(row) {
+                        app.annotate(view);
+                    }
+                }
             });
         });
         let app = self.clone();
@@ -273,6 +277,17 @@ impl App {
         self.ui.invoke_clear_filter();
         self.ui.set_log_notice("".into());
         self.show_details(None);
+    }
+
+    /// Shows the details of a commit, and selects it if it is in the list.
+    pub fn show_commit(self: &Rc<Self>, hash: String) {
+        let row = self.log.borrow().rows.rows.borrow().iter().position(|(commit, _)| commit.hash == hash);
+        self.ui.set_log_open(true);
+        self.ui.set_current_commit(row.map_or(-1, |row| row as i32));
+        if let Some(row) = row {
+            self.ui.invoke_reveal_commit(row as i32);
+        }
+        spawn(self.clone().load_details(hash));
     }
 
     /// Shows the commits that changed a file. Without a start commit, it starts at `HEAD`.
@@ -493,13 +508,17 @@ impl App {
         log.files = rows;
     }
 
-    fn view_commit_file(self: &Rc<Self>, row: usize, as_file: bool) {
-        let view = self.log.borrow().change(row).map(|(hash, details, change)| View::Commit {
+    /// Returns the view of a changed file in the selected commit.
+    fn commit_view(&self, row: usize) -> Option<View> {
+        self.log.borrow().change(row).map(|(hash, details, change)| View::Commit {
             hash: hash.clone(),
             parent: details.parent.clone(),
             change: change.clone(),
-        });
-        if let Some(view) = view {
+        })
+    }
+
+    fn view_commit_file(self: &Rc<Self>, row: usize, as_file: bool) {
+        if let Some(view) = self.commit_view(row) {
             self.open_view(view, as_file);
         }
     }

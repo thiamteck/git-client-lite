@@ -1,5 +1,6 @@
 //! The list of changed files, the message, and the commit buttons.
 
+use super::view::View;
 use super::{App, Check, CommitRow, MenuItem, Slot, item, spawn};
 use crate::branches;
 use crate::commit;
@@ -376,7 +377,7 @@ impl App {
             spawn(async move {
                 match command {
                     HISTORY => app.show_history(None, entry.committed_path()),
-                    ANNOTATE => {}
+                    ANNOTATE => app.annotate(View::Worktree { path: entry.path, unversioned: false }),
                     "Accept Yours" => app.accept(entry.path, Take::Yours).await,
                     "Accept Theirs" => app.accept(entry.path, Take::Theirs).await,
                     "Mark as Resolved" => app.mark_resolved(entry.path).await,

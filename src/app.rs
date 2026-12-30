@@ -7,6 +7,7 @@ mod log_panel;
 mod merge_view;
 mod view;
 
+use crate::blame;
 use crate::diff::{FileDiff, Side};
 use crate::editor::{Editor, EditorEvent, EditorKey, Pane};
 use crate::git::{CANCELED, Cancel, Git, GitError, OpenError};
@@ -111,6 +112,7 @@ pub enum Slot {
     Details,
     Branches,
     Align,
+    Blame,
 }
 
 pub struct App {
@@ -118,7 +120,7 @@ pub struct App {
     editor: RefCell<Option<Editor>>,
     state: RefCell<State>,
     git: RefCell<Option<Git>>,
-    reads: [Cell<u64>; 8],
+    reads: [Cell<u64>; 9],
     /// Set while a command that changes the repository runs.
     writing: RefCell<Option<Cancel>>,
     menu: RefCell<Option<MenuWindow>>,
@@ -134,6 +136,10 @@ pub struct App {
     /// The file with conflicts that the view area shows.
     merging: RefCell<Option<merge_view::Key>>,
     align_timer: slint::Timer,
+    /// The last change of each line, while the editor shows it.
+    blame: RefCell<Vec<blame::Line>>,
+    /// The user asked for the annotations, and did not get them yet.
+    blame_asked: Cell<bool>,
 }
 
 pub fn run(folder: Option<PathBuf>) {
@@ -186,6 +192,8 @@ impl App {
             merges: RefCell::default(),
             merging: RefCell::default(),
             align_timer: slint::Timer::default(),
+            blame: RefCell::default(),
+            blame_asked: Cell::default(),
         });
         let ui = &app.ui;
         let state = app.state.borrow();
@@ -209,6 +217,10 @@ impl App {
         ui.on_next_change(app.handler(|app| app.editor_key(EditorKey::NextChange)));
         ui.on_previous_change(app.handler(|app| app.editor_key(EditorKey::PreviousChange)));
         ui.on_view_changed(app.handler(App::load_view));
+        ui.on_annotate_changed(app.handler(|app| {
+            app.blame_asked.set(true);
+            spawn(app.clone().load_blame());
+        }));
         ui.on_folder_tree_changed(app.handler(|app| {
             app.update_commit_rows();
             app.update_commit_files();
@@ -270,7 +282,13 @@ impl App {
         match event {
             EditorEvent::Key(key) => self.editor_key(key),
             EditorEvent::Changed => self.result_changed(),
-            EditorEvent::Button(line) => self.block_button(line),
+            EditorEvent::Button(line) if self.merging.borrow().is_some() => self.block_button(line),
+            EditorEvent::Button(line) => {
+                let commit = self.blame.borrow().get(line).and_then(|line| line.commit.clone());
+                if let Some(commit) = commit {
+                    self.show_commit(commit);
+                }
+            }
         }
     }
 
@@ -484,6 +502,8 @@ impl App {
             editor.hide();
         }
         self.shown.set(0);
+        self.blame.borrow_mut().clear();
+        self.ui.set_can_annotate(false);
         self.leave_merge();
         self.ui.set_view_title("".into());
         self.ui.set_notice(notice.into());
@@ -519,6 +539,7 @@ impl App {
         if self.shown.replace(hash) == hash {
             return;
         }
+        self.blame.borrow_mut().clear();
         self.leave_merge();
         self.ui.set_view_title(title.into());
         self.ui.set_notice("".into());

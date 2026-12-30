@@ -7,6 +7,7 @@ use crate::merge::{Block, Take};
 use crate::win::{later, listen};
 use scintilla_sys::*;
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::ffi::{CString, c_void};
 use std::ops::Range;
 use std::ptr::null_mut;
@@ -24,6 +25,7 @@ const RESULT: usize = 1;
 const BACKGROUND: u32 = 0x1e1f22;
 const TEXT: u32 = 0xbcbec4;
 const LINE_NUMBER: u32 = 0x4b5059;
+const BLAME: u32 = 0x868a91;
 const GAP: u32 = 0x2b2d30;
 const SELECTION: u32 = 0x214283;
 /// The style of the gaps. Syntax rules use only the numbers up to 127.
@@ -31,6 +33,8 @@ const GAP_STYLE: usize = 200;
 /// The style of the buttons on a conflict block.
 const BUTTON_STYLE: usize = 201;
 const BUTTON: u32 = 0x3574f0;
+/// The style of the date and the author next to a line.
+const BLAME_STYLE: usize = 202;
 
 type OnEvent = Rc<dyn Fn(EditorEvent)>;
 
@@ -60,7 +64,7 @@ pub enum EditorEvent {
     Key(EditorKey),
     /// The text of the editable pane changed.
     Changed,
-    /// The user clicked the button of a conflict block on this line.
+    /// The user clicked the text next to this line: the button of a conflict block, or an annotation.
     Button(usize),
 }
 
@@ -266,6 +270,25 @@ impl Editor {
         }
     }
 
+    /// Shows a text next to each line of the first pane. An empty list removes the texts.
+    /// If the number of texts does not fit the number of lines, it also removes them, and returns false.
+    pub fn annotate(&self, labels: &[String]) -> bool {
+        let pane = self.panes[0];
+        // Git does not count an empty last line.
+        let lines = send(pane, SCI_GETLINECOUNT, 0, 0) as usize;
+        let fits = labels.is_empty() || (lines - 1..=lines).contains(&labels.len());
+        let labels = if fits { labels } else { &[] };
+        send(pane, SCI_MARGINTEXTCLEARALL, 0, 0);
+        for (line, label) in labels.iter().enumerate() {
+            send_text(pane, SCI_MARGINSETTEXT, line, &format!(" {label}"));
+            send(pane, SCI_MARGINSETSTYLE, line, BLAME_STYLE as isize);
+        }
+        let names: HashSet<&String> = labels.iter().collect();
+        let width = names.iter().map(|name| send_text(pane, SCI_TEXTWIDTH, BLAME_STYLE, &format!(" {name}  "))).max();
+        send(pane, SCI_SETMARGINWIDTHN, 1, width.unwrap_or(0));
+        fits
+    }
+
     /// Returns the screen lines where a block of colored lines starts, on any side.
     /// With open conflicts, it returns only those.
     fn find_changes<'a>(&self, sides: impl Iterator<Item = &'a Side> + Clone, shift: usize) -> Vec<isize> {
@@ -373,6 +396,7 @@ fn fill_pane(window: HWND, path: &str, pane: &Pane, shift: usize) {
     send(window, SCI_STYLESETBACK, GAP_STYLE, color(GAP));
     send(window, SCI_STYLESETFORE, BUTTON_STYLE, color(0xffffff));
     send(window, SCI_STYLESETBACK, BUTTON_STYLE, color(BUTTON));
+    send(window, SCI_STYLESETFORE, BLAME_STYLE, color(BLAME));
 
     let language = language(path);
     let lexer = language.map_or(null_mut(), |language| {
