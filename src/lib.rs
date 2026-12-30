@@ -11,6 +11,7 @@ pub mod log;
 pub mod merge;
 pub mod pick;
 pub mod startup;
+pub mod stash;
 pub mod state;
 pub mod status;
 pub mod tags;

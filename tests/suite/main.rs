@@ -10,6 +10,7 @@ mod git;
 mod log;
 mod merge;
 mod pick;
+mod stash;
 mod state;
 mod status;
 mod tags;

@@ -155,11 +155,11 @@ impl Git {
             return Err(error(CANCELED.into()));
         }
         let mut child = Command::new("git")
-            .arg("--literal-pathspecs")
             .args(args)
             .current_dir(&self.root)
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_OPTIONAL_LOCKS", "0")
+            .env("GIT_LITERAL_PATHSPECS", "1")
             .envs(self.env.iter().map(|(key, value)| (key, value)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

@@ -35,7 +35,7 @@ pub struct Commit {
 
 /// The number of commits that one call of `load` returns at most.
 pub const PAGE: usize = 5000;
-const DATE: &str = "--date=format:%Y-%m-%d %H:%M";
+pub(crate) const DATE: &str = "--date=format:%Y-%m-%d %H:%M";
 const FORMAT: &str = "--format=%H%x1f%P%x1f%aN%x1f%ad%x1f%D%x1f%s";
 
 /// A commit must match all parts. An empty part matches each commit.
@@ -301,9 +301,15 @@ pub fn details(git: &Git, hash: &str) -> Result<Details, GitError> {
     let mut fields = text.splitn(4, '\x1f').map(String::from);
     let mut next = || fields.next().unwrap_or_default();
     let parent = next().split_whitespace().next().map(String::from);
+    let changes = changes(git, parent.as_deref(), hash)?;
+    Ok(Details { parent, author: next(), date: next(), message: next(), changes })
+}
+
+/// Returns the changed files between two commits. Without a parent, all files are new.
+pub fn changes(git: &Git, parent: Option<&str>, hash: &str) -> Result<Vec<Change>, GitError> {
     let mut args = vec!["diff-tree", "-r", "-M", "-z", "--name-status", "--no-commit-id"];
-    match &parent {
-        Some(parent) => args.extend([parent.as_str(), hash]),
+    match parent {
+        Some(parent) => args.extend([parent, hash]),
         None => args.extend(["--root", hash]),
     }
     let out = git.run(&args)?;
@@ -315,5 +321,5 @@ pub fn details(git: &Git, hash: &str) -> Result<Details, GitError> {
         let path = if matches!(status, 'R' | 'C') { parts.next().unwrap_or_default() } else { old_path.clone() };
         changes.push(Change { status, old_path, path });
     }
-    Ok(Details { parent, author: next(), date: next(), message: next(), changes })
+    Ok(changes)
 }
