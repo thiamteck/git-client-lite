@@ -1,4 +1,4 @@
-import { LineEdit, ScrollView } from "std-widgets.slint";
+import { LineEdit, CheckBox, ScrollView } from "std-widgets.slint";
 import { Theme, Label, Push } from "theme.slint";
 
 /// A question, an error, or an input. An error has no action.
@@ -9,13 +9,16 @@ export component DialogWindow inherits Window {
     in property <bool> input;
     in property <string> error;
     in-out property <string> value;
+    /// The text of a checkbox below the text box, or an empty text.
+    in property <string> option;
+    in-out property <bool> option-on: true;
     callback done(bool);
     title: root.heading;
     background: Theme.background;
     default-font-family: Theme.font;
     default-font-size: 13px;
     out property <length> start-width: 520px;
-    out property <length> start-height: root.input ? 180px : min(max(body.preferred-height + 76px, 130px), 480px);
+    out property <length> start-height: root.input ? (root.option != "" ? 210px : 180px) : min(max(body.preferred-height + 76px, 130px), 480px);
     preferred-width: root.start-width;
     preferred-height: root.start-height;
     min-width: 360px;
@@ -38,7 +41,9 @@ export component DialogWindow inherits Window {
                 visible: root.input;
                 height: root.input ? 32px : 0px;
                 text <=> root.value;
+                placeholder-text: root.option != "" ? "Message (optional)" : "";
             }
+            if root.option != "": CheckBox { text: root.option; checked <=> root.option-on; }
             ScrollView {
                 vertical-stretch: 1;
                 content-width: self.visible-width;

@@ -1,5 +1,5 @@
 import { ListView, LineEdit } from "std-widgets.slint";
-import { Theme, Label, Arrow } from "theme.slint";
+import { Theme, Label, Push, Arrow } from "theme.slint";
 
 /// `kind` is a position in `Theme.kinds`.
 export struct FileRow { depth: int, name: string, detail: string, folder: bool, open: bool, kind: int }
@@ -72,5 +72,28 @@ export component FilesTab inherits Rectangle {
             LineEdit { placeholder-text: "Filter by file name"; accessible-label: "Filter by file name"; edited(text) => { root.filter(text); } }
         }
         files := FileList { vertical-stretch: 1; }
+    }
+}
+
+/// A stash is a row with an arrow, and its files are below it.
+export component StashTab inherits Rectangle {
+    in property <[FileRow]> rows <=> stashes.rows;
+    in-out property <int> current <=> stashes.current;
+    in property <bool> can-stash;
+    callback stash();
+    callback select <=> stashes.select;
+    callback fold <=> stashes.fold;
+    callback context <=> stashes.context;
+    VerticalLayout {
+        spacing: 4px;
+        HorizontalLayout {
+            padding-left: 4px;
+            alignment: start;
+            Push { text: "Stash Changes..."; selected: self.enabled; enabled: root.can-stash; clicked => { root.stash(); } }
+        }
+        stashes := FileList {
+            vertical-stretch: 1;
+            if root.rows.length == 0: Label { text: "No stashes."; color: Theme.dim; horizontal-alignment: center; }
+        }
     }
 }

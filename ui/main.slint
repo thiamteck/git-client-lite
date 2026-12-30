@@ -4,7 +4,7 @@ import { MenuWindow, MenuItem } from "menu.slint";
 import { DialogWindow } from "dialog.slint";
 import { AboutWindow } from "about.slint";
 import { CommitTab, CommitRow, Check } from "commit.slint";
-import { FilesTab, FileRow } from "files.slint";
+import { FilesTab, StashTab, FileRow } from "files.slint";
 import { LogPanel, LogFilter, BranchRow, LogRow, LogLabel, GraphLine } from "log.slint";
 
 export { MenuWindow, MenuItem, AboutWindow, DialogWindow, CommitRow, Check, FileRow, BranchRow, LogRow, LogLabel, GraphLine }
@@ -31,6 +31,10 @@ export component Main inherits Window {
     in property <bool> blocked <=> commit-tab.blocked;
     in property <[FileRow]> files <=> files-tab.rows;
     in-out property <int> current-file <=> files-tab.current;
+    in property <[FileRow]> stashes <=> stash-tab.rows;
+    in-out property <int> current-stash <=> stash-tab.current;
+    /// There are open changes, and no open operation.
+    in property <bool> can-stash;
     in property <int> ahead;
     in property <int> behind;
     in property <[BranchRow]> branches <=> log-panel.branches;
@@ -84,6 +88,10 @@ export component Main inherits Window {
     callback select-file <=> files-tab.select;
     callback fold-file <=> files-tab.fold;
     callback file-menu <=> files-tab.context;
+    callback stash <=> stash-tab.stash;
+    callback select-stash-file <=> stash-tab.select;
+    callback fold-stash <=> stash-tab.fold;
+    callback stash-menu <=> stash-tab.context;
     callback select-branch <=> log-panel.select-branch;
     callback select-commit <=> log-panel.select;
     callback ref-menu <=> log-panel.ref-menu;
@@ -213,7 +221,7 @@ export component Main inherits Window {
                     visible: root.has-repo;
                     vertical-stretch: 1;
                     left := Rectangle {
-                        width: clamp(root.left-width, 200px, max(200px, root.width - 400px));
+                        width: clamp(root.left-width, 240px, max(240px, root.width - 400px));
                         clip: true;
                         VerticalLayout {
                             HorizontalLayout {
@@ -221,6 +229,7 @@ export component Main inherits Window {
                                 spacing: 4px;
                                 Push { text: "Commit"; selected: root.tab == 0; clicked => { root.tab = 0; } }
                                 Push { text: "Files"; selected: root.tab == 1; clicked => { root.tab = 1; } }
+                                Push { text: "Stash"; selected: root.tab == 2; clicked => { root.tab = 2; } }
                                 Rectangle { horizontal-stretch: 1; }
                                 if root.tab == 0: Push {
                                     text: "Tree";
@@ -233,6 +242,7 @@ export component Main inherits Window {
                                 vertical-stretch: 1;
                                 commit-tab := CommitTab { visible: root.tab == 0; busy: root.busy != ""; folder-tree: root.folder-tree; }
                                 files-tab := FilesTab { visible: root.tab == 1; }
+                                stash-tab := StashTab { visible: root.tab == 2; can-stash: root.can-stash && root.busy == ""; }
                             }
                         }
                     }

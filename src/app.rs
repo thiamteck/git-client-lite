@@ -6,6 +6,7 @@ mod files_tab;
 mod log_panel;
 mod merge_view;
 mod ref_actions;
+mod stash_tab;
 mod view;
 
 use crate::blame;
@@ -22,6 +23,7 @@ use log_panel::LogPanel;
 use merge_view::Draft;
 use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
 use slint::{ComponentHandle, LogicalSize, Model, ModelRc, PhysicalPosition, SharedString, VecModel};
+use stash_tab::StashTab;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -114,6 +116,8 @@ pub enum Slot {
     Branches,
     Align,
     Blame,
+    Stashes,
+    StashFiles,
 }
 
 pub struct App {
@@ -121,7 +125,7 @@ pub struct App {
     editor: RefCell<Option<Editor>>,
     state: RefCell<State>,
     git: RefCell<Option<Git>>,
-    reads: [Cell<u64>; 9],
+    reads: [Cell<u64>; 11],
     /// Set while a command that changes the repository runs.
     writing: RefCell<Option<Cancel>>,
     menu: RefCell<Option<MenuWindow>>,
@@ -133,6 +137,7 @@ pub struct App {
     drafts: RefCell<HashMap<PathBuf, String>>,
     files: RefCell<FilesTab>,
     log: RefCell<LogPanel>,
+    stashes: RefCell<StashTab>,
     merges: RefCell<HashMap<merge_view::Key, Draft>>,
     /// The file with conflicts that the view area shows.
     merging: RefCell<Option<merge_view::Key>>,
@@ -190,6 +195,7 @@ impl App {
             drafts: RefCell::default(),
             files: RefCell::default(),
             log: RefCell::default(),
+            stashes: RefCell::default(),
             merges: RefCell::default(),
             merging: RefCell::default(),
             align_timer: slint::Timer::default(),
@@ -210,6 +216,8 @@ impl App {
         app.connect_commit_tab();
         ui.set_files(model(vec![]));
         app.connect_files_tab();
+        ui.set_stashes(model(vec![]));
+        app.connect_stash_tab();
         ui.set_branches(model(vec![]));
         ui.set_commit_files(model(vec![]));
         app.connect_log();
@@ -438,6 +446,9 @@ impl App {
         *self.view.borrow_mut() = None;
         *self.commit.borrow_mut() = CommitTab::default();
         *self.files.borrow_mut() = FilesTab::default();
+        *self.stashes.borrow_mut() = StashTab::default();
+        self.update_stash_rows();
+        self.ui.set_current_stash(-1);
         self.clear_log();
         self.ui.set_message(draft.into());
         self.ui.set_amend(false);
@@ -477,6 +488,7 @@ impl App {
         }
         spawn(self.clone().refresh_files());
         spawn(self.clone().refresh_branches());
+        spawn(self.clone().refresh_stashes());
         let app = self.clone();
         spawn(async move {
             match app.read(Slot::Status, status::load).await {
@@ -657,23 +669,38 @@ impl App {
     /// Shows a dialog. With `input`, it has a text box with this start text and an error below it.
     /// Returns the text of the box if the user selected the action.
     async fn dialog(&self, heading: &str, text: &str, action: &str, input: Option<(&str, &str)>) -> Option<String> {
-        let window = DialogWindow::new().unwrap();
-        window.set_heading(heading.into());
-        window.set_text(text.into());
-        window.set_action(action.into());
+        let window = dialog_window(heading, text, action);
         if let Some((value, error)) = input {
             window.set_input(true);
             window.set_value(value.into());
             window.set_error(error.into());
         }
+        self.confirm(&window).await.then(|| window.get_value().to_string())
+    }
+
+    /// Shows a dialog with an empty text box, and with a checkbox that is on. Returns both if the user selected the
+    /// action.
+    async fn dialog_with_option(
+        &self,
+        heading: &str,
+        text: &str,
+        action: &str,
+        option: &str,
+    ) -> Option<(String, bool)> {
+        let window = dialog_window(heading, text, action);
+        window.set_input(true);
+        window.set_option(option.into());
+        self.confirm(&window).await.then(|| (window.get_value().to_string(), window.get_option_on()))
+    }
+
+    async fn confirm(&self, window: &DialogWindow) -> bool {
         let reply = Reply::new();
         window.on_done({
             let reply = reply.clone();
             move |accepted| reply.send(accepted)
         });
         let size = (window.get_start_width(), window.get_start_height());
-        let accepted = self.modal(&window, size, |window| window.invoke_start(), reply).await;
-        accepted.then(|| window.get_value().to_string())
+        self.modal(window, size, |window| window.invoke_start(), reply).await
     }
 
     async fn about(self: Rc<Self>) {
@@ -725,6 +752,14 @@ impl App {
         window.hide().unwrap();
         accepted
     }
+}
+
+fn dialog_window(heading: &str, text: &str, action: &str) -> DialogWindow {
+    let window = DialogWindow::new().unwrap();
+    window.set_heading(heading.into());
+    window.set_text(text.into());
+    window.set_action(action.into());
+    window
 }
 
 fn item(text: &str, detail: &str) -> MenuItem {

@@ -222,6 +222,15 @@ impl Default for LogPanel {
     }
 }
 
+/// The position in `Theme.kinds` for the status letter of a changed file in a commit.
+pub fn status_color(status: char) -> i32 {
+    match status {
+        'A' => 1,
+        'D' => 2,
+        _ => 0,
+    }
+}
+
 impl LogPanel {
     /// Returns the commit and the changed file of a row. A folder has none.
     fn change(&self, row: usize) -> Option<(&String, &Details, &Change)> {
@@ -545,17 +554,8 @@ impl App {
     pub fn update_commit_files(&self) {
         let mut log = self.log.borrow_mut();
         let changes = log.details.as_ref().map_or(&[][..], |(_, details)| &details.changes);
-        let kinds: HashMap<&str, i32> = changes
-            .iter()
-            .map(|change| {
-                let kind = match change.status {
-                    'A' => 1,
-                    'D' => 2,
-                    _ => 0,
-                };
-                (change.path.as_str(), kind)
-            })
-            .collect();
+        let kinds: HashMap<&str, i32> =
+            changes.iter().map(|change| (change.path.as_str(), status_color(change.status))).collect();
         let paths: Vec<&str> = changes.iter().map(|change| change.path.as_str()).collect();
         let tree = self.ui.get_folder_tree();
         let rows = files::change_rows(&paths, tree, &|folder| log.closed.contains(folder));

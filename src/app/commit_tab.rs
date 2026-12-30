@@ -26,6 +26,7 @@ fn group_of(entry: &Entry) -> &'static str {
 
 pub const HISTORY: &str = "Show History";
 pub const ANNOTATE: &str = "Annotate";
+const STASH: &str = "Stash Changes...";
 
 /// Returns the menu entries of a file, and tells which ones are on. A file without changes has no kind.
 pub fn commands(kind: Option<&Kind>, can_solve: bool) -> Vec<(&'static str, bool)> {
@@ -174,6 +175,10 @@ impl CommitTab {
     }
 }
 
+fn can_stash(status: &Status) -> bool {
+    !status.entries.is_empty() && !status.is_open()
+}
+
 /// Tells if an open operation decides which files the commit contains.
 fn has_fixed_files(status: &Status) -> bool {
     status.operation != Operation::None && status.can_solve()
@@ -258,6 +263,7 @@ impl App {
         let stash = " Git stashed your other changes, and restores them after the merge.";
         ui.set_banner(format!("{banner}{}", if merge && status.stashed { stash } else { "" }).into());
         ui.set_blocked(blocked);
+        ui.set_can_stash(can_stash(&status));
         ui.set_operation(operation_name(&status).into());
         ui.set_amend_enabled(status.has_commits && status.operation == Operation::None);
         let was_fixed = {
@@ -410,7 +416,8 @@ impl App {
 
     fn change_menu(self: &Rc<Self>, row: usize, x: f32, y: f32) {
         let Some(entry) = self.commit.borrow().entry(row).cloned() else { return };
-        let commands = commands(Some(&entry.kind), self.can_solve());
+        let mut commands = commands(Some(&entry.kind), self.can_solve());
+        commands.push((STASH, can_stash(&self.commit.borrow().status)));
         let idle = self.writing.borrow().is_none();
         let items = commands.iter().map(|(text, on)| {
             // A running command blocks only the entries that change the repository.
@@ -422,6 +429,7 @@ impl App {
                 match command {
                     HISTORY => app.show_history(None, entry.committed_path()),
                     ANNOTATE => app.annotate(View::Worktree { path: entry.path, unversioned: false }),
+                    STASH => app.stash().await,
                     "Accept Yours" => app.accept(entry.path, Take::Yours).await,
                     "Accept Theirs" => app.accept(entry.path, Take::Theirs).await,
                     "Mark as Resolved" => app.mark_resolved(entry.path).await,
