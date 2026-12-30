@@ -2,7 +2,9 @@
 
 This list has features of the IntelliJ Git client that Git Client Lite does not have yet. The order is a plan, and it can change. Nothing here has a date.
 
-## 0.3.0: Find things
+## 0.3.0: Find things, branches, commits, and stash
+
+### Find things
 
 These features only read the repository.
 
@@ -12,9 +14,7 @@ These features only read the repository.
 - [x] Annotate: show who changed each line in the file view
 - [x] Show a message after a merge of a branch that is already merged
 
-## 0.4.0: Branches, commits, and stash
-
-Build the parts in this order. The right-click menu comes first, because other parts need it. Stash, cherry-pick, and revert can all end in conflicts, so they share one extension of the merge screen.
+### Branches, commits, and stash
 
 1. Branches and tags
    - [x] Right-click menu on a commit in the log
@@ -32,7 +32,7 @@ Build the parts in this order. The right-click menu comes first, because other p
    - [x] Revert a commit
    - [x] Undo the last commit
 
-## 0.5.0: Parts of a file
+## 0.4.0: Parts of a file
 
 - [ ] Commit single blocks
 - [ ] Revert one block

@@ -1,5 +1,7 @@
 # Release 0.4.0 Branches, Commits, and Stash Implementation Plan
 
+> Note: this work was planned as 0.4.0. It is a part of release 0.3.0.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Manage branches, tags, and stashes. Cherry-pick, revert, and undo a commit. Solve all their conflicts in the merge screen.
