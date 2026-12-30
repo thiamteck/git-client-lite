@@ -233,6 +233,16 @@ fn finds_a_hash_on_another_branch() {
 }
 
 #[test]
+fn finds_a_long_hash() {
+    let repo = TestRepo::with_hash("sha256");
+    repo.write("a", "one");
+    repo.commit_all("one");
+    let hash = repo.sh(&["rev-parse", "HEAD"]);
+    assert_eq!(hash.len(), 64);
+    assert_eq!(found(&repo, Filter { text: hash, ..Filter::default() }), ["one"]);
+}
+
+#[test]
 fn a_branch_name_is_not_a_hash() {
     let repo = two_branches();
     repo.sh(&["branch", "facade1", "side"]);

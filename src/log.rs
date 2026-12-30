@@ -129,7 +129,7 @@ fn record_format() -> String {
 
 /// Returns the hash of a commit if the text is the start of it.
 fn full_hash(git: &Git, text: &str) -> Option<String> {
-    if !(7..=40).contains(&text.len()) || !text.chars().all(|c| c.is_ascii_hexdigit()) {
+    if !(7..=64).contains(&text.len()) || !text.chars().all(|c| c.is_ascii_hexdigit()) {
         return None;
     }
     let hash = git.text(&["rev-parse", "--verify", "--quiet", &format!("{text}^{{commit}}")]).ok()?;

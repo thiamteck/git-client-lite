@@ -64,7 +64,7 @@ Hide Log  [Search text or hash    ] [Author   ] [Path      ] [Any date v]  Clear
 - The search starts 300 ms after the last key. Enter starts it immediately. (call)
 - Upper and lower case are equal. All characters are literal, so `[login]` finds `[login]`.
 - Text: Git searches the whole message for the complete text. It is one phrase, not a list of words. (call)
-- Hash: if the text is 7 to 40 hexadecimal digits and names a commit, the log shows only this commit. The other filters and the branch do not matter then. Shorter texts are normal text, because in a large repository almost each group of four digits is the start of some hash. (call)
+- Hash: if the text is 7 to 64 hexadecimal digits and names a commit, the log shows only this commit. The other filters and the branch do not matter then. Shorter texts are normal text, because in a large repository almost each group of four digits is the start of some hash. (call)
 - Author: a part of the name or of the email address.
 - Path: a part of a path, such as `app.rs` or `src/app`. A backslash counts as a slash.
 - Date: a menu with "Any date", "Last 7 days", "Last 30 days", and "Last 365 days". Git compares the commit date. After a rebase, it can differ from the author date in the list. (call)

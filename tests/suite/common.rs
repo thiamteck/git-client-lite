@@ -8,8 +8,13 @@ pub struct TestRepo {
 
 impl TestRepo {
     pub fn new() -> TestRepo {
+        TestRepo::with_hash("sha1")
+    }
+
+    /// Creates a repository with `sha1` or `sha256` hashes.
+    pub fn with_hash(format: &str) -> TestRepo {
         let dir = tempfile::tempdir().unwrap();
-        run(dir.path(), &["init", "-q", "-b", "main"]);
+        run(dir.path(), &["init", "-q", "-b", "main", "--object-format", format]);
         TestRepo::at(dir)
     }
 

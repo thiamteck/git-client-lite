@@ -232,23 +232,23 @@ impl App {
         }));
         ui.on_log_near_end(self.handler(|app| spawn(app.clone().load_more())));
         let app = self.clone();
-        ui.on_select_commit_file(move |row| app.view_commit_file(row as usize, false));
+        ui.on_select_commit_file(move |row| {
+            if let Some(view) = app.commit_view(row as usize) {
+                app.open_view(view, false);
+            }
+        });
         let app = self.clone();
         ui.on_commit_file_menu(move |row, x, y| {
-            let row = row as usize;
-            let file = app.log.borrow().change(row).map(|(hash, _, change)| (hash.clone(), change.clone()));
-            let Some((hash, change)) = file else { return };
+            // Another commit can load while the menu is open, so the menu keeps its file.
+            let Some(view) = app.commit_view(row as usize) else { return };
+            let View::Commit { hash, change, .. } = view.clone() else { return };
             let on = change.status != 'D';
             let commands = [("Show File at This Commit", on), (HISTORY, true), (ANNOTATE, on)];
             let items = commands.map(|(text, enabled)| MenuItem { enabled, ..item(text, "") });
             app.menu(x, y, items.into(), false, move |app, i| match i {
-                0 => app.view_commit_file(row, true),
+                0 => app.open_view(view.clone(), true),
                 1 => app.show_history(Some(&hash), &change.path),
-                _ => {
-                    if let Some(view) = app.commit_view(row) {
-                        app.annotate(view);
-                    }
-                }
+                _ => app.annotate(view.clone()),
             });
         });
         let app = self.clone();
@@ -399,7 +399,8 @@ impl App {
                 if !same_source {
                     self.log.borrow().rows.replace(vec![], graph);
                 }
-                return self.ui.set_log_error(error.to_string().into());
+                ui.set_log_notice("".into());
+                return ui.set_log_error(error.to_string().into());
             }
         };
         ui.set_log_error("".into());
@@ -517,12 +518,6 @@ impl App {
             parent: details.parent.clone(),
             change: change.clone(),
         })
-    }
-
-    fn view_commit_file(self: &Rc<Self>, row: usize, as_file: bool) {
-        if let Some(view) = self.commit_view(row) {
-            self.open_view(view, as_file);
-        }
     }
 }
 
