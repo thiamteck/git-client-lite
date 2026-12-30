@@ -142,7 +142,7 @@ v my work          12-30 15:20  diff of the
 - Apply keeps the stash in the list, also without conflicts. (call)
 - If an unversioned file of the stash already exists on disk, the app does not start Apply. The message names the files.
 - If an open change is in a file of the stash, the app does not start Apply. The message names the files. This rule also applies to staged changes, so "Accept Theirs" cannot overwrite open work.
-- Apply also does not start if Git ignores such a file. Git replaces it without a message.
+- If Git ignores such a file, Apply does not start either. Git alone replaces the file without a message.
 - If Apply stops with conflicts, a message tells that the stash stays in the list.
 - If Git did not restore the unversioned files because of conflicts, the app restores them.
 - Stash positions can change in the background. Apply and Drop are off during an open operation. Before each of them, the app looks for the hash of the stash again, and uses its new position.
