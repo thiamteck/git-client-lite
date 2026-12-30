@@ -86,6 +86,8 @@ export component Main inherits Window {
     callback file-menu <=> files-tab.context;
     callback select-branch <=> log-panel.select-branch;
     callback select-commit <=> log-panel.select;
+    callback ref-menu <=> log-panel.ref-menu;
+    callback commit-menu <=> log-panel.commit-menu;
     callback log-near-end <=> log-panel.near-end;
     /// The parameter tells if the search starts at once, and not after a pause.
     callback filter-changed(bool);

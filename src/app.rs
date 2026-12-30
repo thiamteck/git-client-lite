@@ -5,6 +5,7 @@ mod commit_tab;
 mod files_tab;
 mod log_panel;
 mod merge_view;
+mod ref_actions;
 mod view;
 
 use crate::blame;
@@ -367,11 +368,11 @@ impl App {
     }
 
     /// Does the same as `write`, but the caller shows the error. Returns nothing if another command still runs.
-    async fn run_write(
+    async fn run_write<T: Send + 'static>(
         self: &Rc<Self>,
         title: &str,
-        job: impl FnOnce(&Git, &Cancel) -> Result<(), GitError> + Send + 'static,
-    ) -> Option<Result<(), GitError>> {
+        job: impl FnOnce(&Git, &Cancel) -> Result<T, GitError> + Send + 'static,
+    ) -> Option<Result<T, GitError>> {
         let git = self.git.borrow().clone()?;
         // The buttons are off during a command, but a menu can still be open.
         if self.writing.borrow().is_some() {
@@ -383,7 +384,7 @@ impl App {
         let status = &self.reads[Slot::Status as usize];
         status.set(status.get() + 1);
         self.ui.set_busy(title.into());
-        self.ui.set_can_cancel(matches!(title, "Fetch" | "Pull" | "Push"));
+        self.ui.set_can_cancel(matches!(title, "Fetch" | "Pull" | "Push" | "Push Tag"));
         let result = background(move || job(&git, &cancel)).await;
         *self.writing.borrow_mut() = None;
         self.ui.set_busy("".into());

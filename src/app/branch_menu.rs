@@ -53,7 +53,7 @@ impl App {
                     Some(branch) => spawn(async move {
                         app.write("Switch", move |git, _| branches::switch(git, &branch)).await;
                     }),
-                    None if i == 0 => spawn(app.new_branch()),
+                    None if i == 0 => spawn(app.new_branch(None, "the current commit".into())),
                     None => app.merge_menu(x, y),
                 }
             });
@@ -78,8 +78,8 @@ impl App {
                     return;
                 }
                 if merged {
-                    let name = branch.remote.iter().chain([&branch.name]).cloned().collect::<Vec<_>>().join("/");
-                    let text = format!("{} already contains all commits of {name}.", app.ui.get_branch_name());
+                    let text =
+                        format!("{} already contains all commits of {}.", app.ui.get_branch_name(), branch.label());
                     return app.error("Nothing to merge", &text).await;
                 }
                 app.write("Merge", move |git, _| branches::merge(git, &branch)).await;
@@ -110,24 +110,6 @@ impl App {
         spawn(async move {
             app.write(title, job).await;
         });
-    }
-
-    async fn new_branch(self: Rc<Self>) {
-        let root = self.root();
-        let (mut name, mut error) = (String::new(), String::new());
-        while let Some(input) =
-            self.dialog("New Branch", "The branch starts at the current commit.", "Create", Some((&name, &error))).await
-        {
-            if self.root() != root {
-                return;
-            }
-            name = input.trim().to_string();
-            let branch = name.clone();
-            match self.run_write("New Branch", move |git, _| branches::create(git, &branch, None)).await {
-                Some(Err(failure)) => error = failure.output,
-                _ => return,
-            }
-        }
     }
 }
 

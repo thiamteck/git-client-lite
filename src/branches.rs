@@ -16,6 +16,11 @@ impl Branch {
             None => format!("refs/heads/{}", self.name),
         }
     }
+
+    /// The name for texts, such as `origin/feature/x`.
+    pub fn label(&self) -> String {
+        self.remote.iter().chain([&self.name]).cloned().collect::<Vec<_>>().join("/")
+    }
 }
 
 /// Returns the local branches, and then the remote branches.
@@ -141,17 +146,21 @@ pub fn push(git: &Git, cancel: &Cancel) -> Result<(), GitError> {
     run_remote(git, &["push", "--set-upstream", &push_remote(git)?, "HEAD"], cancel)
 }
 
+/// Returns the remote that a local branch belongs to.
+pub fn remote_of(git: &Git, branch: &str) -> Option<String> {
+    let remote = git.text(&["config", "--get", &format!("branch.{branch}.remote")]).ok()?;
+    // The value `.` means a local branch.
+    remotes(git).ok()?.contains(&remote).then_some(remote)
+}
+
 /// Returns the remote for the first push of the current branch, or for a tag.
 pub fn push_remote(git: &Git) -> Result<String, GitError> {
     let error = |output: &str| Err(GitError { command: "git push".into(), output: output.into() });
     let branch = git.text(&["symbolic-ref", "--quiet", "--short", "HEAD"]).unwrap_or_default();
-    let remotes = remotes(git)?;
-    // The value `.` means a local branch.
-    if let Ok(remote) = git.text(&["config", "--get", &format!("branch.{branch}.remote")])
-        && remotes.contains(&remote)
-    {
+    if let Some(remote) = remote_of(git, &branch) {
         return Ok(remote);
     }
+    let remotes = remotes(git)?;
     match remotes.as_slice() {
         [] => error("This repository has no remote."),
         [only] => Ok(only.clone()),

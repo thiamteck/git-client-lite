@@ -7,6 +7,7 @@ use crate::branches::{self, Branch};
 use crate::files::{self, Row};
 use crate::git::{Git, GitError};
 use crate::log::{self, Change, Commit, Details, Filter, GraphRow, LabelKind, Lanes, PAGE, Scope};
+use crate::tags;
 use slint::{Model, ModelNotify, ModelRc, ModelTracker, Timer, TimerMode};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -51,6 +52,10 @@ impl LogModel {
 
     fn hash(&self, row: usize) -> Option<String> {
         self.rows.borrow().get(row).map(|(commit, _)| commit.hash.clone())
+    }
+
+    fn commit(&self, row: usize) -> Option<Commit> {
+        self.rows.borrow().get(row).map(|(commit, _)| commit.clone())
     }
 }
 
@@ -127,10 +132,56 @@ impl Source {
     }
 }
 
+/// What a row of the branch list stands for.
+#[derive(Clone)]
+pub enum Target {
+    All,
+    Branch(Branch),
+    Tag(String),
+}
+
+impl Target {
+    pub fn scope(&self) -> Scope {
+        match self {
+            Target::All => Scope::All,
+            Target::Branch(branch) => Scope::Ref(branch.full_ref()),
+            Target::Tag(name) => Scope::Ref(format!("refs/tags/{name}")),
+        }
+    }
+
+    /// The full name, as the start of a new branch.
+    pub fn start(&self) -> Option<String> {
+        match self.scope() {
+            Scope::All => None,
+            Scope::Ref(name) => Some(name),
+        }
+    }
+}
+
+/// Builds the rows of the branch list. A header has no target.
+fn ref_rows(branches: &[Branch], tags: &[String]) -> Vec<(BranchRow, Option<Target>)> {
+    let row = |text: &str, current| BranchRow { text: text.into(), header: false, current };
+    let header = |text: &str| (BranchRow { header: true, ..row(text, false) }, None);
+    let mut rows = vec![(row("All", false), Some(Target::All))];
+    let mut group = None;
+    for branch in branches {
+        if group != Some(&branch.remote) {
+            rows.push(header(branch.remote.as_deref().unwrap_or("Local")));
+            group = Some(&branch.remote);
+        }
+        rows.push((row(&branch.name, branch.current), Some(Target::Branch(branch.clone()))));
+    }
+    if !tags.is_empty() {
+        rows.push(header("Tags"));
+    }
+    rows.extend(tags.iter().map(|tag| (row(tag, false), Some(Target::Tag(tag.clone())))));
+    rows
+}
+
 pub struct LogPanel {
     pub branches: Vec<Branch>,
-    /// The scope of each row in the branch list. A header has none.
-    scopes: Vec<Option<Scope>>,
+    /// The target of each row in the branch list.
+    targets: Vec<Option<Target>>,
     scope: Scope,
     /// The start and the path of an open file history. It hides the log with its scope and filters.
     history: Option<(String, String)>,
@@ -155,7 +206,7 @@ impl Default for LogPanel {
         let rows = Rc::default();
         LogPanel {
             branches: vec![],
-            scopes: vec![],
+            targets: vec![],
             scope: Scope::All,
             history: None,
             rows,
@@ -186,10 +237,24 @@ impl App {
         ui.set_log_rows(ModelRc::from(self.log.borrow().rows.clone()));
         let app = self.clone();
         ui.on_select_branch(move |row| {
-            let scope = app.log.borrow().scopes.get(row as usize).cloned().flatten();
-            if let Some(scope) = scope {
+            let target = app.log.borrow().targets.get(row as usize).cloned().flatten();
+            if let Some(target) = target {
                 app.set_history(None);
-                app.set_scope(scope);
+                app.set_scope(target.scope());
+            }
+        });
+        let app = self.clone();
+        ui.on_ref_menu(move |row, x, y| {
+            let target = app.log.borrow().targets.get(row as usize).cloned().flatten();
+            if let Some(target) = target {
+                app.ref_menu(target, x, y);
+            }
+        });
+        let app = self.clone();
+        ui.on_commit_menu(move |row, x, y| {
+            let commit = app.log.borrow().rows.commit(row as usize);
+            if let Some(commit) = commit {
+                app.commit_menu(commit, x, y);
             }
         });
         let app = self.clone();
@@ -327,7 +392,7 @@ impl App {
     fn set_scope(self: &Rc<Self>, scope: Scope) {
         {
             let mut log = self.log.borrow_mut();
-            let row = log.scopes.iter().position(|other| other.as_ref() == Some(&scope));
+            let row = log.targets.iter().position(|other| other.as_ref().is_some_and(|other| other.scope() == scope));
             self.ui.set_current_branch(row.map_or(-1, |row| row as i32));
             log.scope = scope;
         }
@@ -335,27 +400,26 @@ impl App {
     }
 
     pub async fn refresh_branches(self: Rc<Self>) {
-        let Some(Ok(branches)) = self.read(Slot::Branches, branches::list).await else { return };
-        let header = |text: &str| (BranchRow { text: text.into(), header: true, current: false }, None);
-        let mut rows = vec![(BranchRow { text: "All".into(), header: false, current: false }, Some(Scope::All))];
-        let mut group = None;
-        for branch in &branches {
-            if group != Some(&branch.remote) {
-                rows.push(header(branch.remote.as_deref().unwrap_or("Local")));
-                group = Some(&branch.remote);
-            }
-            let row = BranchRow { text: branch.name.as_str().into(), header: false, current: branch.current };
-            rows.push((row, Some(Scope::Ref(branch.full_ref()))));
-        }
-        let (rows, scopes): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
+        let refs = self.read(Slot::Branches, |git| Ok::<_, GitError>((branches::list(git)?, tags::list(git)?)));
+        let Some(Ok((branches, tags))) = refs.await else { return };
+        let (rows, targets): (Vec<_>, Vec<_>) = ref_rows(&branches, &tags).into_iter().unzip();
         set_rows(&self.ui.get_branches(), rows);
         let scope = {
             let mut log = self.log.borrow_mut();
-            (log.branches, log.scopes) = (branches, scopes);
+            (log.branches, log.targets) = (branches, targets);
             // The branch of the log can be gone now.
-            if log.scopes.contains(&Some(log.scope.clone())) { log.scope.clone() } else { Scope::All }
+            let found = log.targets.iter().flatten().any(|target| target.scope() == log.scope);
+            if found { log.scope.clone() } else { Scope::All }
         };
         self.set_scope(scope);
+    }
+
+    /// The log keeps showing a branch after a rename.
+    pub fn follow_rename(&self, old: &str, new: &str) {
+        let mut log = self.log.borrow_mut();
+        if log.scope == Scope::Ref(format!("refs/heads/{old}")) {
+            log.scope = Scope::Ref(format!("refs/heads/{new}"));
+        }
     }
 
     async fn refresh_log(self: Rc<Self>) {
@@ -524,6 +588,27 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tags_are_the_last_group() {
+        let main = Branch { name: "main".into(), remote: None, current: true };
+        let rows = ref_rows(&[main.clone()], &["v2".into(), "v1".into()]);
+        let texts: Vec<_> =
+            rows.iter().map(|(row, target)| (row.text.as_str(), row.header, target.is_some())).collect();
+        assert_eq!(
+            texts,
+            [
+                ("All", false, true),
+                ("Local", true, false),
+                ("main", false, true),
+                ("Tags", true, false),
+                ("v2", false, true),
+                ("v1", false, true),
+            ]
+        );
+        assert_eq!(rows[4].1.as_ref().unwrap().scope(), Scope::Ref("refs/tags/v2".into()));
+        assert_eq!(ref_rows(&[main], &[]).len(), 3);
+    }
 
     #[test]
     fn a_filtered_list_has_no_graph() {

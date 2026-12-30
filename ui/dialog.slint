@@ -22,7 +22,7 @@ export component DialogWindow inherits Window {
     min-height: 150px;
     /// Gives the keyboard to the first field.
     public function start() {
-        if (root.input) { box.focus(); } else { keys.focus(); }
+        if (root.input) { box.focus(); box.select-all(); } else { keys.focus(); }
     }
     keys := FocusScope {
         capture-key-pressed(event) => {
