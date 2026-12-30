@@ -218,7 +218,7 @@ fn a_failed_merge_commit_and_an_abort_keep_other_changes() {
     mark_resolved(&repo.git, "a").unwrap();
     failing_hook(&repo);
     assert!(commit_merge(&repo.git, "merged").is_err());
-    git_client_lite::merge::abort(&repo.git).unwrap();
+    git_client_lite::pick::abort(&repo.git, git_client_lite::status::Operation::Merge).unwrap();
     assert_eq!(repo.read("x"), "local\n");
 }
 

@@ -42,8 +42,9 @@ export component CommitTab inherits Rectangle {
     in property <bool> amend-enabled;
     /// At least one file is checked, or a merge is in progress.
     in property <bool> has-checked;
-    /// A merge has no choice of files.
-    in property <bool> locked;
+    /// The name of an open operation that the app can finish. It has no choice of files.
+    in property <string> operation;
+    property <bool> locked: root.operation != "";
     /// A conflict or a rebase does not allow a commit.
     in property <bool> blocked;
     in property <bool> busy;
@@ -54,7 +55,7 @@ export component CommitTab inherits Rectangle {
     callback context(int, length, length);
     callback commit(bool);
     callback set-amend(bool);
-    callback abort-merge();
+    callback abort();
     property <bool> can-commit: root.message != "" && (root.has-checked || root.amend) && !root.blocked && !root.busy;
 
     function move(by: int) {
@@ -78,7 +79,7 @@ export component CommitTab inherits Rectangle {
                 Label { text: root.banner; wrap: word-wrap; overflow: clip; }
                 if root.locked: HorizontalLayout {
                     alignment: start;
-                    Push { text: "Abort Merge..."; selected: true; enabled: !root.busy; clicked => { root.abort-merge(); } }
+                    Push { text: "Abort " + root.operation + "..."; selected: true; enabled: !root.busy; clicked => { root.abort(); } }
                 }
             }
         }

@@ -2,7 +2,7 @@ use crate::common::TestRepo;
 use git_client_lite::branches::*;
 use git_client_lite::commit::merge_message;
 use git_client_lite::git::Cancel;
-use git_client_lite::merge::abort;
+use git_client_lite::pick::abort;
 use git_client_lite::status::{self, Operation};
 use std::path::PathBuf;
 
@@ -165,7 +165,7 @@ fn a_merge_with_conflicts_is_not_an_error() {
     let side = branch("side", None, false);
     // The merge of `conflict()` is still open, so Git refuses a second one.
     assert!(merge(&repo.git, &side).unwrap_err().output.contains("unmerged files"));
-    abort(&repo.git).unwrap();
+    abort(&repo.git, Operation::Merge).unwrap();
     merge(&repo.git, &side).unwrap();
     assert_eq!(merge_message(&repo.git), "Merge branch 'side'");
     assert_eq!(status::load(&repo.git).unwrap().operation, Operation::Merge);
@@ -176,12 +176,12 @@ fn tells_that_git_stashed_other_changes() {
     let files = |a| [("a", a), ("x", "x\n")];
     let repo = TestRepo::merge_of(&files("base\n"), &files("main\n"), &files("side\n"));
     assert!(!status::load(&repo.git).unwrap().stashed);
-    abort(&repo.git).unwrap();
+    abort(&repo.git, Operation::Merge).unwrap();
     repo.sh(&["config", "merge.autoStash", "true"]);
     repo.write("x", "local\n");
     merge(&repo.git, &branch("side", None, false)).unwrap();
     assert!(status::load(&repo.git).unwrap().stashed);
-    abort(&repo.git).unwrap();
+    abort(&repo.git, Operation::Merge).unwrap();
     assert_eq!(repo.read("x"), "local\n");
     assert!(!status::load(&repo.git).unwrap().stashed);
 }
@@ -189,7 +189,7 @@ fn tells_that_git_stashed_other_changes() {
 #[test]
 fn shows_why_git_refuses_a_merge() {
     let repo = TestRepo::conflict();
-    abort(&repo.git).unwrap();
+    abort(&repo.git, Operation::Merge).unwrap();
     repo.write("a", "local\n");
     let error = merge(&repo.git, &branch("side", None, false)).unwrap_err();
     assert!(error.output.contains("would be overwritten by merge"), "{error}");

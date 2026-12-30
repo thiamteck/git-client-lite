@@ -9,6 +9,7 @@ pub mod git;
 pub mod language;
 pub mod log;
 pub mod merge;
+pub mod pick;
 pub mod startup;
 pub mod state;
 pub mod status;

@@ -55,7 +55,7 @@ impl App {
         let row = self.files.borrow().rows.get(row).filter(|row| !row.folder).cloned();
         let Some(Row { path, .. }) = row else { return };
         let entry = self.commit.borrow().status.entries.iter().find(|entry| entry.path == path).cloned();
-        let mut commands = commands(entry.as_ref().map(|entry| &entry.kind), self.in_merge());
+        let mut commands = commands(entry.as_ref().map(|entry| &entry.kind), self.can_solve());
         // The commands that change the repository are only in the Commit tab.
         let commands = commands.split_off(commands.len() - 2);
         let items = commands.iter().map(|(text, enabled)| MenuItem { enabled: *enabled, ..item(text, "") });

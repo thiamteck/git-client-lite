@@ -55,7 +55,7 @@ impl App {
                     .iter()
                     .find(|entry| entry.path == path && (entry.kind == Kind::Unversioned) == unversioned)
                     .cloned();
-                if self.in_merge() && entry.as_ref().is_some_and(|entry| entry.kind == Kind::Conflicted) {
+                if self.can_solve() && entry.as_ref().is_some_and(|entry| entry.kind == Kind::Conflicted) {
                     self.ui.set_view_has_diff(false);
                     self.ui.set_can_annotate(false);
                     return spawn(app.load_merge(path));

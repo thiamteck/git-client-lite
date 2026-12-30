@@ -5,6 +5,7 @@ use super::{App, Slot, spawn};
 use crate::commit;
 use crate::editor::Pane;
 use crate::merge::{self, Loaded, Merge, Take};
+use crate::status::Operation;
 use slint::ComponentHandle;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
@@ -171,13 +172,24 @@ impl App {
         let Some(edited) = self.read(Slot::Message, move |git| merge::edited_outside(git, &file)).await else {
             return false;
         };
-        let text = format!("{path}\n\nThe file changed after the merge started. This replaces those changes.");
+        let text = format!("{path}\n\nThe file changed after the conflict appeared. This replaces those changes.");
         !edited || self.ask("Replace the file on disk?", &text, "Replace").await
     }
 
     pub async fn accept(self: Rc<Self>, path: String, take: Take) {
         let root = self.root();
-        if !self.can_discard_result(&path).await || !self.can_replace_file(&path).await {
+        if !self.can_discard_result(&path).await {
+            return;
+        }
+        // Git keeps both versions of a file in the commits of an operation. Without one, a version can be the only copy.
+        let safe = self.commit.borrow().status.operation != Operation::None;
+        let text =
+            format!("{path}\n\nThis keeps only one version of the file. The other version can be the only copy.");
+        let replace = match safe {
+            true => self.can_replace_file(&path).await,
+            false => self.ask("Replace the file?", &text, "Replace").await,
+        };
+        if !replace {
             return;
         }
         let file = path.clone();

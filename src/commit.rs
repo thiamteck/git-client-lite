@@ -84,7 +84,14 @@ pub fn commit_merge(git: &Git, message: &str) -> Result<(), GitError> {
     git.run(&["commit", "--quiet", "--all", "-m", message]).map(drop)
 }
 
-/// Returns the message that Git prepared for the merge, without its comments.
+/// Commits a cherry-pick or a revert without open conflicts. Git allows no choice of files here, but it commits
+/// only staged files. So this stages the files again, and leaves all other changes.
+pub fn commit_operation(git: &Git, paths: &[&str], message: &str) -> Result<(), GitError> {
+    git.run_paths(&["add", "--all", "--force"], paths)?;
+    git.run(&["commit", "--quiet", "-m", message]).map(drop)
+}
+
+/// Returns the message that Git prepared for the operation, without its comments.
 pub fn merge_message(git: &Git) -> String {
     let text = fs::read_to_string(git.git_path("MERGE_MSG")).unwrap_or_default();
     text.lines().filter(|line| !line.starts_with('#')).collect::<Vec<_>>().join("\n").trim().to_string()

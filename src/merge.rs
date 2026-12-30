@@ -305,7 +305,3 @@ pub fn apply(git: &Git, path: &str, text: &str, encoding: Encoding) -> Result<()
     fs::write(git.root().join(path), bytes).map_err(|e| error(e.to_string()))?;
     mark_resolved(git, path)
 }
-
-pub fn abort(git: &Git) -> Result<(), GitError> {
-    git.run(&["merge", "--abort"]).map(drop)
-}

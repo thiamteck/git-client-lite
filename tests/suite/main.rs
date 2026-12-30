@@ -9,6 +9,7 @@ mod files;
 mod git;
 mod log;
 mod merge;
+mod pick;
 mod state;
 mod status;
 mod tags;

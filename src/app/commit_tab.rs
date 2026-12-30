@@ -6,7 +6,8 @@ use crate::branches;
 use crate::commit;
 use crate::files;
 use crate::git::GitError;
-use crate::merge::{self, Take};
+use crate::merge::Take;
+use crate::pick;
 use crate::status::{self, Entry, Kind, Operation, Status};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -27,10 +28,10 @@ pub const HISTORY: &str = "Show History";
 pub const ANNOTATE: &str = "Annotate";
 
 /// Returns the menu entries of a file, and tells which ones are on. A file without changes has no kind.
-pub fn commands(kind: Option<&Kind>, in_merge: bool) -> Vec<(&'static str, bool)> {
+pub fn commands(kind: Option<&Kind>, can_solve: bool) -> Vec<(&'static str, bool)> {
     let changes: &[&str] = match kind {
         None | Some(Kind::Unversioned) => &[],
-        Some(Kind::Conflicted) if in_merge => &["Mark as Resolved", "Accept Yours", "Accept Theirs"],
+        Some(Kind::Conflicted) if can_solve => &["Mark as Resolved", "Accept Yours", "Accept Theirs"],
         Some(Kind::Conflicted) => &["Mark as Resolved"],
         Some(_) => &["Revert..."],
     };
@@ -141,17 +142,20 @@ pub struct CommitTab {
     rows: Vec<CommitRow>,
     /// The message that the user typed before Amend replaced it.
     typed: String,
-    /// The message that Git prepared for the open merge.
+    /// The message that Git prepared for the open operation.
     prepared: String,
 }
 
 impl CommitTab {
-    /// The checks that count now. A merge always contains all tracked changes, and nothing else.
+    /// The checks that count now. A merge always contains all tracked changes, and nothing else. A cherry-pick and a
+    /// revert contain only their own files.
     fn active_checks(&self) -> HashMap<String, bool> {
-        if self.status.operation != Operation::Merge {
+        let status = &self.status;
+        if !has_fixed_files(status) {
             return self.checks.clone();
         }
-        self.status.entries.iter().map(|entry| (status::key(entry), entry.kind != Kind::Unversioned)).collect()
+        let entries = status.entries.iter();
+        entries.map(|entry| (status::key(entry), is_in_operation(status, entry))).collect()
     }
 
     fn entry(&self, row: usize) -> Option<&Entry> {
@@ -170,20 +174,46 @@ impl CommitTab {
     }
 }
 
-/// Explains why a commit is limited now. The second value is true if no commit is possible.
-fn banner(status: &Status) -> (&'static str, bool) {
-    let conflicts = status.entries.iter().any(|entry| entry.kind == Kind::Conflicted);
+/// Tells if an open operation decides which files the commit contains.
+fn has_fixed_files(status: &Status) -> bool {
+    status.operation != Operation::None && status.can_solve()
+}
+
+fn is_in_operation(status: &Status, entry: &Entry) -> bool {
+    entry.kind != Kind::Unversioned
+        && (status.operation == Operation::Merge || status.operation_files.contains(&entry.path))
+}
+
+/// The name of an operation that the app can finish, for the buttons.
+fn operation_name(status: &Status) -> &'static str {
     match status.operation {
-        Operation::None if conflicts => ("Some files have conflicts. Edit them, and then mark them as resolved.", true),
-        Operation::None => ("", false),
-        Operation::Merge if conflicts => {
-            ("A merge is in progress. Select each file under Conflicts, and solve it.", true)
-        }
-        Operation::Merge => ("A merge is in progress. The commit contains all changes.", false),
-        Operation::Rebase => ("A rebase is in progress. Finish it in a terminal.", true),
-        Operation::CherryPick => ("A cherry-pick is in progress. Finish it in a terminal.", true),
-        Operation::Revert => ("A revert is in progress. Finish it in a terminal.", true),
+        _ if !has_fixed_files(status) => "",
+        Operation::Merge => "Merge",
+        Operation::CherryPick => "Cherry-Pick",
+        _ => "Revert",
     }
+}
+
+/// Explains why a commit is limited now. The second value is true if no commit is possible.
+fn banner(status: &Status) -> (String, bool) {
+    let conflicts = status.has_conflicts();
+    let state = match status.operation {
+        Operation::None if conflicts => "Some files have conflicts",
+        Operation::None => return (String::new(), false),
+        Operation::Merge => "A merge is in progress",
+        Operation::Rebase => "A rebase is in progress",
+        Operation::CherryPick => "A cherry-pick is in progress",
+        Operation::Revert => "A revert is in progress",
+    };
+    let has_files = status.entries.iter().any(|entry| is_in_operation(status, entry));
+    let (text, blocked) = match status.operation {
+        _ if !status.can_solve() => (". Finish it in a terminal.", true),
+        _ if conflicts => (". Select each file under Conflicts, and solve it.", true),
+        Operation::Merge => (". The commit contains all changes.", false),
+        _ if has_files => (". The commit contains only its files.", false),
+        _ => (", but no change is left. Abort it.", true),
+    };
+    (format!("{state}{text}"), blocked)
 }
 
 impl App {
@@ -215,41 +245,41 @@ impl App {
         ui.on_commit(move |push| spawn(app.clone().commit(push)));
         let app = self.clone();
         ui.on_set_amend(move |on| app.set_amend(on));
-        ui.on_abort_merge(self.handler(|app| spawn(app.clone().abort_merge())));
+        ui.on_abort(self.handler(|app| spawn(app.clone().abort())));
     }
 
     /// Takes a new status from a refresh.
     pub fn update_commit_tab(self: &Rc<Self>, status: Status) {
         let (banner, blocked) = banner(&status);
-        let merge = status.operation == Operation::Merge;
+        let (merge, fixed) = (status.operation == Operation::Merge, has_fixed_files(&status));
         let conflicts = status.entries.iter().filter(|entry| entry.kind == Kind::Conflicted);
         self.drop_solved_merges(&conflicts.map(|entry| entry.path.as_str()).collect::<Vec<_>>());
         let ui = &self.ui;
         let stash = " Git stashed your other changes, and restores them after the merge.";
         ui.set_banner(format!("{banner}{}", if merge && status.stashed { stash } else { "" }).into());
         ui.set_blocked(blocked);
-        ui.set_locked(merge);
+        ui.set_operation(operation_name(&status).into());
         ui.set_amend_enabled(status.has_commits && status.operation == Operation::None);
-        let was_merge = {
+        let was_fixed = {
             let mut tab = self.commit.borrow_mut();
             tab.checks = status::checks(&tab.checks, &status.entries);
-            std::mem::replace(&mut tab.status, status).operation == Operation::Merge
+            has_fixed_files(&std::mem::replace(&mut tab.status, status))
         };
-        if merge && !was_merge {
+        if fixed && !was_fixed {
             if ui.get_amend() {
                 self.set_amend(false);
             }
             let app = self.clone();
             spawn(async move {
                 let message = app.read(Slot::Message, commit::merge_message).await;
-                let Some(message) = message.filter(|_| app.in_merge()) else { return };
+                let Some(message) = message.filter(|_| has_fixed_files(&app.commit.borrow().status)) else { return };
                 if app.ui.get_message().is_empty() {
                     app.ui.set_message(message.as_str().into());
                 }
                 app.commit.borrow_mut().prepared = message;
             });
         }
-        if was_merge && !merge {
+        if was_fixed && !fixed {
             let prepared = std::mem::take(&mut self.commit.borrow_mut().prepared);
             if ui.get_message() == prepared {
                 ui.set_message("".into());
@@ -258,16 +288,23 @@ impl App {
         self.update_commit_rows();
     }
 
-    pub fn in_merge(&self) -> bool {
-        self.commit.borrow().status.operation == Operation::Merge
+    pub fn can_solve(&self) -> bool {
+        self.commit.borrow().status.can_solve()
     }
 
-    async fn abort_merge(self: Rc<Self>) {
-        let text = "This discards the merge and all solved conflicts. \
-                    Git cannot always restore changes that you did not commit before the merge.";
-        let root = self.root();
-        if self.ask("Abort the merge?", text, "Abort Merge").await && self.root() == root {
-            self.write("Abort Merge", |git, _| merge::abort(git)).await;
+    async fn abort(self: Rc<Self>) {
+        let (operation, title) = {
+            let status = &self.commit.borrow().status;
+            (status.operation, operation_name(status))
+        };
+        let name = title.to_lowercase();
+        let text = format!(
+            "This discards the {name} and all solved conflicts. \
+             Git cannot always restore changes that you did not commit before the {name}."
+        );
+        let (root, title) = (self.root(), format!("Abort {title}"));
+        if self.ask(&format!("Abort the {name}?"), &text, &title).await && self.root() == root {
+            self.write(&title, move |git, _| pick::abort(git, operation)).await;
         }
     }
 
@@ -290,7 +327,7 @@ impl App {
     fn toggle(&self, row: usize) {
         {
             let mut tab = self.commit.borrow_mut();
-            if tab.status.operation == Operation::Merge {
+            if has_fixed_files(&tab.status) {
                 return;
             }
             let Some(row) = tab.rows.get(row).cloned() else { return };
@@ -329,9 +366,9 @@ impl App {
     }
 
     async fn commit(self: Rc<Self>, push: bool) {
-        let (entries, merge) = {
+        let (entries, operation) = {
             let tab = self.commit.borrow();
-            (tab.checked(), tab.status.operation == Operation::Merge)
+            (tab.checked(), tab.status.operation)
         };
         let (message, amend) = (self.ui.get_message().to_string(), self.ui.get_amend());
         let root = self.root();
@@ -348,7 +385,14 @@ impl App {
         }
         let sent = message.clone();
         let job = move |git: &_, _: &_| -> Result<(), GitError> {
-            if merge { commit::commit_merge(git, &message) } else { commit::commit(git, &entries, &message, amend) }
+            match operation {
+                Operation::Merge => commit::commit_merge(git, &message),
+                Operation::CherryPick | Operation::Revert => {
+                    let paths: Vec<_> = entries.iter().map(|entry| entry.path.as_str()).collect();
+                    commit::commit_operation(git, &paths, &message)
+                }
+                _ => commit::commit(git, &entries, &message, amend),
+            }
         };
         if !self.write("Commit", job).await {
             return;
@@ -366,7 +410,7 @@ impl App {
 
     fn change_menu(self: &Rc<Self>, row: usize, x: f32, y: f32) {
         let Some(entry) = self.commit.borrow().entry(row).cloned() else { return };
-        let commands = commands(Some(&entry.kind), self.in_merge());
+        let commands = commands(Some(&entry.kind), self.can_solve());
         let idle = self.writing.borrow().is_none();
         let items = commands.iter().map(|(text, on)| {
             // A running command blocks only the entries that change the repository.
@@ -514,6 +558,51 @@ mod tests {
         assert!(["Changes", "Changes/src", "Changes/src/ui"].iter().all(|key| in_group(key, &changed)));
         assert!(["Changes/sr", "Changes/src/u", "Unversioned Files/src"].iter().all(|key| !in_group(key, &changed)));
         assert!(in_group("Unversioned Files/src", &entry("src/new", Kind::Unversioned)));
+    }
+
+    #[test]
+    fn banner_of_each_operation() {
+        let text = |operation, kinds: &[Kind], sequence| {
+            let entries: Vec<_> = kinds.iter().map(|kind| entry("a", kind.clone())).collect();
+            let operation_files = ["a".to_string()].into();
+            banner(&Status { operation, entries, sequence, operation_files, ..Status::default() })
+        };
+        let (changed, conflict) = ([Kind::Modified], [Kind::Conflicted]);
+        let solve = "Select each file under Conflicts, and solve it.";
+        let all = [
+            (text(Operation::None, &changed, false), "".into(), false),
+            (text(Operation::None, &conflict, false), format!("Some files have conflicts. {solve}"), true),
+            (text(Operation::Merge, &conflict, false), format!("A merge is in progress. {solve}"), true),
+            (
+                text(Operation::Merge, &[], false),
+                "A merge is in progress. The commit contains all changes.".into(),
+                false,
+            ),
+            (text(Operation::CherryPick, &conflict, false), format!("A cherry-pick is in progress. {solve}"), true),
+            (
+                text(Operation::Revert, &changed, false),
+                "A revert is in progress. The commit contains only its files.".into(),
+                false,
+            ),
+            (
+                text(Operation::CherryPick, &[], false),
+                "A cherry-pick is in progress, but no change is left. Abort it.".into(),
+                true,
+            ),
+            (
+                text(Operation::CherryPick, &conflict, true),
+                "A cherry-pick is in progress. Finish it in a terminal.".into(),
+                true,
+            ),
+            (
+                text(Operation::Rebase, &changed, false),
+                "A rebase is in progress. Finish it in a terminal.".into(),
+                true,
+            ),
+        ];
+        for (found, text, blocked) in all {
+            assert_eq!(found, (text, blocked));
+        }
     }
 
     #[test]

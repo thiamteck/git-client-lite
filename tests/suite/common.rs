@@ -30,6 +30,17 @@ impl TestRepo {
         TestRepo::merge_of(&[("a", "base\n")], &[("a", "main\n")], &[("a", "side\n")])
     }
 
+    /// A change of the file `a` on `side`, and another one on `main`. The file `b` is equal on both.
+    pub fn two_sides() -> TestRepo {
+        let repo = TestRepo::new();
+        repo.commit_files("base", &[("a", "base\n"), ("b", "b\n")]);
+        repo.sh(&["switch", "-q", "-c", "side"]);
+        repo.commit_files("side", &[("a", "side\n"), ("b", "b\n")]);
+        repo.sh(&["switch", "-q", "main"]);
+        repo.commit_files("main", &[("a", "main\n"), ("b", "b\n")]);
+        repo
+    }
+
     /// A merge of `side` into `main` with a conflict. Each list has all files of one version.
     pub fn merge_of(
         base: &[(&str, impl AsRef<[u8]>)],

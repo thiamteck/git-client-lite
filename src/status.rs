@@ -1,5 +1,5 @@
 use crate::git::{Git, GitError};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
@@ -48,6 +48,13 @@ pub struct Status {
     pub behind: u32,
     pub has_commits: bool,
     pub operation: Operation,
+    /// The operation has several commits. Only a terminal can start it, and the app does not touch it.
+    pub sequence: bool,
+    pub staged: Vec<String>,
+    /// These files have a staged version that is neither in the last commit nor on disk.
+    pub partly_staged: Vec<String>,
+    /// The files that belong to an open cherry-pick or revert.
+    pub operation_files: HashSet<String>,
     /// With `merge.autoStash`, Git hides other changes during a merge, and restores them after it.
     pub stashed: bool,
     pub entries: Vec<Entry>,
@@ -57,6 +64,20 @@ pub fn load(git: &Git) -> Result<Status, GitError> {
     let out = git.run(&["status", "--porcelain=v2", "--branch", "--renames", "-z", "-uall"])?;
     let mut status = parse(&String::from_utf8_lossy(&out));
     status.operation = operation(git);
+    status.sequence = git.git_path("sequencer").exists();
+    let selected = match status.operation {
+        Operation::CherryPick => Some("CHERRY_PICK_HEAD"),
+        Operation::Revert => Some("REVERT_HEAD"),
+        _ => None,
+    };
+    if let Some(commit) = selected {
+        let options = ["-r", "--name-only", "--no-commit-id", "-z", "-m", "--first-parent", "--root"];
+        let out = git.run(&[&["diff-tree"], &options[..], &[commit]].concat())?;
+        let conflicts = status.entries.iter().filter(|entry| entry.kind == Kind::Conflicted);
+        status.operation_files = conflicts.map(|entry| entry.path.clone()).chain(status.staged.clone()).collect();
+        let out = String::from_utf8_lossy(&out);
+        status.operation_files.extend(out.split('\0').filter(|path| !path.is_empty()).map(String::from));
+    }
     status.stashed = git.git_path("MERGE_AUTOSTASH").exists();
     for entry in &mut status.entries {
         entry.on_disk = entry.kind != Kind::Deleted || git.is_on_disk(&entry.path);
@@ -79,17 +100,7 @@ fn operation(git: &Git) -> Operation {
 }
 
 fn parse(out: &str) -> Status {
-    let mut status = Status {
-        head: String::new(),
-        detached: false,
-        upstream: None,
-        ahead: 0,
-        behind: 0,
-        has_commits: true,
-        operation: Operation::None,
-        stashed: false,
-        entries: vec![],
-    };
+    let mut status = Status { has_commits: true, ..Status::default() };
     let mut hash = "";
     let mut records = out.split('\0').filter(|record| !record.is_empty());
     while let Some(record) = records.next() {
@@ -97,6 +108,13 @@ fn parse(out: &str) -> Status {
         // The path is the last field, and it can contain spaces.
         let path = |fields: usize| rest.splitn(fields, ' ').last().unwrap_or("").to_string();
         let code = rest.get(..2).unwrap_or("");
+        if matches!(tag, "1" | "2") && !code.starts_with('.') {
+            let path = path(if tag == "1" { 8 } else { 9 });
+            if !code.ends_with('.') {
+                status.partly_staged.push(path.clone());
+            }
+            status.staged.push(path);
+        }
         match tag {
             "#" => match rest.split_once(' ').unwrap_or((rest, "")) {
                 ("branch.oid", "(initial)") => status.has_commits = false,
@@ -140,6 +158,20 @@ fn parse(out: &str) -> Status {
 }
 
 impl Status {
+    pub fn has_conflicts(&self) -> bool {
+        self.entries.iter().any(|entry| entry.kind == Kind::Conflicted)
+    }
+
+    /// Tells if something must end before another operation can start.
+    pub fn is_open(&self) -> bool {
+        self.operation != Operation::None || self.has_conflicts()
+    }
+
+    /// Tells if the app can solve the conflicts, and finish the operation.
+    pub fn can_solve(&self) -> bool {
+        self.operation != Operation::Rebase && !self.sequence
+    }
+
     fn add(&mut self, path: String, kind: Kind) {
         self.entries.push(Entry { path, kind, on_disk: true });
     }

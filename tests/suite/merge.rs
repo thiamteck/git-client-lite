@@ -2,8 +2,10 @@ use crate::common::TestRepo;
 use git_client_lite::commit::has_conflict_markers;
 use git_client_lite::diff::{Mark, Side};
 use git_client_lite::merge::{
-    Loaded, Merge, Take, abort, accept, apply, blocks, button_at, edited_outside, load, side_has_markers, sides, take,
+    Loaded, Merge, Take, accept, apply, blocks, button_at, edited_outside, load, side_has_markers, sides, take,
 };
+use git_client_lite::pick::abort;
+use git_client_lite::status::Operation;
 use git_client_lite::text::Encoding;
 
 fn loaded(repo: &TestRepo, path: &str) -> Merge {
@@ -66,7 +68,7 @@ fn one_side_deleted_the_file() {
     accept(&repo.git, "a", Take::Yours).unwrap();
     assert!(!repo.git.is_on_disk("a"));
     assert_eq!(repo.sh(&["ls-files", "-u"]), "");
-    abort(&repo.git).unwrap();
+    abort(&repo.git, Operation::Merge).unwrap();
     assert!(repo.git.run(&["merge", "side"]).is_err());
     accept(&repo.git, "a", Take::Theirs).unwrap();
     assert_eq!(repo.sh(&["show", ":a"]), "other");

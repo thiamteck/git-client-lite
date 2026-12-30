@@ -169,3 +169,47 @@ fn a_removed_file_that_is_ignored_is_still_on_disk() {
     repo.sh(&["rm", "-q", "--cached", "b.txt"]);
     assert_eq!(status(&repo).entries, [Entry { path: "b.txt".into(), kind: Kind::Deleted, on_disk: true }]);
 }
+
+#[test]
+fn several_commits_are_a_sequence() {
+    let repo = TestRepo::two_sides();
+    repo.sh(&["switch", "-q", "side"]);
+    repo.write("b", "side\n");
+    repo.commit_all("side 2");
+    repo.sh(&["switch", "-q", "main"]);
+    assert!(repo.git.run(&["cherry-pick", "side"]).is_ok());
+    assert!(repo.git.run(&["cherry-pick", "side~1"]).is_err());
+    assert!(status(&repo).can_solve() && !status(&repo).sequence);
+    repo.sh(&["cherry-pick", "--abort"]);
+    assert!(repo.git.run(&["cherry-pick", "side~1", "side"]).is_err());
+    let status = status(&repo);
+    assert!(status.sequence && status.is_open() && !status.can_solve());
+}
+
+#[test]
+fn finds_partly_staged_files() {
+    let repo = TestRepo::two_sides();
+    repo.write("a", "staged\n");
+    repo.write("b", "staged\n");
+    repo.write("new", "staged\n");
+    repo.sh(&["add", "."]);
+    repo.write("b", "edited again\n");
+    repo.delete("new");
+    let status = status(&repo);
+    assert_eq!(status.staged, ["a", "b", "new"]);
+    assert_eq!(status.partly_staged, ["b", "new"]);
+    assert!(status.operation_files.is_empty() && !status.is_open());
+}
+
+#[test]
+fn conflicts_of_a_stash_can_be_solved() {
+    let repo = TestRepo::two_sides();
+    repo.write("a", "stashed\n");
+    repo.sh(&["stash", "-q"]);
+    repo.write("a", "other\n");
+    repo.commit_all("other");
+    assert!(repo.git.run(&["stash", "apply"]).is_err());
+    let status = status(&repo);
+    assert_eq!(status.operation, Operation::None);
+    assert!(status.has_conflicts() && status.is_open() && status.can_solve());
+}

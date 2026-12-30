@@ -27,7 +27,7 @@ export component Main inherits Window {
     in-out property <bool> amend <=> commit-tab.amend;
     in property <bool> amend-enabled <=> commit-tab.amend-enabled;
     in property <bool> has-checked <=> commit-tab.has-checked;
-    in property <bool> locked <=> commit-tab.locked;
+    in property <string> operation <=> commit-tab.operation;
     in property <bool> blocked <=> commit-tab.blocked;
     in property <[FileRow]> files <=> files-tab.rows;
     in-out property <int> current-file <=> files-tab.current;
@@ -79,7 +79,7 @@ export component Main inherits Window {
     callback change-menu <=> commit-tab.context;
     callback commit <=> commit-tab.commit;
     callback set-amend <=> commit-tab.set-amend;
-    callback abort-merge <=> commit-tab.abort-merge;
+    callback abort <=> commit-tab.abort;
     callback filter-files <=> files-tab.filter;
     callback select-file <=> files-tab.select;
     callback fold-file <=> files-tab.fold;
