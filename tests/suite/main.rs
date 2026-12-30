@@ -1,5 +1,6 @@
 //! One program for all tests against real repositories, because each test program links the whole app.
 
+mod blame;
 mod branches;
 mod commit;
 mod common;

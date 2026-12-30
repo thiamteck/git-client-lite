@@ -60,6 +60,11 @@ pub fn fetch(git: &Git, cancel: &Cancel) -> Result<(), GitError> {
     run_remote(git, &["fetch", "--all", "--prune"], cancel)
 }
 
+/// Tells if the current branch already has all commits of another branch.
+pub fn is_merged(git: &Git, branch: &Branch) -> bool {
+    git.run(&["merge-base", "--is-ancestor", &branch.full_ref(), "HEAD"]).is_ok()
+}
+
 /// Merges a branch into the current one. A merge that stops with conflicts is no error.
 pub fn merge(git: &Git, branch: &Branch) -> Result<(), GitError> {
     // The full name cannot mean a tag, but Git would write it into the message.

@@ -1,6 +1,6 @@
 //! The branch menu, and the Fetch, Pull, and Push buttons.
 
-use super::{App, MenuItem, item, spawn};
+use super::{App, MenuItem, background, item, spawn};
 use crate::branches::{self, Branch};
 use crate::git::{Cancel, Git, GitError};
 use crate::status;
@@ -71,6 +71,17 @@ impl App {
             let Some(branch) = positions[i].map(|i| branches[i].clone()) else { return };
             let app = app.clone();
             spawn(async move {
+                let Some(git) = app.git.borrow().clone() else { return };
+                let (root, name) = (app.root(), branch.clone());
+                let merged = background(move || branches::is_merged(&git, &name)).await;
+                if app.root() != root {
+                    return;
+                }
+                if merged {
+                    let name = branch.remote.iter().chain([&branch.name]).cloned().collect::<Vec<_>>().join("/");
+                    let text = format!("{} already contains all commits of {name}.", app.ui.get_branch_name());
+                    return app.error("Nothing to merge", &text).await;
+                }
                 app.write("Merge", move |git, _| branches::merge(git, &branch)).await;
             });
         });

@@ -227,3 +227,12 @@ fn cancel_does_not_stop_a_pull_that_writes_files() {
     assert_eq!(repo.sh(&["status", "--porcelain"]), "");
     result.unwrap();
 }
+
+#[test]
+fn knows_a_merged_branch() {
+    let repo = two_branches();
+    let side = branch("side", None, false);
+    assert!(!is_merged(&repo.git, &side));
+    merge(&repo.git, &side).unwrap();
+    assert!(is_merged(&repo.git, &side));
+}
