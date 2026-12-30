@@ -55,6 +55,9 @@ Git 2.53 and Git 2.34.1 gave the same results, except where the text names a ver
 - After a stash or a solved conflict, some files stay staged. A cherry-pick then refuses to start, also with files that are only marked as new (`git add --intent-to-add`).
 - A deleted tag that is still on the remote comes back with the next fetch.
 - `git stash drop` accepts a position, such as `stash@{1}`, but no hash.
+- With the option `--literal-pathspecs`, Git 2.53 stashes unversioned files but also leaves them on disk. Git 2.34.1 does not do this. The app now sets literal paths through the environment, and turns them off for this command.
+- Git runs the hook `prepare-commit-msg` for a cherry-pick and a revert without conflicts, but not `commit-msg` or `pre-commit`. If the hook or a signature fails, a cherry-pick stays open. A revert leaves only staged changes.
+- With `rerere.autoUpdate`, Git can solve a known conflict itself. It then waits for the commit.
 - After a branch gets a new name, a push fails, because the name of the upstream branch (the matching branch on the remote) is different.
 
 ## Menu of a commit
@@ -74,6 +77,8 @@ An open operation is a merge, a rebase, a cherry-pick, a revert, or a file with 
 - Cherry-Pick and Revert Commit create the new commit immediately, without a question. The user can remove the commit with Undo Commit, and then revert the files. (call)
 - If the action has no effect, the app cleans up and shows a message, such as "Nothing to cherry-pick. main already contains these changes."
 - The app does not show staged changes, so it unstages them before a cherry-pick or a revert. The files on disk do not change. After the action, new files are marked as new again. If the action stops with conflicts, they are in the group "Unversioned". (call)
+- If Git solves all conflicts of the action itself, the Commit tab opens, and the user commits. (call)
+- If a hook stops the new commit, the app shows its text. The changes of the action stay open.
 - If the staged version of a file differs from the file on disk, the app does not start the action. A message names the file. Without this rule, the staged version is lost.
 - Undo Commit removes the last commit and keeps its changes as open changes. Files that the commit added stay in the group "Changes", so the next commit contains them again.
 - If a remote branch already contains the commit, Undo Commit shows a message and does nothing.
@@ -106,6 +111,7 @@ Delete feature/discount?
 
 - The branch list gets a group "Tags" at the end. The newest tag is first. A click shows the commits of the tag, like a click on a branch.
 - New Tag asks for the name. It creates a tag without a message at the selected commit. (call)
+- The first line of the menu of a branch or a tag is its name. (call)
 - The menu of a tag has "New Branch...", "Push Tag...", and "Delete Tag...".
 - Push Tag asks first, and it names the tag and the remote. A pushed tag is public, and it can start a release. (call)
 - The remote is the one of the current branch. Without one, it is the only remote, or `origin`. The first push of a branch uses the same rule.
@@ -125,7 +131,7 @@ v my work          12-30 15:20  diff of the
 - The list has the newest stash first. A click on a stash opens its files below it. Only one stash is open at a time. (call)
 - A click on a file shows its diff against the commit where the stash started. An unversioned file appears as a new file.
 - Without stashes, the tab shows "No stashes."
-- "Stash Changes..." is a button in this tab. It is also in the right-click menu of the Commit tab. It is off without open changes and during an open operation.
+- "Stash Changes..." is a button in this tab. It is also in the right-click menu of the Commit tab. It is off without open changes, without a commit, and during an open operation.
 - The dialog has a text field for the message and a checkbox "Include unversioned files". The checkbox is on at each start of the dialog. The message can be empty. Git then uses its own text.
 - The app stashes all open changes, not only the checked files. The dialog tells this. (call)
 - The menu of a stash has "Apply" and "Drop...". The app asks before it drops a stash.

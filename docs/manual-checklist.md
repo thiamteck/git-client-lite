@@ -89,6 +89,33 @@ Use a merge with these conflicts: a normal text, a file with CRLF line ends and 
 - Push to a remote that has new commits. The Git output appears.
 - Fetch from an address that does not answer, and cancel. No `git` process stays.
 
+## Branches, tags, and commits in the log
+
+- Use each entry in the menu of a local branch, of a remote branch, of a tag, and of a commit.
+- Rename a branch that has an upstream branch, and push it. The remote then has both names.
+- Delete a branch that has its own commits. The app asks first, and the number of commits is correct.
+- Push a tag to a real remote. Do this only where a new tag starts no release.
+- Delete the tag, and fetch. The tag comes back.
+- Cherry-pick a commit twice. The message "Nothing to cherry-pick" appears.
+- Cherry-pick and revert with an open change in the same file. The Git output appears, and the change stays.
+- Undo a commit, and commit again. The message and the files are the same as before.
+- Undo a commit that is on the remote. The app refuses.
+- Use a repository without commits, and a repository with a detached `HEAD`. No entry fails without a message.
+
+## Stash
+
+- Stash with and without unversioned files. The files disappear from the disk, and they come back with "Apply".
+- Open a stash, and click a changed file, a new file, and a deleted file.
+- Apply a stash while one of its files has an open change. The app refuses and names the file.
+- Add a stash in a terminal while the menu is open, and select "Drop...". The correct stash is gone.
+
+## Conflicts of other operations
+
+- Cherry-pick, revert, and apply a stash with a conflict. The Commit tab opens, and the banner names the operation.
+- Solve the conflicts and commit. Other open changes are not in the commit.
+- Abort a cherry-pick and a revert. Other open changes stay.
+- Restart the app during a cherry-pick. The menu entries for a second operation are off.
+
 ## Right-click menu
 
 - Import the install file as the README shows.

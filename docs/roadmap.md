@@ -17,20 +17,20 @@ These features only read the repository.
 Build the parts in this order. The right-click menu comes first, because other parts need it. Stash, cherry-pick, and revert can all end in conflicts, so they share one extension of the merge screen.
 
 1. Branches and tags
-   - [ ] Right-click menu on a commit in the log
-   - [ ] Start a branch from a commit or from another branch
-   - [ ] Delete a branch
-   - [ ] Rename a branch
-   - [ ] Create, delete, and push tags
+   - [x] Right-click menu on a commit in the log
+   - [x] Start a branch from a commit or from another branch
+   - [x] Delete a branch
+   - [x] Rename a branch
+   - [x] Create, delete, and push tags
 2. Conflicts
-   - [ ] Solve conflicts of a stash, a cherry-pick, and a revert in the merge screen
+   - [x] Solve conflicts of a stash, a cherry-pick, and a revert in the merge screen
 3. Stash
-   - [ ] Stash the open changes, with a message
-   - [ ] List, apply, and drop stashes
+   - [x] Stash the open changes, with a message
+   - [x] List, apply, and drop stashes
 4. Commits
-   - [ ] Cherry-pick a commit
-   - [ ] Revert a commit
-   - [ ] Undo the last commit
+   - [x] Cherry-pick a commit
+   - [x] Revert a commit
+   - [x] Undo the last commit
 
 ## 0.5.0: Parts of a file
 

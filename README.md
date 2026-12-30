@@ -9,6 +9,9 @@
 - You can see the history of one file, and who changed each line.
 - Fetch, pull, push, and branch switches are in the top bar.
 - You can merge a branch, and solve conflicts in three panes: yours, result, and theirs.
+- You can create, rename, and delete branches, and create, push, and delete tags.
+- You can cherry-pick a commit, revert a commit, and undo the last commit.
+- The Stash tab puts your open changes away, and brings them back later.
 
 ![The Commit tab with checked files, a diff, and the log](docs/images/commit.png)
 
@@ -37,6 +40,19 @@
 "Accept Yours" and "Accept Theirs" take one version of the whole file. "Abort Merge..." stops the merge.
 
 The app does not start a rebase. If a rebase has conflicts, finish it in a terminal.
+
+## Branches, commits, and stash
+
+- To act on a branch or a tag, right-click it in the list beside the log.
+- To start a branch or a tag at a commit, right-click the commit in the log. This menu also has "Cherry-Pick", "Revert Commit", and "Undo Commit".
+- To put all open changes away, open the Stash tab and click "Stash Changes...".
+- To see the files of a stash, click the stash. To bring its changes back, right-click it and select "Apply".
+
+![The Stash tab with an open stash, and the diff of one of its files](docs/images/stash.png)
+
+"Cherry-Pick" copies one commit to the current branch. "Revert Commit" makes a new commit that takes back an old one. "Undo Commit" removes the last commit and keeps its changes. If a remote branch already has the commit, the app refuses.
+
+If one of these actions has conflicts, solve them in the Commit tab, as after a merge. A stash stays in the list until you drop it.
 
 ## Requirements
 
