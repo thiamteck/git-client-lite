@@ -591,8 +591,8 @@ mod tests {
 
     #[test]
     fn tags_are_the_last_group() {
-        let main = Branch { name: "main".into(), remote: None, current: true };
-        let rows = ref_rows(&[main.clone()], &["v2".into(), "v1".into()]);
+        let main = [Branch { name: "main".into(), remote: None, current: true }];
+        let rows = ref_rows(&main, &["v2".into(), "v1".into()]);
         let texts: Vec<_> =
             rows.iter().map(|(row, target)| (row.text.as_str(), row.header, target.is_some())).collect();
         assert_eq!(
@@ -607,7 +607,7 @@ mod tests {
             ]
         );
         assert_eq!(rows[4].1.as_ref().unwrap().scope(), Scope::Ref("refs/tags/v2".into()));
-        assert_eq!(ref_rows(&[main], &[]).len(), 3);
+        assert_eq!(ref_rows(&main, &[]).len(), 3);
     }
 
     #[test]
