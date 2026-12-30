@@ -292,3 +292,71 @@ fn refs_change_only_with_the_history() {
     repo.sh(&["add", "a"]);
     assert_eq!(refs(&repo.git).unwrap(), before);
 }
+
+/// "one" adds a, "two" renames a to b, "three" changes b, "four" renames b to c, "five" deletes c.
+fn renamed_twice() -> TestRepo {
+    let repo = TestRepo::new();
+    let text = |last: &str| format!("1\n2\n3\n4\n5\n6\n7\n8\n{last}\n");
+    repo.write("a [x]", &text("one"));
+    repo.commit_all("one");
+    repo.sh(&["mv", "a [x]", "b"]);
+    repo.commit_all("two");
+    repo.write("b", &text("three"));
+    repo.write("other", "x");
+    repo.commit_all("three");
+    repo.sh(&["mv", "b", "c"]);
+    repo.commit_all("four");
+    repo.sh(&["rm", "-q", "c"]);
+    repo.commit_all("five");
+    repo
+}
+
+fn rows(history: &[(Commit, Change)]) -> Vec<(&str, Change)> {
+    history.iter().map(|(commit, change)| (commit.subject.as_str(), change.clone())).collect()
+}
+
+#[test]
+fn history_follows_renames() {
+    let repo = renamed_twice();
+    let old = [("two", change('R', "a [x]", "b")), ("one", change('A', "a [x]", "a [x]"))];
+    let middle = [("four", change('R', "b", "c")), ("three", change('M', "b", "b"))];
+    let all = [&[("five", change('D', "c", "c"))][..], &middle, &old].concat();
+    assert_eq!(rows(&history(&repo.git, "HEAD", "c").unwrap()), all);
+    assert_eq!(rows(&history(&repo.git, "HEAD~1", "c").unwrap()), all[1..]);
+    assert_eq!(rows(&history(&repo.git, "HEAD~3", "b").unwrap()), old);
+}
+
+#[test]
+fn a_history_has_only_merges_that_changed_the_file() {
+    let line = |text: &str| format!("1\n2\n3\n4\n5\n6\n7\n8\n{text}\n");
+    let repo = TestRepo::merge_of(&[("a", &line("base"))], &[("a", &line("main"))], &[("a", &line("side"))]);
+    repo.write("a", &line("both"));
+    repo.commit_all("merge");
+    repo.sh(&["switch", "-q", "-c", "clean", "HEAD~1"]);
+    repo.write("other", "x");
+    repo.commit_all("other");
+    repo.sh(&["switch", "-q", "main"]);
+    repo.sh(&["merge", "-q", "-m", "clean merge", "clean"]);
+    repo.sh(&["mv", "a", "b"]);
+    repo.commit_all("rename");
+    let history = history(&repo.git, "HEAD", "b").unwrap();
+    assert_eq!(rows(&history)[1], ("merge", change('M', "a", "a")));
+    assert_eq!(history[1].0.parents.len(), 2);
+}
+
+#[test]
+fn a_merge_that_renames_has_the_names_of_its_first_parent() {
+    let text = |first: &str| format!("{first}\n1\n2\n3\n4\n5\n6\n7\n8\n");
+    let repo = TestRepo::new();
+    repo.write("a", &text("base"));
+    repo.commit_all("base");
+    repo.sh(&["switch", "-q", "-c", "side"]);
+    repo.write("a", &text("side"));
+    repo.commit_all("side");
+    repo.sh(&["switch", "-q", "main"]);
+    repo.sh(&["mv", "a", "b"]);
+    repo.commit_all("rename");
+    repo.sh(&["merge", "-q", "-m", "merge", "side"]);
+    let history = history(&repo.git, "HEAD", "b").unwrap();
+    assert_eq!(rows(&history)[..2], [("merge", change('M', "b", "b")), ("rename", change('R', "a", "b"))]);
+}

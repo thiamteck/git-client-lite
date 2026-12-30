@@ -36,7 +36,7 @@ The spec leaves these points open, or this plan changes them. Task 7 writes them
 
 - `git log --follow` with `--skip` or with `--grep` loses the commits before a rename.
 - With `-z --name-status` and a format that starts with `%x1e`, a record is `\x1e<fields>\0\nM\0<path>\0`. A rename is `R100\0<old>\0<new>\0`.
-- With `--follow`, Git leaves out every merge commit. With `-c`, it lists them. A merge that changed the file by hand has a status with one letter for each parent, such as `MM`, and one path. All other merges have no path.
+- With `--follow`, Git leaves out every merge commit. With `-c`, it lists them. If the file is different from all parents, the merge has a status with one letter for each parent, such as `MM`. With `--combined-all-paths`, the names in all parents and the new name follow. All other merges have no path.
 - A backslash does not escape `[` in a path pattern on Windows. `[[]` works.
 - `:(icase)` needs a call without `--literal-pathspecs`.
 - `git blame --porcelain` gives the author and the time only for the first line of each commit.
@@ -251,7 +251,7 @@ fn a_history_has_only_merges_that_changed_the_file() {
 
 - [ ] **Step 2: Run the tests.** Run: `mise exec -- cargo test --test suite history` Expected: a compile error, because `history` does not exist.
 
-- [ ] **Step 3: Implement `history` in `src/log.rs`.** Command: `log -z --follow -c --name-status --decorate=full <DATE> <format> <start> -- <path>`. The format is that of `load` with `%x1e` in front. Split the output at `\x1e`. Skip a commit without a path. A status with two or more letters and no number is a merge. It has one path, and its first letter is the status. Share the format text with `load`.
+- [ ] **Step 3: Implement `history` in `src/log.rs`.** Command: `log -z --topo-order --follow -c --combined-all-paths --name-status --decorate=full <DATE> <format> <start> -- <path>`. The format is that of `load` with `%x1e` in front. Split the output at `\x1e`. Skip a commit without a path. The first letter is the status. The first path is the old name, and the last path is the new name. Share the format text with `load`.
 
 - [ ] **Step 4: Run the tests.** Run: `mise exec -- cargo test --test suite log::` Expected: PASS
 

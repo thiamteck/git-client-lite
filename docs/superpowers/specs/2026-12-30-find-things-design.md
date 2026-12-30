@@ -102,7 +102,8 @@ Hide Log  History of src/app.rs  [x]
 - The list has no graph. A click on a commit shows its details on the right as before. It also shows the diff of this file in the view area, with the name that the file had then. (call)
 - The label button returns to the log with its earlier filters. A click on a branch does the same. (call)
 - The app loads the complete history in one step. If a branch, a tag, or `HEAD` moved, a refresh loads it again.
-- Command: `git log --follow -c --name-status -z <start> -- <path>`. The list leaves out a merge, except when somebody changed the file by hand in it, for example to solve a conflict.
+- Command: `git log --topo-order --follow -c --combined-all-paths --name-status -z <start> -- <path>`. If the file is different from the file in both parents, the list has the merge. This is so after a solved conflict, or when both branches changed the file.
+- If another branch renamed the file, Git can leave out changes that happened to the old name before the merge.
 
 ## Annotate
 

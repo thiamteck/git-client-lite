@@ -124,6 +124,28 @@ pub fn refs(git: &Git) -> Result<String, GitError> {
     Ok(format!("{head}\n{refs}"))
 }
 
+/// Returns the commits that changed a file, across its renames. Each change has the names of the file at that time.
+/// The list has a merge only if the file is different from all parents.
+pub fn history(git: &Git, start: &str, path: &str) -> Result<Vec<(Commit, Change)>, GitError> {
+    let format = FORMAT.replacen('=', "=%x1e", 1);
+    let names = ["--topo-order", "--follow", "--name-status", "-c", "--combined-all-paths"];
+    let out =
+        git.run(&[&["log", "-z", "--decorate=full", DATE, &format], &names[..], &[start, "--", path]].concat())?;
+    let out = String::from_utf8_lossy(&out);
+    Ok(out.split('\x1e').filter_map(changed_file).collect())
+}
+
+fn changed_file(record: &str) -> Option<(Commit, Change)> {
+    let mut fields = record.split('\0');
+    let commit = parse(fields.next()?)?;
+    // Before the status, Git writes a line end, or an empty field for a merge.
+    let mut fields = fields.map(|field| field.trim_start_matches('\n')).filter(|field| !field.is_empty());
+    let status = fields.next()?.chars().next()?;
+    let old_path = fields.next()?.to_string();
+    let path = fields.last().map_or_else(|| old_path.clone(), String::from);
+    Some((commit, Change { status, old_path, path }))
+}
+
 fn parse(record: &str) -> Option<Commit> {
     let mut fields = record.splitn(6, '\x1f').map(String::from);
     Some(Commit {
