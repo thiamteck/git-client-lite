@@ -409,7 +409,13 @@ impl App {
     }
 
     pub async fn refresh_branches(self: Rc<Self>) {
-        let refs = self.read(Slot::Branches, |git| Ok::<_, GitError>((branches::list(git)?, tags::list(git)?)));
+        // The log waits for this, so both lists load at the same time.
+        let refs = self.read(Slot::Branches, |git| {
+            std::thread::scope(|scope| {
+                let tags = scope.spawn(|| tags::list(git));
+                Ok::<_, GitError>((branches::list(git)?, tags.join().unwrap()?))
+            })
+        });
         let Some(Ok((branches, tags))) = refs.await else { return };
         let (rows, targets): (Vec<_>, Vec<_>) = ref_rows(&branches, &tags).into_iter().unzip();
         set_rows(&self.ui.get_branches(), rows);

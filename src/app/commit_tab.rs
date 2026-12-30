@@ -176,7 +176,7 @@ impl CommitTab {
 }
 
 fn can_stash(status: &Status) -> bool {
-    !status.entries.is_empty() && !status.is_open()
+    status.has_commits && !status.entries.is_empty() && !status.is_open()
 }
 
 /// Puts the message of an undone commit below the text that the user typed.
@@ -585,6 +585,19 @@ mod tests {
     fn an_undone_message_goes_below_the_typed_one() {
         assert_eq!(joined_message("", "old"), "old");
         assert_eq!(joined_message("typed", "old"), "typed\n\nold");
+    }
+
+    #[test]
+    fn a_stash_needs_a_change_and_a_commit() {
+        let status = |kinds: &[Kind], has_commits| {
+            let entries = kinds.iter().map(|kind| entry("a", kind.clone())).collect();
+            Status { entries, has_commits, ..Status::default() }
+        };
+        assert!(can_stash(&status(&[Kind::Unversioned], true)));
+        assert!(!can_stash(&status(&[], true)));
+        assert!(!can_stash(&status(&[Kind::Conflicted], true)));
+        // Git fails without a reason here.
+        assert!(!can_stash(&status(&[Kind::Unversioned], false)));
     }
 
     #[test]

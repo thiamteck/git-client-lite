@@ -60,6 +60,8 @@ fn an_abort_keeps_other_work() {
     }
 }
 
+type Action = fn(&Git, &str) -> Result<Outcome, GitError>;
+
 fn head(repo: &TestRepo) -> String {
     repo.sh(&["rev-parse", "HEAD"])
 }
@@ -112,7 +114,7 @@ fn a_partly_staged_file_stops_the_action() {
 
 #[test]
 fn stops_with_conflicts() {
-    let actions: [(fn(&Git, &str) -> Result<Outcome, GitError>, &str); 2] = [(cherry_pick, "side"), (revert, "main~1")];
+    let actions: [(Action, &str); 2] = [(cherry_pick, "side"), (revert, "main~1")];
     for (action, commit) in actions {
         let repo = TestRepo::two_sides();
         repo.write("a", "next\n");
