@@ -172,7 +172,7 @@ fn a_branch_name_is_not_a_hash() {
 - [ ] **Step 3: Implement `Filter` and the new `load` in `src/log.rs`.**
   - Trim each text. Ignore a filter that is empty after that.
   - Options: `--regexp-ignore-case`, `--fixed-strings`, `--grep=<text>`, `--author=<text>`, `--since=<days>.days`.
-  - Path: replace `\` with `/`. Run 8 processes at the same time with `--name-only -c --no-renames`, each for 7,500 commits, and the last one for all older commits. Keep a commit if one of its paths contains the text, without a difference between upper and lower case.
+  - Path: replace `\` with `/`. Run 8 processes at the same time with `--name-only -c --no-renames`, each for 7,500 commits, and the last one for all older commits. If one of its paths contains the text, keep the commit. Upper and lower case are equal.
   - Hash: the text has 7 to 40 hexadecimal digits, `git rev-parse --verify --quiet <text>^{commit}` succeeds, and the result starts with the text in lower case. Then return only this commit, with the same format and `-n1`.
 
 - [ ] **Step 5: Run the tests.** Run: `mise exec -- cargo test --test suite log::` Expected: PASS

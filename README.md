@@ -5,11 +5,20 @@
 - The Commit tab groups files into "Changes" and "Unversioned Files".
 - The Files tab opens every file, also files without changes.
 - The diff and the file view use Scintilla, the engine of Notepad++.
-- The log shows the history of local and remote branches.
+- The log shows the history of local and remote branches. You can filter it by text, author, path, and date.
+- You can see the history of one file, and who changed each line.
 - Fetch, pull, push, and branch switches are in the top bar.
 - You can merge a branch, and solve conflicts in three panes: yours, result, and theirs.
 
 ![The Commit tab with checked files, a diff, and the log](docs/images/commit.png)
+
+## Find things
+
+- To find a commit, type in the fields above the log. The first field accepts a part of the message or a hash.
+- To see all commits of a file, right-click the file and select "Show History". The list also has the commits before a rename.
+- To see who changed each line, right-click the file and select "Annotate". Click an annotation to see its commit.
+
+![Order.java with annotations, and its history in the log](docs/images/annotate.png)
 
 ## Merge a branch
 

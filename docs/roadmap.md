@@ -6,11 +6,11 @@ This list has features of the IntelliJ Git client that Git Client Lite does not 
 
 These features only read the repository.
 
-- [ ] Search the log by text or hash
-- [ ] Filter the log by author, date, or path
-- [ ] History of one file
-- [ ] Annotate: show who changed each line in the file view
-- [ ] Show a message after a merge of a branch that is already merged
+- [x] Search the log by text or hash
+- [x] Filter the log by author, date, or path
+- [x] History of one file
+- [x] Annotate: show who changed each line in the file view
+- [x] Show a message after a merge of a branch that is already merged
 
 ## 0.4.0: Branches, commits, and stash
 

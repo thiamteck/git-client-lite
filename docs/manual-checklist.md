@@ -63,6 +63,21 @@ Use a merge with these conflicts: a normal text, a file with CRLF line ends and 
 - Open the diff of a changed, a renamed, and a deleted file.
 - Use "Show File at This Commit".
 
+## Find things
+
+- Type in each filter, also `[`, `*`, and `--all`. The list changes after a short pause. Enter searches immediately.
+- Use two filters and a date, and then click another branch. The filters stay.
+- Search for a text that no commit has. "No commits match." appears. Escape empties the field, and "Clear" empties all fields.
+- Search for the first eight digits of a hash.
+- With a filter, press F5 and open another repository. F5 keeps the filter, and the other repository starts without one.
+- Use "Show History" in the Commit tab, in the Files tab, and on a file of an old commit. Use a file with two renames, and click each commit.
+- Close the history with its button and with a click on a branch. The earlier filters return.
+- Use "Annotate" on a file with a local change. Click a line, and then a line that is not committed.
+- Turn on a filter, and click an annotation of a hidden commit. Its details appear.
+- With annotations, commit in another program and press F5.
+- Click several files fast with "Annotate" on. The annotations always belong to the visible file.
+- Merge a branch that is already merged. The message "Nothing to merge" appears.
+
 ## Branches and remotes
 
 - Switch to a local branch and to a remote branch.
@@ -96,4 +111,5 @@ Build it with `packaging\build.ps1 -OutDir <empty folder>`. Use `/VERYSILENT /SU
 ## Size
 
 - The program is at most 20 MB.
+- In a repository with 60,000 commits, each filter shows its result in at most 2 seconds.
 - With a normal repository open, private memory is at most 60 MB.

@@ -1,6 +1,6 @@
 # Release 0.3.0, find things: design
 
-Date: 2026-12-30. Status: approved on 2026-12-30.
+Date: 2026-12-30. Status: approved and built on 2026-12-30.
 
 Items marked "(call)" are decisions that the author made. The owner did not state them. The [first design](2026-12-24-git-client-lite-design.md) still applies.
 
@@ -45,7 +45,7 @@ The owner wants to answer three questions without IntelliJ or a terminal:
 
 Git 2.53 and Git 2.34.1 gave the same results in the tests of behavior. The times are from Git 2.53.
 
-- In a generated history of 60,000 commits, a filter by text, author, or date took 0.4 to 0.7 seconds. A path filter, a file history, and Annotate took about 1 second.
+- In a generated history of 60,000 commits, a filter by text, author, or date took 0.4 to 0.7 seconds. A file history took about 2 seconds, and Annotate took about 1 second.
 - `git log --follow` with `--skip` returned no commits after a rename. The app cannot load a file history page by page.
 - `git log --follow` with `--grep` lost all commits before a rename. The app cannot combine them.
 - `--follow --name-status` gives the name of the file in each commit. Without `-c`, it leaves out all merges.
@@ -85,14 +85,13 @@ Hide Log  [Search text or hash    ] [Author   ] [Path      ] [Any date v]  Clear
 | Hash | `git rev-parse --verify --quiet <text>^{commit}`, and then `git log -n1 <hash>` |
 
 - A branch name can also look like a hash. If the resulting hash does not start with the text, the app ignores it.
-- In a path, the characters `[`, `*`, and `?` become `[[]`, `[*]`, and `[?]`.
 - A path pattern of Git needs 5 seconds for 60,000 commits. So 8 processes list the names at the same time, and each reads a part of the history.
 
 ## File history
 
 - "Show History" is in the right-click menu of a file. The menu is in the Commit tab, in the Files tab, and in the changed files of a commit. The Files tab gets this menu for the first time.
 - In the Commit tab and the Files tab, the history starts at `HEAD`. In the changed files of a commit, it starts at this commit. So the user can also see the history of a file that was deleted later. (call)
-- For an uncommitted rename, the history uses the old name. Files that are not in `HEAD` have no history, and the entry is off.
+- For an uncommitted rename, the history uses the old name. An added or unversioned file has no commit yet, so both entries are off.
 - If the log is closed, the app opens it. In place of the filters, the row shows a label with a button that closes it:
 
 ```
@@ -102,7 +101,7 @@ Hide Log  History of src/app.rs  [x]
 - The list has no graph. A click on a commit shows its details on the right as before. It also shows the diff of this file in the view area, with the name that the file had then. (call)
 - The label button returns to the log with its earlier filters. A click on a branch does the same. (call)
 - The app loads the complete history in one step. If a branch, a tag, or `HEAD` moved, a refresh loads it again.
-- Command: `git log --topo-order --follow -c --combined-all-paths --name-status -z <start> -- <path>`. If the file is different from the file in both parents, the list has the merge. This is so after a solved conflict, or when both branches changed the file.
+- Command: `git log --topo-order --follow -c --combined-all-paths --name-status -z <start> -- <path>`. If the file is different from the file in both parents, the list has the merge. Two examples are a solved conflict and a change on both branches.
 - If another branch renamed the file, Git can leave out changes that happened to the old name before the merge.
 
 ## Annotate
@@ -122,12 +121,13 @@ Hide Log  History of src/app.rs  [x]
 - The state stays on for the next file until the user turns it off. The app does not save it. (call)
 - The file appears first, and the annotations appear after Git returns them.
 - For a file on disk, the command is `git blame --porcelain -- <path>`. For a file at a commit, it is `git blame --porcelain <hash> -- <path>`.
-- If the number of lines does not match the view, the app shows no annotations. A write by another program at the same moment can cause this. The next refresh loads both again. (call)
+- If the number of lines does not match the view, the app shows no annotations. A write by another program at the same moment can cause this, and also a file with the line ends of an old Mac. After a click on Annotate, a message tells the reason. (call)
+- A refresh loads the annotations again, also for the same text, because a commit changes them.
 - An unversioned, conflicted, or deleted file, a submodule, and a binary file have no annotations. The button and the menu entry are off, or the error text of Git appears.
 
 ## Merge with nothing to do
 
-If "Merge into Current..." succeeds and `HEAD` did not move, the app shows this message:
+If `HEAD` already contains the selected branch, the app does not start the merge. It shows this message:
 
 ```
 Nothing to merge
@@ -140,10 +140,10 @@ main already contains all commits of feature/discount.
 |---|---|
 | `log` | A filter for `load`, and a function for the history of a file |
 | `blame` (new) | Turns the output of `git blame` into one entry for each line |
-| `editor` | A margin for annotations, and an event for a click on it |
+| `editor` | Annotations in the margin of the merge buttons, with the same event for a click |
 | `app/log_panel` | The state of the filters and of the file history |
 | `app/view` | Loads the annotations |
-| `branches` | `merge` returns whether `HEAD` moved |
+| `branches` | `is_merged` compares the current branch with another branch |
 | `ui` | The filter row, the label of the history, the button, and the menu in the Files tab |
 
 The app has no new dependency.
