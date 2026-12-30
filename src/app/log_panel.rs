@@ -6,7 +6,7 @@ use super::{App, BranchRow, FileRow, GraphLine, LogLabel, LogRow, MenuItem, Slot
 use crate::branches::{self, Branch};
 use crate::files::{self, Row};
 use crate::git::{Git, GitError};
-use crate::log::{self, Change, Commit, Details, GraphRow, LabelKind, Lanes, PAGE, Scope};
+use crate::log::{self, Change, Commit, Details, Filter, GraphRow, LabelKind, Lanes, PAGE, Scope};
 use slint::{Model, ModelNotify, ModelRc, ModelTracker, Timer, TimerMode};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -244,7 +244,7 @@ impl App {
             if loaded.as_ref() == Some(&new) {
                 return Ok(None);
             }
-            let commits = log::load(git, &new.0, 0)?;
+            let commits = log::load(git, &new.0, &Filter::default(), 0)?;
             Ok(Some((new, commits)))
         };
         let Some(result) = self.read(Slot::Log, job).await else { return };
@@ -286,7 +286,7 @@ impl App {
             log.loading = true;
             (log.scope.clone(), count)
         };
-        let page = self.read(Slot::Log, move |git| log::load(git, &scope, count)).await;
+        let page = self.read(Slot::Log, move |git| log::load(git, &scope, &Filter::default(), count)).await;
         // Without a result, a newer read owns `loading`.
         let Some(page) = page else { return };
         let rows = {

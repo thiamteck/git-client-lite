@@ -36,10 +36,59 @@ pub struct Commit {
 pub const PAGE: usize = 5000;
 const DATE: &str = "--date=format:%Y-%m-%d %H:%M";
 
-pub fn load(git: &Git, scope: &Scope, skip: usize) -> Result<Vec<Commit>, GitError> {
+const FORMAT: &str = "--format=%H%x1f%P%x1f%an%x1f%ad%x1f%D%x1f%s";
+
+/// A commit must match all parts. An empty part matches each commit.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Filter {
+    /// A part of the message, or a hash.
+    pub text: String,
+    pub author: String,
+    /// A part of the path of a changed file.
+    pub path: String,
+    /// The age of the oldest commit. Zero means any age.
+    pub days: u32,
+}
+
+impl Filter {
+    pub fn is_empty(&self) -> bool {
+        [&self.text, &self.author, &self.path].iter().all(|text| text.trim().is_empty()) && self.days == 0
+    }
+
+    fn options(&self) -> Vec<String> {
+        let mut options = vec!["--regexp-ignore-case".to_string(), "--fixed-strings".into()];
+        for (option, text) in [("--grep", &self.text), ("--author", &self.author)] {
+            if !text.trim().is_empty() {
+                options.push(format!("{option}={}", text.trim()));
+            }
+        }
+        if self.days > 0 {
+            options.push(format!("--since={}.days", self.days));
+        }
+        options
+    }
+
+    /// Git on Windows reads a backslash as a slash, so a character class makes the special characters literal.
+    fn path_pattern(&self) -> Option<String> {
+        let literal = |c| match c {
+            '\\' => "/".into(),
+            '[' | '*' | '?' => format!("[{c}]"),
+            _ => c.to_string(),
+        };
+        let path: String = self.path.trim().chars().map(literal).collect();
+        (!path.is_empty()).then(|| format!(":(icase)*{path}*"))
+    }
+}
+
+pub fn load(git: &Git, scope: &Scope, filter: &Filter, skip: usize) -> Result<Vec<Commit>, GitError> {
+    if let Some(hash) = full_hash(git, filter.text.trim()) {
+        let out = git.run(&["log", "-z", "-n1", "--decorate=full", DATE, FORMAT, &hash, "--"])?;
+        return Ok(String::from_utf8_lossy(&out).split('\0').filter_map(parse).collect());
+    }
     let (count, skip) = (format!("-n{PAGE}"), format!("--skip={skip}"));
-    let format = "--format=%H%x1f%P%x1f%an%x1f%ad%x1f%D%x1f%s";
-    let mut args = vec!["log", "-z", "--topo-order", "--decorate=full", DATE, format, &count, &skip];
+    let mut args = vec!["log", "-z", "--topo-order", "--decorate=full", DATE, FORMAT, &count, &skip];
+    let options = filter.options();
+    args.extend(options.iter().map(String::as_str));
     match scope {
         Scope::Ref(name) => args.push(name),
         Scope::All => {
@@ -52,8 +101,20 @@ pub fn load(git: &Git, scope: &Scope, skip: usize) -> Result<Vec<Commit>, GitErr
         }
     }
     args.push("--");
-    let out = git.run(&args)?;
+    let pattern = filter.path_pattern();
+    args.extend(pattern.as_deref());
+    let out = git.run_patterns(&args)?;
     Ok(String::from_utf8_lossy(&out).split('\0').filter_map(parse).collect())
+}
+
+/// Returns the hash of a commit if the text is the start of it.
+fn full_hash(git: &Git, text: &str) -> Option<String> {
+    if !(7..=40).contains(&text.len()) || !text.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let hash = git.text(&["rev-parse", "--verify", "--quiet", &format!("{text}^{{commit}}")]).ok()?;
+    // A branch can have a name that looks like a hash.
+    hash.starts_with(&text.to_lowercase()).then_some(hash)
 }
 
 /// Returns the position of `HEAD` and of each branch and tag. If this text is the same, the log is the same too.

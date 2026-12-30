@@ -1,5 +1,7 @@
 use crate::common::TestRepo;
 use git_client_lite::log::*;
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 fn push(lanes: &mut Lanes, hash: &str, parents: &[&str]) -> GraphRow {
     lanes.push(hash, &parents.iter().map(|p| p.to_string()).collect::<Vec<_>>())
@@ -84,8 +86,8 @@ fn subjects(commits: &[Commit]) -> Vec<&str> {
 #[test]
 fn scope_filters() {
     let repo = two_branches();
-    assert_eq!(subjects(&load(&repo.git, &Scope::All, 0).unwrap()), ["one", "side", "two"]);
-    let main = load(&repo.git, &Scope::Ref("refs/heads/main".into()), 0).unwrap();
+    assert_eq!(subjects(&load(&repo.git, &Scope::All, &Filter::default(), 0).unwrap()), ["one", "side", "two"]);
+    let main = load(&repo.git, &Scope::Ref("refs/heads/main".into()), &Filter::default(), 0).unwrap();
     assert_eq!(subjects(&main), ["one", "two"]);
     assert_eq!(main[0].parents, [main[1].hash.clone()]);
     assert_eq!((main[0].author.as_str(), main[0].date.len()), ("Test", 16));
@@ -97,7 +99,7 @@ fn a_detached_head_is_in_all() {
     repo.sh(&["switch", "-q", "--detach"]);
     repo.write("a", "three");
     repo.commit_all("three");
-    let commits = load(&repo.git, &Scope::All, 0).unwrap();
+    let commits = load(&repo.git, &Scope::All, &Filter::default(), 0).unwrap();
     assert_eq!(subjects(&commits), ["one", "side", "three", "two"]);
     let three = commits.iter().find(|commit| commit.subject == "three").unwrap();
     assert_eq!(three.labels, [Label { name: "HEAD".into(), kind: LabelKind::Head }]);
@@ -107,7 +109,7 @@ fn a_detached_head_is_in_all() {
 fn labels() {
     let origin = two_branches();
     let repo = TestRepo::clone_of(origin.git.root());
-    let commits = load(&repo.git, &Scope::All, 0).unwrap();
+    let commits = load(&repo.git, &Scope::All, &Filter::default(), 0).unwrap();
     let two = commits.iter().find(|commit| commit.subject == "two").unwrap();
     let mut labels: Vec<(&str, LabelKind)> = two.labels.iter().map(|l| (l.name.as_str(), l.kind.clone())).collect();
     labels.sort_by_key(|label| label.0);
@@ -117,14 +119,14 @@ fn labels() {
 #[test]
 fn no_commits() {
     let repo = TestRepo::new();
-    assert_eq!(load(&repo.git, &Scope::All, 0).unwrap(), []);
+    assert_eq!(load(&repo.git, &Scope::All, &Filter::default(), 0).unwrap(), []);
 }
 
 #[test]
 fn a_branch_with_the_name_of_a_file() {
     let repo = two_branches();
     repo.write("side", "x");
-    assert_eq!(load(&repo.git, &Scope::Ref("refs/heads/side".into()), 0).unwrap().len(), 2);
+    assert_eq!(load(&repo.git, &Scope::Ref("refs/heads/side".into()), &Filter::default(), 0).unwrap().len(), 2);
 }
 
 #[test]
@@ -133,7 +135,96 @@ fn pages() {
     for i in 0..5 {
         repo.sh(&["commit", "-q", "--allow-empty", "-m", &format!("commit {i}")]);
     }
-    assert_eq!(subjects(&load(&repo.git, &Scope::All, 2).unwrap()), ["commit 0", "commit 1", "commit 2"]);
+    let commits = load(&repo.git, &Scope::All, &Filter::default(), 2).unwrap();
+    assert_eq!(subjects(&commits), ["commit 0", "commit 1", "commit 2"]);
+}
+
+/// Bob: "other" in b.txt, 40 days ago, and "Fix login" in src/i.tsx. Ann: "Add [login] page" in src/App/[id].tsx.
+fn searchable() -> TestRepo {
+    let repo = TestRepo::new();
+    repo.write("b.txt", "x\n");
+    repo.sh(&["add", "-A"]);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let old = repo.git.with_env("GIT_COMMITTER_DATE", Path::new(&format!("@{} +0000", now - 40 * 86400)));
+    old.run(&["commit", "-q", "--author", "Bob Ray <bob@example.invalid>", "-m", "other"]).unwrap();
+    for (path, author, message) in [
+        ("src/App/[id].tsx", "Ann Lee <ann@example.invalid>", "Add [login] page\n\nSecond paragraph"),
+        ("src/i.tsx", "Bob Ray <bob@example.invalid>", "Fix login"),
+    ] {
+        repo.write(path, "x\n");
+        repo.sh(&["add", "-A"]);
+        repo.sh(&["commit", "-q", "--author", author, "-m", message]);
+    }
+    repo
+}
+
+fn found(repo: &TestRepo, filter: Filter) -> Vec<String> {
+    let commits = load(&repo.git, &Scope::All, &filter, 0).unwrap();
+    subjects(&commits).into_iter().map(String::from).collect()
+}
+
+#[test]
+fn filters_by_text() {
+    let repo = searchable();
+    let text = |text: &str| found(&repo, Filter { text: text.into(), ..Filter::default() });
+    assert_eq!(text("LOGIN"), ["Add [login] page", "Fix login"]);
+    assert_eq!(text(" [login] "), ["Add [login] page"]);
+    assert_eq!(text("second para"), ["Add [login] page"]);
+    assert_eq!(text("--all"), [""; 0]);
+    assert_eq!(text("lo.in"), [""; 0]);
+}
+
+#[test]
+fn filters_by_author() {
+    let repo = searchable();
+    let author = |text: &str| found(&repo, Filter { author: text.into(), ..Filter::default() });
+    assert_eq!(author("ann"), ["Add [login] page"]);
+    assert_eq!(author("BOB@example"), ["Fix login", "other"]);
+}
+
+#[test]
+fn filters_by_path() {
+    let repo = searchable();
+    let path = |text: &str| found(&repo, Filter { path: text.into(), ..Filter::default() });
+    assert_eq!(path("[ID].tsx"), ["Add [login] page"]);
+    assert_eq!(path("src\\app"), ["Add [login] page"]);
+    assert_eq!(path("src"), ["Add [login] page", "Fix login"]);
+    assert_eq!(path("*"), [""; 0]);
+    assert_eq!(path("?"), [""; 0]);
+}
+
+#[test]
+fn filters_by_date() {
+    let repo = searchable();
+    let days = |days| found(&repo, Filter { days, ..Filter::default() });
+    assert_eq!(days(30), ["Add [login] page", "Fix login"]);
+    assert_eq!(days(365), ["Add [login] page", "Fix login", "other"]);
+}
+
+#[test]
+fn a_commit_must_match_all_filters() {
+    let repo = searchable();
+    let filter = Filter { text: "login".into(), author: "bob".into(), path: "src".into(), days: 30 };
+    assert_eq!(found(&repo, filter.clone()), ["Fix login"]);
+    assert_eq!(found(&repo, Filter { author: "ann".into(), path: "i.tsx".into(), ..filter }), [""; 0]);
+}
+
+#[test]
+fn finds_a_hash_on_another_branch() {
+    let repo = two_branches();
+    let hash = repo.sh(&["rev-parse", "side"]);
+    let main = Scope::Ref("refs/heads/main".into());
+    for text in [&hash[..7], &hash.to_uppercase()] {
+        let filter = Filter { text: text.into(), author: "nobody".into(), ..Filter::default() };
+        assert_eq!(subjects(&load(&repo.git, &main, &filter, 0).unwrap()), ["side"]);
+    }
+}
+
+#[test]
+fn a_branch_name_is_not_a_hash() {
+    let repo = two_branches();
+    repo.sh(&["branch", "facade1", "side"]);
+    assert_eq!(found(&repo, Filter { text: "facade1".into(), ..Filter::default() }), [""; 0]);
 }
 
 fn change(status: char, old_path: &str, path: &str) -> Change {

@@ -110,6 +110,11 @@ impl Git {
         self.execute(args, vec![], &Cancel::default(), codes)
     }
 
+    /// Runs a command that has path patterns, such as `:(icase)*name*`. All other calls take each path literally.
+    pub fn run_patterns(&self, args: &[&str]) -> Result<Vec<u8>, GitError> {
+        self.run(&[&["--no-literal-pathspecs"], args].concat())
+    }
+
     /// Returns the output as text, without the line end.
     pub fn text(&self, args: &[&str]) -> Result<String, GitError> {
         Ok(String::from_utf8_lossy(&self.run(args)?).trim_end().to_string())
