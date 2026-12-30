@@ -412,16 +412,18 @@ impl App {
         if same_source && rows.starts_with(&commits) {
             return;
         }
-        // Keep the selection on the same commit.
-        let current = rows.hash(ui.get_current_commit() as usize);
-        let current = current.and_then(|hash| commits.iter().position(|commit| commit.hash == hash));
+        // Keep the selection on the same commit. The details can also belong to a commit that was not in the list.
+        let selected = rows.hash(ui.get_current_commit() as usize);
+        let was_in_list = selected.is_some();
+        let shown = self.log.borrow().details.as_ref().map(|(hash, _)| hash.clone());
+        let current = selected.or(shown).and_then(|hash| commits.iter().position(|commit| commit.hash == hash));
         ui.set_current_commit(current.map_or(-1, |row| row as i32));
         rows.replace(commits, graph);
         if !same_source {
             ui.invoke_reveal_commit(0);
             ui.invoke_reveal_commit(current.unwrap_or(0) as i32);
         }
-        if current.is_none() {
+        if was_in_list && current.is_none() {
             self.show_details(None);
         }
     }

@@ -120,7 +120,7 @@ Hide Log  History of src/app.rs  [x]
 - Lines that are not committed have no action.
 - The state stays on for the next file until the user turns it off. The app does not save it. (call)
 - The file appears first, and the annotations appear after Git returns them.
-- For a file on disk, the command is `git blame --porcelain -- <path>`. For a file at a commit, it is `git blame --porcelain <hash> -- <path>`.
+- For a file on disk, the command is `git blame --porcelain --no-textconv -- <path>`. For a file at a commit, it is `git blame --porcelain --no-textconv <hash> -- <path>`.
 - If the number of lines does not match the view, the app shows no annotations. A write by another program at the same moment can cause this, and also a file with the line ends of an old Mac. After a click on Annotate, a message tells the reason. (call)
 - A refresh loads the annotations again, also for the same text, because a commit changes them.
 - An unversioned, conflicted, or deleted file, a submodule, and a binary file have no annotations. The button and the menu entry are off, or the error text of Git appears.

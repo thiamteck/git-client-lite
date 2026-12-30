@@ -25,7 +25,7 @@ impl Line {
 
 /// Reads the file in a commit, or the file on disk.
 pub fn load(git: &Git, commit: Option<&str>, path: &str) -> Result<Vec<Line>, GitError> {
-    let out = git.run(&[&["blame", "--porcelain"], commit.as_slice(), &["--", path]].concat())?;
+    let out = git.run(&[&["blame", "--porcelain", "--no-textconv"], commit.as_slice(), &["--", path]].concat())?;
     let out = String::from_utf8_lossy(&out);
     let mut lines = vec![];
     // Git gives the author only for the first line of each commit.

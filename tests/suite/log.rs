@@ -372,3 +372,13 @@ fn a_merge_that_renames_has_the_names_of_its_first_parent() {
     let history = history(&repo.git, "HEAD", "b").unwrap();
     assert_eq!(rows(&history)[..2], [("merge", change('M', "b", "b")), ("rename", change('R', "a", "b"))]);
 }
+
+#[test]
+fn a_mailmap_name_is_in_the_list_the_details_and_the_filter() {
+    let repo = TestRepo::new();
+    repo.write(".mailmap", "Jane Doe <jane@example.invalid> <test@example.invalid>\n");
+    repo.commit_all("one");
+    let filter = Filter { author: "jane doe".into(), ..Filter::default() };
+    assert_eq!(load(&repo.git, &Scope::All, &filter, 0).unwrap()[0].author, "Jane Doe");
+    assert_eq!(details(&repo.git, "HEAD").unwrap().author, "Jane Doe <jane@example.invalid>");
+}

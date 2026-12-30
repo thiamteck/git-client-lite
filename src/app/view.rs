@@ -150,7 +150,7 @@ impl App {
         });
         if let Err(error) = &result {
             self.show_blame(vec![]);
-            if self.blame_asked.get() {
+            if self.blame_asked.take() {
                 self.error("No annotations", error).await;
             }
         }

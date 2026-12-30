@@ -39,3 +39,13 @@ fn special_files() {
     repo.write("new", "x\n");
     assert!(load(&repo.git, None, "new").unwrap_err().output.contains("no such path"));
 }
+
+#[test]
+fn a_text_converter_does_not_change_the_lines() {
+    let repo = TestRepo::new();
+    repo.write(".gitattributes", "*.x diff=twice\n");
+    repo.write("a.x", "1\n2\n");
+    repo.commit_all("one");
+    repo.sh(&["config", "diff.twice.textconv", "sed p"]);
+    assert_eq!(load(&repo.git, None, "a.x").unwrap().len(), 2);
+}

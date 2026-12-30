@@ -36,7 +36,7 @@ pub struct Commit {
 /// The number of commits that one call of `load` returns at most.
 pub const PAGE: usize = 5000;
 const DATE: &str = "--date=format:%Y-%m-%d %H:%M";
-const FORMAT: &str = "--format=%H%x1f%P%x1f%an%x1f%ad%x1f%D%x1f%s";
+const FORMAT: &str = "--format=%H%x1f%P%x1f%aN%x1f%ad%x1f%D%x1f%s";
 
 /// A commit must match all parts. An empty part matches each commit.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -297,7 +297,7 @@ pub struct Details {
 
 /// Returns the message and the changed files. A merge is compared with its first parent.
 pub fn details(git: &Git, hash: &str) -> Result<Details, GitError> {
-    let text = git.text(&["show", "-s", DATE, "--format=%P%x1f%an <%ae>%x1f%ad%x1f%B", hash, "--"])?;
+    let text = git.text(&["show", "-s", DATE, "--format=%P%x1f%aN <%aE>%x1f%ad%x1f%B", hash, "--"])?;
     let mut fields = text.splitn(4, '\x1f').map(String::from);
     let mut next = || fields.next().unwrap_or_default();
     let parent = next().split_whitespace().next().map(String::from);
