@@ -63,6 +63,7 @@ export component FilesTab inherits Rectangle {
     callback filter(string);
     callback select <=> files.select;
     callback fold <=> files.fold;
+    callback context <=> files.context;
     VerticalLayout {
         spacing: 4px;
         HorizontalLayout {

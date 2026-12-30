@@ -1,7 +1,7 @@
 //! The tree of all files in the repository.
 
-use super::commit_tab::color;
-use super::{App, FileRow, Slot};
+use super::commit_tab::{HISTORY, color, commands};
+use super::{App, FileRow, MenuItem, Slot, item};
 use crate::files::{self, Row};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -34,6 +34,8 @@ impl App {
             }
         });
         let app = self.clone();
+        ui.on_file_menu(move |row, x, y| app.file_menu(row as usize, x, y));
+        let app = self.clone();
         ui.on_fold_file(move |row, open| {
             {
                 let mut tab = app.files.borrow_mut();
@@ -45,6 +47,22 @@ impl App {
                 };
             }
             app.update_file_rows();
+        });
+    }
+
+    fn file_menu(self: &Rc<Self>, row: usize, x: f32, y: f32) {
+        let row = self.files.borrow().rows.get(row).filter(|row| !row.folder).cloned();
+        let Some(Row { path, .. }) = row else { return };
+        let entry = self.commit.borrow().status.entries.iter().find(|entry| entry.path == path).cloned();
+        let mut commands = commands(entry.as_ref().map(|entry| &entry.kind), self.in_merge());
+        // The commands that change the repository are only in the Commit tab.
+        let commands = commands.split_off(commands.len() - 2);
+        let items = commands.iter().map(|(text, enabled)| MenuItem { enabled: *enabled, ..item(text, "") });
+        self.menu(x, y, items.collect(), false, move |app, i| {
+            let path = entry.as_ref().map_or(path.as_str(), |entry| entry.committed_path());
+            if commands[i].0 == HISTORY {
+                app.show_history(None, path);
+            }
         });
     }
 

@@ -1,6 +1,6 @@
 //! The branch list, the commit graph, and the details of one commit.
 
-use super::commit_tab::folder_of;
+use super::commit_tab::{ANNOTATE, HISTORY, folder_of};
 use super::view::View;
 use super::{App, BranchRow, FileRow, GraphLine, LogLabel, LogRow, MenuItem, Slot, item, model, set_rows, spawn};
 use crate::branches::{self, Branch};
@@ -104,13 +104,26 @@ impl Model for LogModel {
 #[derive(Clone, PartialEq)]
 enum Source {
     Log(Scope, Filter),
+    /// The commits that changed one file, from a start commit back.
+    History {
+        start: String,
+        path: String,
+    },
 }
 
 impl Source {
-    fn load(&self, git: &Git, skip: usize) -> Result<Vec<Commit>, GitError> {
+    /// Returns the commits, and for a history also the changed file of each commit.
+    fn load(&self, git: &Git, skip: usize) -> Result<(Vec<Commit>, Vec<Change>), GitError> {
         match self {
-            Source::Log(scope, filter) => log::load(git, scope, filter, skip),
+            Source::Log(scope, filter) => Ok((log::load(git, scope, filter, skip)?, vec![])),
+            // This has all commits, so there is no next page.
+            Source::History { .. } if skip > 0 => Ok((vec![], vec![])),
+            Source::History { start, path } => Ok(log::history(git, start, path)?.into_iter().unzip()),
         }
+    }
+
+    fn has_graph(&self) -> bool {
+        matches!(self, Source::Log(_, filter) if filter.is_empty())
     }
 }
 
@@ -119,7 +132,11 @@ pub struct LogPanel {
     /// The scope of each row in the branch list. A header has none.
     scopes: Vec<Option<Scope>>,
     scope: Scope,
+    /// The start and the path of an open file history. It hides the log with its scope and filters.
+    history: Option<(String, String)>,
     rows: Rc<LogModel>,
+    /// The changed file of each row of a history.
+    changes: Vec<Change>,
     /// The source and the refs that the rows belong to.
     loaded: Option<(Source, String)>,
     loading: bool,
@@ -140,7 +157,9 @@ impl Default for LogPanel {
             branches: vec![],
             scopes: vec![],
             scope: Scope::All,
+            history: None,
             rows,
+            changes: vec![],
             loaded: None,
             loading: false,
             details: None,
@@ -169,6 +188,7 @@ impl App {
         ui.on_select_branch(move |row| {
             let scope = app.log.borrow().scopes.get(row as usize).cloned().flatten();
             if let Some(scope) = scope {
+                app.set_history(None);
                 app.set_scope(scope);
             }
         });
@@ -180,6 +200,7 @@ impl App {
                 let this = app.clone();
                 app.log.borrow().settle.start(TimerMode::SingleShot, Duration::from_millis(100), move || {
                     spawn(this.clone().load_details(hash.clone()));
+                    this.view_history_file(&hash);
                 });
             }
         });
@@ -205,16 +226,26 @@ impl App {
                 app.ui.invoke_filter_changed(true);
             });
         });
+        ui.on_close_history(self.handler(|app| {
+            app.set_history(None);
+            spawn(app.clone().refresh_log());
+        }));
         ui.on_log_near_end(self.handler(|app| spawn(app.clone().load_more())));
         let app = self.clone();
         ui.on_select_commit_file(move |row| app.view_commit_file(row as usize, false));
         let app = self.clone();
         ui.on_commit_file_menu(move |row, x, y| {
             let row = row as usize;
-            let status = app.log.borrow().change(row).map(|(_, _, change)| change.status);
-            let Some(status) = status else { return };
-            let show = MenuItem { enabled: status != 'D', ..item("Show File at This Commit", "") };
-            app.menu(x, y, vec![show], false, move |app, _| app.view_commit_file(row, true));
+            let file = app.log.borrow().change(row).map(|(hash, _, change)| (hash.clone(), change.clone()));
+            let Some((hash, change)) = file else { return };
+            let on = change.status != 'D';
+            let commands = [("Show File at This Commit", on), (HISTORY, true), (ANNOTATE, on)];
+            let items = commands.map(|(text, enabled)| MenuItem { enabled, ..item(text, "") });
+            app.menu(x, y, items.into(), false, move |app, i| match i {
+                0 => app.view_commit_file(row, true),
+                1 => app.show_history(Some(&hash), &change.path),
+                _ => {}
+            });
         });
         let app = self.clone();
         ui.on_fold_commit_file(move |row, open| {
@@ -238,9 +269,44 @@ impl App {
             log.rows.replace(vec![], true);
             *log = LogPanel { rows: log.rows.clone(), ..LogPanel::default() };
         }
+        self.set_history(None);
         self.ui.invoke_clear_filter();
         self.ui.set_log_notice("".into());
         self.show_details(None);
+    }
+
+    /// Shows the commits that changed a file. Without a start commit, it starts at `HEAD`.
+    pub fn show_history(self: &Rc<Self>, start: Option<&str>, path: &str) {
+        self.set_history(Some((start.unwrap_or("HEAD").into(), path.into())));
+        self.ui.set_log_open(true);
+        spawn(self.clone().refresh_log());
+    }
+
+    fn set_history(&self, history: Option<(String, String)>) {
+        let title = match &history {
+            None => String::new(),
+            Some((start, path)) if start == "HEAD" => format!("History of {path}"),
+            Some((start, path)) => format!("History of {path} at {}", &start[..8]),
+        };
+        self.ui.set_history_title(title.into());
+        self.log.borrow_mut().history = history;
+    }
+
+    /// In a history, a selected commit also shows its change of the file.
+    fn view_history_file(self: &Rc<Self>, hash: &str) {
+        let view = {
+            let log = self.log.borrow();
+            let rows = log.rows.rows.borrow();
+            let row = rows.iter().zip(&log.changes).find(|((commit, _), _)| commit.hash == hash);
+            row.map(|((commit, _), change)| View::Commit {
+                hash: commit.hash.clone(),
+                parent: commit.parents.first().cloned(),
+                change: change.clone(),
+            })
+        };
+        if let Some(view) = view {
+            self.open_view(view, false);
+        }
     }
 
     fn set_scope(self: &Rc<Self>, scope: Scope) {
@@ -289,37 +355,45 @@ impl App {
             let mut log = self.log.borrow_mut();
             // The next page belongs to the old list, and must not replace this read.
             log.loading = true;
-            (Source::Log(log.scope.clone(), filter), log.loaded.clone())
+            let source = match log.history.clone() {
+                Some((start, path)) => Source::History { start, path },
+                None => Source::Log(log.scope.clone(), filter),
+            };
+            (source, log.loaded.clone())
         };
-        let old = loaded.as_ref().map(|(source, _)| source.clone());
+        let same_source = loaded.as_ref().is_some_and(|(old, _)| *old == source);
+        let graph = source.has_graph();
         let job = move |git: &Git| -> Result<_, GitError> {
             let new = (source, log::refs(git)?);
             if loaded.as_ref() == Some(&new) {
                 return Ok(None);
             }
-            let commits = new.0.load(git, 0)?;
-            Ok(Some((new, commits)))
+            let rows = new.0.load(git, 0)?;
+            Ok(Some((new, rows)))
         };
         let Some(result) = self.read(Slot::Log, job).await else { return };
         self.log.borrow_mut().loading = false;
-        let (source, commits) = match result {
+        let (commits, changes) = match result {
             Ok(None) => return,
-            Ok(Some((loaded, commits))) => {
-                let source = loaded.0.clone();
+            Ok(Some((loaded, rows))) => {
                 self.log.borrow_mut().loaded = Some(loaded);
-                (source, commits)
+                rows
             }
             Err(error) => {
                 self.log.borrow_mut().loaded = None;
+                if !same_source {
+                    self.log.borrow().rows.replace(vec![], graph);
+                }
                 return self.ui.set_log_error(error.to_string().into());
             }
         };
         ui.set_log_error("".into());
-        let Source::Log(_, filter) = &source;
-        let filtered = !filter.is_empty();
-        ui.set_log_notice(if filtered && commits.is_empty() { "No commits match." } else { "" }.into());
-        let rows = self.log.borrow().rows.clone();
-        let same_source = old.as_ref() == Some(&source);
+        ui.set_log_notice(if !graph && commits.is_empty() { "No commits match." } else { "" }.into());
+        let rows = {
+            let mut log = self.log.borrow_mut();
+            log.changes = changes;
+            log.rows.clone()
+        };
         if same_source && rows.starts_with(&commits) {
             return;
         }
@@ -327,7 +401,7 @@ impl App {
         let current = rows.hash(ui.get_current_commit() as usize);
         let current = current.and_then(|hash| commits.iter().position(|commit| commit.hash == hash));
         ui.set_current_commit(current.map_or(-1, |row| row as i32));
-        rows.replace(commits, !filtered);
+        rows.replace(commits, graph);
         if !same_source {
             ui.invoke_reveal_commit(0);
             ui.invoke_reveal_commit(current.unwrap_or(0) as i32);
@@ -358,7 +432,7 @@ impl App {
             log.rows.clone()
         };
         match page {
-            Ok(commits) => rows.append(commits),
+            Ok((commits, _)) => rows.append(commits),
             Err(error) => self.error("The log did not load", &error.to_string()).await,
         }
     }

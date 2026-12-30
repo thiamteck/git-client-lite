@@ -22,6 +22,24 @@ fn group_of(entry: &Entry) -> &'static str {
     }
 }
 
+pub const HISTORY: &str = "Show History";
+pub const ANNOTATE: &str = "Annotate";
+
+/// Returns the menu entries of a file, and tells which ones are on. A file without changes has no kind.
+pub fn commands(kind: Option<&Kind>, in_merge: bool) -> Vec<(&'static str, bool)> {
+    let changes: &[&str] = match kind {
+        None | Some(Kind::Unversioned) => &[],
+        Some(Kind::Conflicted) if in_merge => &["Mark as Resolved", "Accept Yours", "Accept Theirs"],
+        Some(Kind::Conflicted) => &["Mark as Resolved"],
+        Some(_) => &["Revert..."],
+    };
+    let committed = !matches!(kind, Some(Kind::Unversioned | Kind::Added));
+    let one_text = !matches!(kind, Some(Kind::Deleted | Kind::Conflicted));
+    let mut commands: Vec<_> = changes.iter().map(|text| (*text, true)).collect();
+    commands.extend([(HISTORY, committed), (ANNOTATE, committed && one_text)]);
+    commands
+}
+
 /// The position of the color in `Theme.kinds`.
 pub fn color(kind: &Kind) -> i32 {
     match kind {
@@ -347,22 +365,22 @@ impl App {
 
     fn change_menu(self: &Rc<Self>, row: usize, x: f32, y: f32) {
         let Some(entry) = self.commit.borrow().entry(row).cloned() else { return };
-        let commands: &[&str] = match entry.kind {
-            Kind::Unversioned => return,
-            Kind::Conflicted if self.in_merge() => &["Mark as Resolved", "Accept Yours", "Accept Theirs"],
-            Kind::Conflicted => &["Mark as Resolved"],
-            _ => &["Revert..."],
-        };
-        let enabled = self.writing.borrow().is_none();
-        let items = commands.iter().map(|text| MenuItem { enabled, ..item(text, "") }).collect();
-        self.menu(x, y, items, false, move |app, i| {
-            let (app, entry) = (app.clone(), entry.clone());
+        let commands = commands(Some(&entry.kind), self.in_merge());
+        let idle = self.writing.borrow().is_none();
+        let items = commands.iter().map(|(text, on)| {
+            // A running command blocks only the entries that change the repository.
+            MenuItem { enabled: *on && (idle || [HISTORY, ANNOTATE].contains(text)), ..item(text, "") }
+        });
+        self.menu(x, y, items.collect(), false, move |app, i| {
+            let (app, entry, command) = (app.clone(), entry.clone(), commands[i].0);
             spawn(async move {
-                match i {
-                    0 if entry.kind != Kind::Conflicted => app.revert(entry).await,
-                    0 => app.mark_resolved(entry.path).await,
-                    1 => app.accept(entry.path, Take::Yours).await,
-                    _ => app.accept(entry.path, Take::Theirs).await,
+                match command {
+                    HISTORY => app.show_history(None, entry.committed_path()),
+                    ANNOTATE => {}
+                    "Accept Yours" => app.accept(entry.path, Take::Yours).await,
+                    "Accept Theirs" => app.accept(entry.path, Take::Theirs).await,
+                    "Mark as Resolved" => app.mark_resolved(entry.path).await,
+                    _ => app.revert(entry).await,
                 }
             });
         });
@@ -495,5 +513,20 @@ mod tests {
         assert!(["Changes", "Changes/src", "Changes/src/ui"].iter().all(|key| in_group(key, &changed)));
         assert!(["Changes/sr", "Changes/src/u", "Unversioned Files/src"].iter().all(|key| !in_group(key, &changed)));
         assert!(in_group("Unversioned Files/src", &entry("src/new", Kind::Unversioned)));
+    }
+
+    #[test]
+    fn menu_of_each_kind() {
+        let menu = |kind: Option<Kind>, merge| commands(kind.as_ref(), merge);
+        let both = |on| [(HISTORY, on), (ANNOTATE, on)];
+        assert_eq!(menu(None, false), both(true));
+        assert_eq!(menu(Some(Kind::Unversioned), false), both(false));
+        assert_eq!(menu(Some(Kind::Modified), false), [&[("Revert...", true)][..], &both(true)].concat());
+        assert_eq!(menu(Some(Kind::Added), false), [&[("Revert...", true)][..], &both(false)].concat());
+        let off = [(HISTORY, true), (ANNOTATE, false)];
+        assert_eq!(menu(Some(Kind::Deleted), false), [&[("Revert...", true)][..], &off].concat());
+        let solve = [("Mark as Resolved", true), ("Accept Yours", true), ("Accept Theirs", true)];
+        assert_eq!(menu(Some(Kind::Conflicted), true), [&solve[..], &off].concat());
+        assert_eq!(menu(Some(Kind::Conflicted), false), [&solve[..1], &off].concat());
     }
 }

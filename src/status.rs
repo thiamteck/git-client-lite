@@ -18,6 +18,16 @@ pub struct Entry {
     pub on_disk: bool,
 }
 
+impl Entry {
+    /// Returns the path in the last commit.
+    pub fn committed_path(&self) -> &str {
+        match &self.kind {
+            Kind::Renamed { from } => from,
+            _ => &self.path,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Operation {
     #[default]
