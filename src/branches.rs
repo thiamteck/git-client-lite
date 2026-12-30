@@ -116,7 +116,12 @@ pub fn unmerged(git: &Git, name: &str) -> Result<usize, GitError> {
     Ok(missing)
 }
 
-pub fn delete(git: &Git, name: &str) -> Result<(), GitError> {
+/// Deletes a local branch. `count` is the number of unmerged commits that the user agreed to lose.
+pub fn delete(git: &Git, name: &str, count: usize) -> Result<(), GitError> {
+    if unmerged(git, name)? != count {
+        let output = "The branch changed in the meantime. Try again.".into();
+        return Err(GitError { command: "git branch".into(), output });
+    }
     git.run(&["branch", "-D", name]).map(drop)
 }
 

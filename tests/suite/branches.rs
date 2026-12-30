@@ -301,7 +301,7 @@ fn deletes_a_branch_with_the_name_of_a_tag() {
     repo.sh(&["branch", "v1", "side"]);
     repo.sh(&["tag", "v1", "main"]);
     assert_eq!(unmerged(&repo.git, "v1").unwrap(), 1);
-    delete(&repo.git, "v1").unwrap();
+    delete(&repo.git, "v1", unmerged(&repo.git, "v1").unwrap()).unwrap();
     assert_eq!(repo.sh(&["for-each-ref", "--format=%(refname)"]), "refs/heads/main\nrefs/heads/side\nrefs/tags/v1");
 }
 
@@ -341,4 +341,17 @@ fn a_rename_to_the_same_name_keeps_the_upstream() {
     push(&repo.git, &Cancel::default()).unwrap();
     rename(&repo.git, "main", "main").unwrap();
     assert_eq!(repo.sh(&["rev-parse", "--abbrev-ref", "main@{upstream}"]), "origin/main");
+}
+
+#[test]
+fn does_not_delete_a_commit_that_came_after_the_question() {
+    let repo = two_branches();
+    repo.sh(&["branch", "f"]);
+    let count = unmerged(&repo.git, "f").unwrap();
+    let tree = repo.sh(&["rev-parse", "f^{tree}"]);
+    let commit = repo.sh(&["commit-tree", "-p", "f", "-m", "later", &tree]);
+    repo.sh(&["update-ref", "refs/heads/f", &commit]);
+    assert!(delete(&repo.git, "f", count).is_err());
+    assert_eq!(repo.sh(&["rev-parse", "f"]), commit);
+    delete(&repo.git, "f", count + 1).unwrap();
 }

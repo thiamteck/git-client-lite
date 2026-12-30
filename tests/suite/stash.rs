@@ -183,3 +183,40 @@ fn does_not_replace_an_ignored_file() {
     assert_eq!(apply(&repo.git, &first(&repo)).unwrap_err().output, "These files already exist:\nout.log");
     assert_eq!(repo.read("out.log"), "mine\n");
 }
+
+#[test]
+fn does_not_apply_over_open_work_in_a_renamed_file() {
+    let repo = TestRepo::two_sides();
+    let text = "a line that Git can find again\n".repeat(9);
+    repo.write("old", &text);
+    repo.commit_all("add old");
+    repo.write("old", &format!("{text}stashed\n"));
+    push(&repo.git, "", true).unwrap();
+    repo.sh(&["mv", "old", "new"]);
+    repo.commit_all("rename");
+    let work = format!("{text}open work\n");
+    repo.write("new", &work);
+    repo.sh(&["add", "new"]);
+    assert_eq!(apply(&repo.git, &first(&repo)).unwrap_err().output, "These files have open changes:\nnew");
+    assert_eq!(repo.read("new"), work);
+}
+
+#[test]
+fn applies_a_file_that_was_taken_out_of_git() {
+    for conflict in [false, true] {
+        let repo = TestRepo::two_sides();
+        repo.sh(&["rm", "-q", "--cached", "a"]);
+        repo.write("a", "mine\n");
+        repo.write("new", "new\n");
+        push(&repo.git, "", true).unwrap();
+        assert_eq!(status_text(&repo), "");
+        if conflict {
+            repo.write("a", "other\n");
+            repo.commit_all("other");
+        }
+        assert_eq!(apply(&repo.git, &first(&repo)).unwrap(), conflict);
+        assert_eq!(repo.read("new"), "new\n");
+        assert!(repo.read("a").contains("mine\n"));
+        assert_eq!(status_text(&repo), if conflict { "UU a;?? new;" } else { " M a;?? new;" });
+    }
+}

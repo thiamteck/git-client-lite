@@ -86,13 +86,19 @@ pub fn apply(git: &Git, hash: &str) -> Result<bool, GitError> {
     // Git merges a stash into staged changes. Then a conflict can overwrite the only copy of open work.
     let files = files(git, hash)?;
     let (tracked, new): (Vec<_>, Vec<_>) = files.iter().partition(|file| file.parent.is_some());
-    let open = status.open_in(tracked.iter().map(|file| &file.change));
+    // Git also applies a change to a file that got a new name after the stash.
+    let in_stash = |path: &str| tracked.iter().any(|file| file.change.path == path || file.change.old_path == path);
+    let mut renames = log::changes(git, Some(&format!("{hash}^1")), "HEAD")?;
+    renames.retain(|change| change.status == 'R' && in_stash(&change.old_path));
+    let open = status.open_in(tracked.iter().map(|file| &file.change).chain(&renames));
     if !open.is_empty() {
         return Err(error(format!("These files have open changes:\n{}", open.join("\n"))));
     }
     // Git restores a part of the stash before it finds these files.
     let new: Vec<_> = new.into_iter().map(|file| file.change.path.as_str()).collect();
-    let mut existing: Vec<_> = new.iter().copied().filter(|path| git.is_on_disk(path)).collect();
+    // After `git rm --cached`, both parts of the stash have the file.
+    let (twice, only_new): (Vec<_>, Vec<_>) = new.iter().copied().partition(|path| in_stash(path));
+    let mut existing: Vec<_> = only_new.into_iter().filter(|path| git.is_on_disk(path)).collect();
     // Git replaces a file without a question if it ignores the file. No list of files has such a file.
     let added = tracked.iter().map(|file| &file.change).filter(|change| matches!(change.status, 'A' | 'R'));
     let added: Vec<_> = added.map(|change| change.path.as_str()).filter(|path| git.is_on_disk(path)).collect();
@@ -103,16 +109,23 @@ pub fn apply(git: &Git, hash: &str) -> Result<bool, GitError> {
     if !existing.is_empty() {
         return Err(error(format!("These files already exist:\n{}", existing.join("\n"))));
     }
-    let Err(failure) = git.run(&["stash", "apply", "--quiet", hash]) else { return Ok(false) };
-    if !status::load(git)?.has_conflicts() {
-        return Err(failure);
+    let mut target = hash.to_string();
+    if !twice.is_empty() {
+        // Git reports an error for such a file, so apply only the tracked part.
+        let (tree, base, index) = (format!("{hash}^{{tree}}"), format!("{hash}^1"), format!("{hash}^2"));
+        target = git.text(&["commit-tree", "-p", &base, "-p", &index, "-m", "stash", &tree])?;
+    }
+    let result = git.run(&["stash", "apply", "--quiet", &target]);
+    let conflicts = result.is_err() && status::load(git)?.has_conflicts();
+    if !conflicts {
+        result?;
     }
     // With conflicts, an older Git leaves out the new files.
     let missing: Vec<_> = new.into_iter().filter(|path| !git.is_on_disk(path)).collect();
     if !missing.is_empty() {
         git.run_paths(&["restore", &format!("--source={hash}^3"), "--worktree"], &missing)?;
     }
-    Ok(true)
+    Ok(conflicts)
 }
 
 /// Deletes a stash. Another program can change the positions, so this looks for the hash.

@@ -63,7 +63,11 @@ impl App {
     }
 
     pub fn commit_menu(self: &Rc<Self>, commit: Commit, x: f32, y: f32) {
-        let commands = commit_commands(&commit, self.commit.borrow().status.is_open());
+        let commands = {
+            let status = &self.commit.borrow().status;
+            // A new branch without a commit has nothing that could take the changes.
+            commit_commands(&commit, status.is_open() || !status.has_commits)
+        };
         let idle = self.writing.borrow().is_none();
         let items = commands.map(|(text, on)| MenuItem { enabled: on && idle, ..item(text, "") });
         self.menu(x, y, items.into(), false, move |app, i| {
@@ -175,7 +179,7 @@ impl App {
         if count > 0 && !self.ask(&format!("Delete {name}?"), &text, "Delete Anyway").await || self.root() != root {
             return;
         }
-        self.write("Delete", move |git, _| branches::delete(git, &name)).await;
+        self.write("Delete", move |git, _| branches::delete(git, &name, count)).await;
     }
 
     async fn push_tag(self: Rc<Self>, name: String) {

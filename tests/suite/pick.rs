@@ -1,5 +1,5 @@
 use crate::common::TestRepo;
-use git_client_lite::commit::commit_operation;
+use git_client_lite::commit::{commit_operation, merge_message};
 use git_client_lite::git::{Git, GitError};
 use git_client_lite::merge::{Take, accept};
 use git_client_lite::pick::*;
@@ -306,4 +306,17 @@ fn an_open_file_of_the_commit_stops_the_action() {
     assert_eq!(error.output.lines().last(), Some("b"));
     assert!(!load(&repo.git).unwrap().is_open());
     assert_eq!(repo.read("b"), "open work\n");
+}
+
+#[test]
+fn a_message_can_start_with_a_number_sign() {
+    for cleanup in ["default", "scissors"] {
+        let repo = TestRepo::two_sides();
+        repo.sh(&["config", "commit.cleanup", cleanup]);
+        repo.sh(&["switch", "-q", "side"]);
+        repo.sh(&["commit", "-q", "--amend", "--cleanup=whitespace", "-m", "#42: fix\n\n# Conflicts: none\nend"]);
+        repo.sh(&["switch", "-q", "main"]);
+        assert_eq!(cherry_pick(&repo.git, &side(&repo)).unwrap(), Outcome::Conflicts);
+        assert_eq!(merge_message(&repo.git), "#42: fix\n\n# Conflicts: none\nend");
+    }
 }

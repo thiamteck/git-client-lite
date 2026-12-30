@@ -103,7 +103,10 @@ pub fn commit_operation(git: &Git, paths: &[&str], message: &str) -> Result<(), 
 /// Returns the message that Git prepared for the operation, without its comments.
 pub fn merge_message(git: &Git) -> String {
     let text = fs::read_to_string(git.git_path("MERGE_MSG")).unwrap_or_default();
-    text.lines().filter(|line| !line.starts_with('#')).collect::<Vec<_>>().join("\n").trim().to_string()
+    // Only the end is a comment. A line such as `#42: fix` belongs to the message.
+    let text = text.split("\n# ------------------------ >8 ---").next().unwrap_or_default();
+    let end = text.rfind("\n# Conflicts:\n#\t").unwrap_or(text.len());
+    text[..end].trim().to_string()
 }
 
 pub fn last_message(git: &Git) -> String {

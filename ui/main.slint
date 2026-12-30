@@ -227,9 +227,9 @@ export component Main inherits Window {
                             HorizontalLayout {
                                 padding: 4px;
                                 spacing: 4px;
-                                Push { text: "Commit"; selected: root.tab == 0; clicked => { root.tab = 0; } }
-                                Push { text: "Files"; selected: root.tab == 1; clicked => { root.tab = 1; } }
-                                Push { text: "Stash"; selected: root.tab == 2; clicked => { root.tab = 2; } }
+                                Push { text: "Commit"; selected: root.tab == 0; clicked => { root.tab = 0; keys.focus(); } }
+                                Push { text: "Files"; selected: root.tab == 1; clicked => { root.tab = 1; keys.focus(); } }
+                                Push { text: "Stash"; selected: root.tab == 2; clicked => { root.tab = 2; keys.focus(); } }
                                 Rectangle { horizontal-stretch: 1; }
                                 if root.tab == 0: Push {
                                     text: "Tree";
