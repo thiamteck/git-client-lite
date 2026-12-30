@@ -1,6 +1,6 @@
 # Release 0.4.0, branches, commits, and stash: design
 
-Date: 2026-12-30. Status: waits for the approval of the owner.
+Date: 2026-12-30. Status: approved on 2026-12-30.
 
 Items marked "(call)" are decisions that the author made. The owner did not state them. The [first design](2026-12-24-git-client-lite-design.md) and the [design of 0.3.0](2026-12-30-find-things-design.md) still apply.
 
