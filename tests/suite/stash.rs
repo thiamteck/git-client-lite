@@ -154,3 +154,32 @@ fn an_empty_repository_has_no_stashes() {
     assert!(push(&repo.git, "", true).is_err());
     assert_eq!(repo.read("a"), "a");
 }
+
+#[test]
+fn stashes_a_file_that_is_only_marked_as_new() {
+    for unversioned in [true, false] {
+        let repo = TestRepo::two_sides();
+        repo.write("new", "new\n");
+        repo.sh(&["add", "--intent-to-add", "new"]);
+        repo.sh(&["mv", "b", "moved"]);
+        repo.sh(&["reset", "-q", "--", "b", "moved"]);
+        repo.sh(&["add", "--intent-to-add", "moved"]);
+        assert!(push(&repo.git, "", unversioned).unwrap());
+        assert_eq!(status_text(&repo), "");
+        assert!(!apply(&repo.git, &first(&repo)).unwrap());
+        assert_eq!([repo.read("new"), repo.read("moved")], ["new\n", "b\n"]);
+    }
+}
+
+#[test]
+fn does_not_replace_an_ignored_file() {
+    let repo = TestRepo::two_sides();
+    repo.write("out.log", "stashed\n");
+    repo.sh(&["add", "out.log"]);
+    push(&repo.git, "", true).unwrap();
+    repo.write(".gitignore", "*.log\n");
+    repo.commit_all("ignore logs");
+    repo.write("out.log", "mine\n");
+    assert_eq!(apply(&repo.git, &first(&repo)).unwrap_err().output, "These files already exist:\nout.log");
+    assert_eq!(repo.read("out.log"), "mine\n");
+}

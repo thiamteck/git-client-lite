@@ -187,6 +187,21 @@ fn several_commits_are_a_sequence() {
 }
 
 #[test]
+fn a_sequence_stays_open_after_a_commit_in_a_terminal() {
+    let repo = TestRepo::two_sides();
+    repo.sh(&["switch", "-q", "side"]);
+    repo.write("b", "side\n");
+    repo.commit_all("side 2");
+    repo.sh(&["switch", "-q", "main"]);
+    assert!(repo.git.run(&["cherry-pick", "side~1", "side"]).is_err());
+    repo.write("a", "solved\n");
+    repo.commit_all("solved");
+    let status = status(&repo);
+    assert_eq!(status.operation, Operation::None);
+    assert!(status.is_open() && !status.can_solve());
+}
+
+#[test]
 fn finds_partly_staged_files() {
     let repo = TestRepo::two_sides();
     repo.write("a", "staged\n");

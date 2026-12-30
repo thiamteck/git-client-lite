@@ -152,9 +152,9 @@ fn a_refused_action_keeps_the_new_files() {
     repo.write("new", "new\n");
     repo.sh(&["add", "new"]);
     let error = cherry_pick(&repo.git, &side(&repo)).unwrap_err();
-    assert!(error.output.contains("would be overwritten"), "{error}");
+    assert_eq!(error.output, "These files have open changes:\na");
     assert_eq!(repo.read("a"), "open work\n");
-    assert_eq!(status_text(&repo), " M a; A new;");
+    assert_eq!(status_text(&repo), " M a;A  new;");
 }
 
 fn failing_hook(repo: &TestRepo, name: &str) {
@@ -242,4 +242,68 @@ fn undo_on_a_detached_head() {
     undo(&repo.git, &main).unwrap();
     assert_eq!([head(&repo), repo.sh(&["rev-parse", "main"])], [parent, main]);
     assert!(load(&repo.git).unwrap().detached);
+}
+
+#[test]
+fn commits_a_solved_revert_with_a_deleted_file() {
+    let repo = TestRepo::two_sides();
+    repo.write("a", "next\n");
+    repo.write("n", "new\n");
+    repo.commit_all("next");
+    let commit = head(&repo);
+    repo.write("a", "last\n");
+    repo.commit_all("last");
+    assert_eq!(revert(&repo.git, &commit).unwrap(), Outcome::Conflicts);
+    accept(&repo.git, "a", Take::Theirs).unwrap();
+    repo.write("other", "unversioned\n");
+    commit_operation(&repo.git, &["a", "n"], "reverted").unwrap();
+    assert_eq!(repo.sh(&["show", "--format=", "--name-status", "HEAD"]), "M\ta\nD\tn");
+    assert_eq!(status_text(&repo), "?? other;");
+}
+
+#[test]
+fn commits_only_a_deletion() {
+    let repo = TestRepo::two_sides();
+    repo.sh(&["switch", "-q", "side"]);
+    repo.delete("a");
+    repo.commit_all("delete a");
+    repo.sh(&["switch", "-q", "main"]);
+    repo.write("b", "open work\n");
+    repo.write("other", "unversioned\n");
+    assert_eq!(cherry_pick(&repo.git, &side(&repo)).unwrap(), Outcome::Conflicts);
+    accept(&repo.git, "a", Take::Theirs).unwrap();
+    commit_operation(&repo.git, &["a"], "picked").unwrap();
+    assert_eq!(repo.sh(&["show", "--format=", "--name-status", "HEAD"]), "D\ta");
+    assert_eq!(status_text(&repo), " M b;?? other;");
+}
+
+#[test]
+fn does_not_replace_a_new_file_that_git_ignores() {
+    let repo = TestRepo::two_sides();
+    side_adds_a_file(&repo);
+    repo.write(".gitignore", "c\n");
+    repo.commit_all("ignore c");
+    repo.write("c", "my work\n");
+    repo.sh(&["add", "-f", "c"]);
+    let error = cherry_pick(&repo.git, &side(&repo)).unwrap_err();
+    assert_eq!(error.output.lines().last(), Some("c"));
+    assert_eq!(repo.read("c"), "my work\n");
+}
+
+#[test]
+fn an_open_file_of_the_commit_stops_the_action() {
+    let repo = TestRepo::two_sides();
+    repo.sh(&["switch", "-q", "side"]);
+    repo.write("a", "side 2\n");
+    repo.write("b", "same on both\n");
+    repo.commit_all("side 2");
+    repo.sh(&["switch", "-q", "main"]);
+    repo.write("b", "same on both\n");
+    repo.commit_all("same b");
+    repo.write("b", "open work\n");
+    // Git alone starts here, because `b` needs no change. The commit of the conflict then contains the open work.
+    let error = cherry_pick(&repo.git, &side(&repo)).unwrap_err();
+    assert_eq!(error.output.lines().last(), Some("b"));
+    assert!(!load(&repo.git).unwrap().is_open());
+    assert_eq!(repo.read("b"), "open work\n");
 }

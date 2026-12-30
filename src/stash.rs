@@ -1,8 +1,10 @@
 //! Lists, creates, applies, and drops stashes.
 
+use crate::files;
 use crate::git::{Git, GitError};
 use crate::log::{self, Change, DATE};
 use crate::status;
+use std::collections::HashSet;
 use std::path::Path;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -64,6 +66,11 @@ pub fn push(git: &Git, message: &str, unversioned: bool) -> Result<bool, GitErro
     if !message.is_empty() {
         args.extend(["-m", message]);
     }
+    // Git cannot stash a file that it knows without its content.
+    let status = status::load(git)?;
+    if !status.new_files().is_empty() {
+        git.run_paths(&["add", "--force"], &status.new_files())?;
+    }
     let before = newest();
     // With literal paths, Git 2.53 stashes the new files, but it also leaves them on disk.
     git.with_env("GIT_LITERAL_PATHSPECS", Path::new("0")).run(&args)?;
@@ -77,20 +84,22 @@ pub fn apply(git: &Git, hash: &str) -> Result<bool, GitError> {
         return Err(error("Finish the open operation first."));
     }
     // Git merges a stash into staged changes. Then a conflict can overwrite the only copy of open work.
-    let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
     let files = files(git, hash)?;
-    let in_stash = |path: &str| {
-        let mut tracked = files.iter().filter(|file| file.parent.is_some());
-        tracked.any(|file| same(&file.change.old_path, path) || same(&file.change.path, path))
-    };
-    let entries = status.entries.iter().filter(|entry| in_stash(&entry.path) || in_stash(entry.committed_path()));
-    let open: Vec<_> = entries.map(|entry| entry.path.as_str()).collect();
+    let (tracked, new): (Vec<_>, Vec<_>) = files.iter().partition(|file| file.parent.is_some());
+    let open = status.open_in(tracked.iter().map(|file| &file.change));
     if !open.is_empty() {
         return Err(error(format!("These files have open changes:\n{}", open.join("\n"))));
     }
     // Git restores a part of the stash before it finds these files.
-    let new: Vec<_> = files.iter().filter(|file| file.parent.is_none()).map(|file| file.change.path.as_str()).collect();
-    let existing: Vec<_> = new.iter().copied().filter(|path| git.is_on_disk(path)).collect();
+    let new: Vec<_> = new.into_iter().map(|file| file.change.path.as_str()).collect();
+    let mut existing: Vec<_> = new.iter().copied().filter(|path| git.is_on_disk(path)).collect();
+    // Git replaces a file without a question if it ignores the file. No list of files has such a file.
+    let added = tracked.iter().map(|file| &file.change).filter(|change| matches!(change.status, 'A' | 'R'));
+    let added: Vec<_> = added.map(|change| change.path.as_str()).filter(|path| git.is_on_disk(path)).collect();
+    if !added.is_empty() {
+        let known: HashSet<String> = files::list(git)?.iter().map(|path| path.to_lowercase()).collect();
+        existing.extend(added.into_iter().filter(|path| !known.contains(&path.to_lowercase())));
+    }
     if !existing.is_empty() {
         return Err(error(format!("These files already exist:\n{}", existing.join("\n"))));
     }

@@ -1,5 +1,6 @@
 use crate::git::{Git, GitError};
 use crate::status::{Entry, Kind};
+use std::collections::HashSet;
 use std::fs;
 
 /// Commits the content on disk of `entries`. All other staged files stay staged.
@@ -87,7 +88,15 @@ pub fn commit_merge(git: &Git, message: &str) -> Result<(), GitError> {
 /// Commits a cherry-pick or a revert without open conflicts. Git allows no choice of files here, but it commits
 /// only staged files. So this stages the files again, and leaves all other changes.
 pub fn commit_operation(git: &Git, paths: &[&str], message: &str) -> Result<(), GitError> {
-    git.run_paths(&["add", "--all", "--force"], paths)?;
+    // Git does not find a file again whose deletion is already staged.
+    let deleted = git.run(&["diff", "--cached", "--name-only", "--no-renames", "--diff-filter=D", "-z"])?;
+    let deleted = String::from_utf8_lossy(&deleted);
+    let deleted: HashSet<&str> = deleted.split('\0').collect();
+    let paths: Vec<_> = paths.iter().copied().filter(|path| !deleted.contains(path)).collect();
+    // Without a path, `add --all` stages everything.
+    if !paths.is_empty() {
+        git.run_paths(&["add", "--all", "--force"], &paths)?;
+    }
     git.run(&["commit", "--quiet", "-m", message]).map(drop)
 }
 

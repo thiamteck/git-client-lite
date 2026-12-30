@@ -1,4 +1,5 @@
 use crate::git::{Git, GitError};
+use crate::log::Change;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -164,12 +165,27 @@ impl Status {
 
     /// Tells if something must end before another operation can start.
     pub fn is_open(&self) -> bool {
-        self.operation != Operation::None || self.has_conflicts()
+        self.operation != Operation::None || self.sequence || self.has_conflicts()
     }
 
     /// Tells if the app can solve the conflicts, and finish the operation.
     pub fn can_solve(&self) -> bool {
         self.operation != Operation::Rebase && !self.sequence
+    }
+
+    /// Returns the files that are new or have a new name. Git can know them without their content.
+    pub fn new_files(&self) -> Vec<&str> {
+        let new = self.entries.iter().filter(|entry| matches!(entry.kind, Kind::Added | Kind::Renamed { .. }));
+        new.map(|entry| entry.path.as_str()).collect()
+    }
+
+    /// Returns the open files that a commit or a stash also changes. Windows ignores upper and lower case.
+    pub fn open_in<'a>(&self, changes: impl Iterator<Item = &'a Change>) -> Vec<&str> {
+        let paths: HashSet<String> =
+            changes.flat_map(|change| [change.old_path.to_lowercase(), change.path.to_lowercase()]).collect();
+        let touched = |path: &str| paths.contains(&path.to_lowercase());
+        let open = self.entries.iter().filter(|entry| touched(&entry.path) || touched(entry.committed_path()));
+        open.map(|entry| entry.path.as_str()).collect()
     }
 
     fn add(&mut self, path: String, kind: Kind) {

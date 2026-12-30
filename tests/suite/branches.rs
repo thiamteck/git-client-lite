@@ -311,3 +311,34 @@ fn a_local_upstream_is_no_remote() {
     repo.sh(&["config", "branch.main.remote", "."]);
     assert_eq!(push_remote(&repo.git).unwrap(), "origin");
 }
+
+#[test]
+fn finds_the_current_branch_with_other_letters() {
+    let repo = two_branches();
+    repo.sh(&["branch", "feature/z"]);
+    repo.sh(&["switch", "-q", "-c", "Feature/y"]);
+    let current: Vec<_> = list(&repo.git).unwrap().into_iter().filter(|branch| branch.current).collect();
+    assert_eq!(current.len(), 1);
+    assert_eq!(current[0].name.to_lowercase(), "feature/y");
+}
+
+#[test]
+fn a_folder_has_one_spelling() {
+    let repo = two_branches();
+    repo.sh(&["branch", "feature/z"]);
+    repo.sh(&["branch", "feature/x"]);
+    for result in [create(&repo.git, "Feature/y", None), rename(&repo.git, "feature/x", "Feature/x")] {
+        assert!(result.unwrap_err().output.contains("feature/"));
+    }
+    assert_eq!(repo.sh(&["branch", "--show-current"]), "main");
+    create(&repo.git, "feature/y", None).unwrap();
+    rename(&repo.git, "feature/y", "feature/Y").unwrap();
+}
+
+#[test]
+fn a_rename_to_the_same_name_keeps_the_upstream() {
+    let (_dir, _path, repo) = remote();
+    push(&repo.git, &Cancel::default()).unwrap();
+    rename(&repo.git, "main", "main").unwrap();
+    assert_eq!(repo.sh(&["rev-parse", "--abbrev-ref", "main@{upstream}"]), "origin/main");
+}

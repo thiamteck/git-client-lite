@@ -1,4 +1,5 @@
 use crate::git::{Cancel, Git, GitError};
+use std::fs;
 use std::path::Path;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -27,10 +28,14 @@ impl Branch {
 pub fn list(git: &Git) -> Result<Vec<Branch>, GitError> {
     let remotes = remotes(git)?;
     let text = git.text(&["for-each-ref", "--format=%(HEAD)%(refname) %(symref)", "refs/heads", "refs/remotes"])?;
+    // On Windows, a new branch goes into an existing folder with other upper or lower case letters. Git then marks no
+    // branch as the current one.
+    let head = fs::read_to_string(git.git_path("HEAD")).unwrap_or_default().trim().to_lowercase();
+    let is_head = |name: &str| head.strip_prefix("ref: ").is_some_and(|head| head == name.to_lowercase());
     let branch = |line: &str| {
         let (name, target) = line.get(1..)?.split_once(' ').unwrap_or((line.get(1..)?, ""));
-        if let Some(name) = name.strip_prefix("refs/heads/") {
-            return Some(Branch { name: name.into(), remote: None, current: line.starts_with('*') });
+        if let Some(short) = name.strip_prefix("refs/heads/") {
+            return Some(Branch { name: short.into(), remote: None, current: line.starts_with('*') || is_head(name) });
         }
         // `origin/HEAD` only points to another branch.
         let name = name.strip_prefix("refs/remotes/").filter(|_| target.is_empty())?;
@@ -57,8 +62,26 @@ pub fn switch(git: &Git, branch: &Branch) -> Result<(), GitError> {
     .map(drop)
 }
 
+/// Refuses a name such as `Feature/x` if a branch is in the folder `feature`. Windows has only one of these folders, so
+/// Git shows the wrong name, and can lose the branch when it packs the names.
+fn check_folder(git: &Git, name: &str) -> Result<(), GitError> {
+    let branches = git.text(&["for-each-ref", "--format=%(refname)", "refs/heads"])?;
+    for branch in branches.lines().filter_map(|branch| branch.strip_prefix("refs/heads/")) {
+        for (end, _) in name.match_indices('/') {
+            let (folder, own) = (branch.get(..=end), &name[..=end]);
+            if let Some(folder) = folder.filter(|folder| *folder != own && folder.to_lowercase() == own.to_lowercase())
+            {
+                let output = format!("The branch folder {folder} exists. Use the same upper and lower case letters.");
+                return Err(GitError { command: "git branch".into(), output });
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Creates a branch and switches to it. Without a start, it starts at the current commit.
 pub fn create(git: &Git, name: &str, start: Option<&str>) -> Result<(), GitError> {
+    check_folder(git, name)?;
     let mut args = vec!["switch", "--quiet", "--no-track", "-c", name];
     args.extend(start);
     git.run(&args).map(drop)
@@ -66,6 +89,10 @@ pub fn create(git: &Git, name: &str, start: Option<&str>) -> Result<(), GitError
 
 /// Renames a local branch. The next push creates a branch with the new name on the same remote.
 pub fn rename(git: &Git, old: &str, new: &str) -> Result<(), GitError> {
+    if old == new {
+        return Ok(());
+    }
+    check_folder(git, new)?;
     // On Windows, Git finds the old branch at the new name if only upper or lower case is different.
     let option = if old.to_lowercase() == new.to_lowercase() { "-M" } else { "-m" };
     git.run(&["branch", option, old, new])?;

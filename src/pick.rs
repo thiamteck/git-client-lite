@@ -1,7 +1,8 @@
 //! Takes a commit from another branch, or takes a commit back.
 
 use crate::git::{Git, GitError};
-use crate::status::{self, Kind, Operation};
+use crate::log;
+use crate::status::{self, Operation};
 
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
@@ -24,19 +25,19 @@ pub fn abort(git: &Git, operation: Operation) -> Result<(), GitError> {
 }
 
 pub fn cherry_pick(git: &Git, hash: &str) -> Result<Outcome, GitError> {
-    apply(git, &["cherry-pick", hash])
+    apply(git, &["cherry-pick"], hash)
 }
 
 /// Creates a commit that takes back the changes of another commit.
 pub fn revert(git: &Git, hash: &str) -> Result<Outcome, GitError> {
-    apply(git, &["revert", "--no-edit", hash])
+    apply(git, &["revert", "--no-edit"], hash)
 }
 
 fn error(command: &str, output: impl Into<String>) -> GitError {
     GitError { command: format!("git {command}"), output: output.into() }
 }
 
-fn apply(git: &Git, command: &[&str]) -> Result<Outcome, GitError> {
+fn apply(git: &Git, command: &[&str], hash: &str) -> Result<Outcome, GitError> {
     let status = status::load(git)?;
     if status.is_open() {
         return Err(error(command[0], "Finish the open operation first."));
@@ -45,13 +46,19 @@ fn apply(git: &Git, command: &[&str]) -> Result<Outcome, GitError> {
         let text = "These files are partly staged. Commit them, or unstage them in the other program:";
         return Err(error(command[0], format!("{text}\n{}", status.partly_staged.join("\n"))));
     }
+    // Git can start with an open change in such a file. The change then gets lost, or goes into the new commit.
+    let parent = git.text(&["rev-parse", "--verify", "--quiet", &format!("{hash}^")]).ok();
+    let open = log::changes(git, parent.as_deref(), hash)?;
+    let open = status.open_in(open.iter());
+    if !open.is_empty() {
+        return Err(error(command[0], format!("These files have open changes:\n{}", open.join("\n"))));
+    }
     // Git refuses to start with staged changes, also if a file is only marked as new.
-    let new = status.entries.iter().filter(|entry| matches!(entry.kind, Kind::Added | Kind::Renamed { .. }));
-    let new: Vec<_> = new.map(|entry| entry.path.as_str()).collect();
+    let new = status.new_files();
     if !status.staged.is_empty() || !new.is_empty() {
         git.run(&["reset", "--quiet"])?;
     }
-    let result = run(git, command);
+    let result = run(git, &[command, &[hash]].concat());
     let is_open = status::load(git).map_or(true, |status| status.is_open());
     if !new.is_empty() && !is_open {
         git.run_paths(&["add", "--intent-to-add", "--force"], &new)?;

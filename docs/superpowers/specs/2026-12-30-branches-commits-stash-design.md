@@ -57,6 +57,9 @@ Git 2.53 and Git 2.34.1 gave the same results, except where the text names a ver
 - `git stash drop` accepts a position, such as `stash@{1}`, but no hash.
 - With the option `--literal-pathspecs`, Git 2.53 stashes unversioned files but also leaves them on disk. Git 2.34.1 does not do this. The app now sets literal paths through the environment, and turns them off for this command.
 - Git runs the hook `prepare-commit-msg` for a cherry-pick and a revert without conflicts, but not `commit-msg` or `pre-commit`. If the hook or a signature fails, a cherry-pick stays open. A revert leaves only staged changes.
+- On Windows, `Feature/y` and `feature/z` use the same folder. Git then shows the wrong name, and marks no branch as the current one. The app refuses a new name with other upper or lower case letters in the folder part.
+- Git cannot stash a file that is only marked as new. The app stages such files first.
+- If a user commits by hand during a cherry-pick of several commits, `CHERRY_PICK_HEAD` is gone but the operation is still open.
 - With `rerere.autoUpdate`, Git can solve a known conflict itself. It then waits for the commit.
 - After a branch gets a new name, a push fails, because the name of the upstream branch (the matching branch on the remote) is different.
 
@@ -78,6 +81,7 @@ An open operation is a merge, a rebase, a cherry-pick, a revert, or a file with 
 - If the action has no effect, the app cleans up and shows a message, such as "Nothing to cherry-pick. main already contains these changes."
 - The app does not show staged changes, so it unstages them before a cherry-pick or a revert. The files on disk do not change. After the action, new files are marked as new again. If the action stops with conflicts, they are in the group "Unversioned". (call)
 - If Git solves all conflicts of the action itself, the Commit tab opens, and the user commits. (call)
+- If an open change is in a file of the commit, the app does not start the action. The message names the files. Git alone starts in some of these cases, and the open change then gets lost or goes into the new commit.
 - If a hook stops the new commit, the app shows its text. The changes of the action stay open.
 - If the staged version of a file differs from the file on disk, the app does not start the action. A message names the file. Without this rule, the staged version is lost.
 - Undo Commit removes the last commit and keeps its changes as open changes. Files that the commit added stay in the group "Changes", so the next commit contains them again.
@@ -138,6 +142,7 @@ v my work          12-30 15:20  diff of the
 - Apply keeps the stash in the list, also without conflicts. (call)
 - If an unversioned file of the stash already exists on disk, the app does not start Apply. The message names the files.
 - If an open change is in a file of the stash, the app does not start Apply. The message names the files. This rule also applies to staged changes, so "Accept Theirs" cannot overwrite open work.
+- Apply also does not start if Git ignores such a file. Git replaces it without a message.
 - If Apply stops with conflicts, a message tells that the stash stays in the list.
 - If Git did not restore the unversioned files because of conflicts, the app restores them.
 - Stash positions can change in the background. Apply and Drop are off during an open operation. Before each of them, the app looks for the hash of the stash again, and uses its new position.

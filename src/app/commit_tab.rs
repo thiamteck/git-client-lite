@@ -208,6 +208,7 @@ fn operation_name(status: &Status) -> &'static str {
 fn banner(status: &Status) -> (String, bool) {
     let conflicts = status.has_conflicts();
     let state = match status.operation {
+        Operation::None if status.sequence => "A cherry-pick or a revert of several commits is in progress",
         Operation::None if conflicts => "Some files have conflicts",
         Operation::None => return (String::new(), false),
         Operation::Merge => "A merge is in progress",
@@ -640,6 +641,8 @@ mod tests {
                 true,
             ),
         ];
+        let several = "A cherry-pick or a revert of several commits is in progress. Finish it in a terminal.";
+        assert_eq!(text(Operation::None, &changed, true), (several.into(), true));
         for (found, text, blocked) in all {
             assert_eq!(found, (text, blocked));
         }
