@@ -74,7 +74,7 @@ pub struct Status {
     pub partly_staged: Vec<String>,
     /// The files that belong to an open cherry-pick or revert.
     pub operation_files: HashSet<String>,
-    /// With `merge.autoStash`, Git hides other changes during a merge, and restores them after it.
+    /// Git hides other changes during a rebase, or during a merge with `merge.autoStash`, and restores them after it.
     pub stashed: bool,
     pub entries: Vec<Entry>,
 }
@@ -104,7 +104,7 @@ pub fn load(git: &Git) -> Result<Status, GitError> {
         let out = String::from_utf8_lossy(&out);
         status.operation_files.extend(out.split('\0').filter(|path| !path.is_empty()).map(String::from));
     }
-    status.stashed = git.git_path("MERGE_AUTOSTASH").exists();
+    status.stashed = ["MERGE_AUTOSTASH", "rebase-merge/autostash"].iter().any(|name| git.git_path(name).exists());
     for entry in &mut status.entries {
         entry.on_disk = entry.kind != Kind::Deleted || git.is_on_disk(&entry.path);
     }

@@ -144,8 +144,13 @@ pub fn merge(git: &Git, branch: &Branch) -> Result<(), GitError> {
     run_merge(git, &["-m", &message, &branch.full_ref()])
 }
 
-pub fn merge_upstream(git: &Git) -> Result<(), GitError> {
-    run_merge(git, &["--no-edit", "@{upstream}"])
+/// Merges a remote branch by its name for Git, such as `@{upstream}`.
+pub fn merge_remote(git: &Git, name: &str) -> Result<(), GitError> {
+    match name.strip_prefix("refs/remotes/") {
+        // Git would write the full name into the message.
+        Some(short) => run_merge(git, &["-m", &format!("Merge remote-tracking branch '{short}'"), name]),
+        None => run_merge(git, &["--no-edit", name]),
+    }
 }
 
 fn run_merge(git: &Git, args: &[&str]) -> Result<(), GitError> {
@@ -158,7 +163,7 @@ fn run_merge(git: &Git, args: &[&str]) -> Result<(), GitError> {
     })
 }
 
-/// Pulls only if no merge is necessary. For a merge, the app asks first and calls `merge_upstream`.
+/// Pulls only if no merge is necessary. For a merge, the app asks first.
 /// Only the fetch can stop. A stop while Git writes files breaks the working tree, so this does not use `git pull`.
 pub fn pull(git: &Git, cancel: &Cancel) -> Result<(), GitError> {
     git.run(&["rev-parse", "--verify", "--quiet", "@{upstream}"])

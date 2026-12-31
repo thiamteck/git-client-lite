@@ -10,6 +10,7 @@ use crate::git::GitError;
 use crate::merge::Take;
 use crate::part::{self, Choice};
 use crate::pick;
+use crate::rebase;
 use crate::status::{self, Entry, Kind, Operation, Status};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -280,7 +281,8 @@ fn has_fixed_files(status: &Status) -> bool {
 
 fn is_in_operation(status: &Status, entry: &Entry) -> bool {
     entry.kind != Kind::Unversioned
-        && (status.operation == Operation::Merge || status.operation_files.contains(&entry.path))
+        && (matches!(status.operation, Operation::Merge | Operation::Rebase)
+            || status.operation_files.contains(&entry.path))
 }
 
 /// The name of an operation that the app can finish, for the buttons.
@@ -288,6 +290,7 @@ fn operation_name(status: &Status) -> &'static str {
     match status.operation {
         _ if !has_fixed_files(status) => "",
         Operation::Merge => "Merge",
+        Operation::Rebase => "Rebase",
         Operation::CherryPick => "Cherry-Pick",
         _ => "Revert",
     }
@@ -296,6 +299,11 @@ fn operation_name(status: &Status) -> &'static str {
 /// Explains why a commit is limited now. The second value is true if no commit is possible.
 fn banner(status: &Status) -> (String, bool) {
     let conflicts = status.has_conflicts();
+    if let Some(rebase) = status.rebase.as_ref().filter(|_| status.can_solve()) {
+        let next = if conflicts { "Select each file under Conflicts, and solve it." } else { "Select Continue." };
+        let text = format!("Rebase: commit {} of {}, {}\n{next}", rebase.step, rebase.total, rebase.subject);
+        return (text, true);
+    }
     let state = match status.operation {
         Operation::None if status.sequence => "A cherry-pick or a revert of several commits is in progress",
         Operation::None if conflicts => "Some files have conflicts",
@@ -354,12 +362,14 @@ impl App {
     /// Takes a new status from a refresh, and the blocks of the files with a choice of blocks.
     pub fn update_commit_tab(self: &Rc<Self>, status: Status, blocks: Vec<(String, Vec<Block>)>) {
         let (banner, blocked) = banner(&status);
-        let (merge, fixed) = (status.operation == Operation::Merge, has_fixed_files(&status));
+        let (rebase, fixed) = (status.operation == Operation::Rebase, has_fixed_files(&status));
         let conflicts = status.entries.iter().filter(|entry| entry.kind == Kind::Conflicted);
         self.drop_solved_merges(&conflicts.map(|entry| entry.path.as_str()).collect::<Vec<_>>());
         let ui = &self.ui;
-        let stash = " Git stashed your other changes, and restores them after the merge.";
-        ui.set_banner(format!("{banner}{}", if merge && status.stashed { stash } else { "" }).into());
+        let name = operation_name(&status).to_lowercase();
+        let stash = format!(" Git stashed your other changes, and restores them after the {name}.");
+        ui.set_banner(format!("{banner}{}", if fixed && status.stashed { &stash } else { "" }).into());
+        ui.set_can_continue(rebase && !status.has_conflicts());
         ui.set_blocked(blocked);
         ui.set_can_stash(can_stash(&status));
         ui.set_operation(operation_name(&status).into());
@@ -370,10 +380,11 @@ impl App {
             blocks.iter().for_each(|(path, blocks)| tab.carry(path, blocks));
             has_fixed_files(&old)
         };
-        if fixed && !was_fixed {
-            if ui.get_amend() {
-                self.set_amend(false);
-            }
+        if fixed && !was_fixed && ui.get_amend() {
+            self.set_amend(false);
+        }
+        // A commit keeps its message during a rebase.
+        if fixed && !was_fixed && !rebase {
             let app = self.clone();
             spawn(async move {
                 let message = app.read(Slot::Message, commit::merge_message).await;
@@ -408,7 +419,12 @@ impl App {
              Git cannot always restore changes that you did not commit before the {name}."
         );
         let (root, title) = (self.root(), format!("Abort {title}"));
-        if self.ask(&format!("Abort the {name}?"), &text, &title).await && self.root() == root {
+        if !self.ask(&format!("Abort the {name}?"), &text, &title).await || self.root() != root {
+            return;
+        }
+        if operation == Operation::Rebase {
+            self.run_rebase(&title, rebase::abort).await;
+        } else {
             self.write(&title, move |git, _| pick::abort(git, operation)).await;
         }
     }
@@ -838,6 +854,14 @@ mod tests {
                 true,
             ),
         ];
+        let rebase = |kinds: &[Kind]| {
+            let entries = kinds.iter().map(|kind| entry("a", kind.clone())).collect();
+            let rebase = Some(status::Rebase { step: 1, total: 3, subject: "Add discounts".into() });
+            banner(&Status { operation: Operation::Rebase, rebase, entries, ..Status::default() })
+        };
+        let step = "Rebase: commit 1 of 3, Add discounts\n";
+        assert_eq!(rebase(&conflict), (format!("{step}{solve}"), true));
+        assert_eq!(rebase(&changed), (format!("{step}Select Continue."), true));
         let several = "A cherry-pick or a revert of several commits is in progress. Finish it in a terminal.";
         assert_eq!(text(Operation::None, &changed, true), (several.into(), true));
         for (found, text, blocked) in all {

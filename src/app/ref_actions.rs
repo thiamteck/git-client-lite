@@ -10,6 +10,7 @@ use crate::tags;
 use std::rc::Rc;
 
 const SWITCH: &str = "Switch";
+const REBASE: &str = "Rebase Current onto This Branch";
 const NEW_BRANCH: &str = "New Branch...";
 const NEW_TAG: &str = "New Tag...";
 const RENAME: &str = "Rename...";
@@ -35,7 +36,8 @@ impl App {
             Target::All => return,
             Target::Branch(branch) => {
                 let other = !branch.current;
-                let mut commands = vec![(SWITCH, other), (NEW_BRANCH, true)];
+                let rebase = other && !self.commit.borrow().status.is_open();
+                let mut commands = vec![(SWITCH, other), (REBASE, rebase), (NEW_BRANCH, true)];
                 if branch.remote.is_none() {
                     commands.extend([(RENAME, true), (DELETE, other)]);
                 }
@@ -53,6 +55,7 @@ impl App {
                 (Target::Branch(branch), SWITCH) => spawn(async move {
                     app.write("Switch", move |git, _| branches::switch(git, &branch)).await;
                 }),
+                (Target::Branch(branch), REBASE) => spawn(app.rebase_onto(branch)),
                 (Target::Branch(branch), RENAME) => spawn(app.rename_branch(branch.name)),
                 (Target::Branch(branch), DELETE) => spawn(app.delete_branch(branch.name)),
                 (Target::Tag(tag), PUSH_TAG) => spawn(app.push_tag(tag)),

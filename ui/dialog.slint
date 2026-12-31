@@ -6,6 +6,8 @@ export component DialogWindow inherits Window {
     in property <string> heading;
     in property <string> text;
     in property <string> action;
+    /// A second action, or an empty text.
+    in property <string> other;
     in property <bool> input;
     in property <string> error;
     in-out property <string> value;
@@ -13,6 +15,7 @@ export component DialogWindow inherits Window {
     in property <string> option;
     in-out property <bool> option-on: true;
     callback done(bool);
+    callback other-done();
     title: root.heading;
     background: Theme.background;
     default-font-family: Theme.font;
@@ -61,6 +64,7 @@ export component DialogWindow inherits Window {
                 alignment: end;
                 spacing: 8px;
                 if root.action != "": Push { text: root.action; primary: true; clicked => { root.done(true); } }
+                if root.other != "": Push { text: root.other; selected: true; clicked => { root.other-done(); } }
                 Push { text: root.action == "" ? "Close" : "Cancel"; clicked => { root.done(false); } }
             }
         }

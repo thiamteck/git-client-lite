@@ -22,6 +22,8 @@ pub struct Outgoing {
     pub removed: Vec<Commit>,
 }
 
+const CHANGED: &str = "The branch changed in the meantime. Try again.";
+
 fn error<T>(output: impl Into<String>) -> Result<T, GitError> {
     Err(GitError { command: "git push".into(), output: output.into() })
 }
@@ -121,7 +123,7 @@ pub fn outgoing(git: &Git) -> Result<Outgoing, GitError> {
 /// Pushes what the user saw. A force push replaces the target only if it still has the known commit.
 pub fn push(git: &Git, outgoing: &Outgoing, force: bool, cancel: &Cancel) -> Result<(), GitError> {
     if head(git)? != (outgoing.branch.clone(), outgoing.head.clone()) {
-        return error("The branch changed in the meantime. Try again.");
+        return error(CHANGED);
     }
     let (rule, lease) = (
         format!("HEAD:{}", outgoing.target),
@@ -136,6 +138,15 @@ pub fn push(git: &Git, outgoing: &Outgoing, force: bool, cancel: &Cancel) -> Res
     }
     args.extend([outgoing.remote.as_str(), &rule]);
     run_remote(git, &args, cancel)
+}
+
+/// Pushes to the same target after the branch got the new commits of the remote.
+pub fn push_again(git: &Git, old: &Outgoing, cancel: &Cancel) -> Result<(), GitError> {
+    let now = outgoing(git)?;
+    if (&now.branch, now.target_label()) != (&old.branch, old.target_label()) {
+        return error(CHANGED);
+    }
+    push(git, &now, false, cancel)
 }
 
 /// Tells if the remote branch has commits that the pushed branch does not have.

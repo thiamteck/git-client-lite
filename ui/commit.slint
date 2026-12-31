@@ -44,6 +44,8 @@ export component CommitTab inherits Rectangle {
     in property <bool> has-checked;
     /// The name of an open operation that the app can finish. It has no choice of files.
     in property <string> operation;
+    /// The open operation is a rebase without a conflict.
+    in property <bool> can-continue;
     property <bool> locked: root.operation != "";
     /// A conflict or a rebase does not allow a commit.
     in property <bool> blocked;
@@ -56,6 +58,8 @@ export component CommitTab inherits Rectangle {
     callback commit(bool);
     callback set-amend(bool);
     callback abort();
+    callback continue-rebase();
+    callback skip-commit();
     property <bool> can-commit: root.message != "" && (root.has-checked || root.amend) && !root.blocked && !root.busy;
 
     function move(by: int) {
@@ -77,6 +81,12 @@ export component CommitTab inherits Rectangle {
                 padding: 8px;
                 spacing: 6px;
                 Label { text: root.banner; wrap: word-wrap; overflow: clip; }
+                if root.operation == "Rebase": HorizontalLayout {
+                    alignment: start;
+                    spacing: 6px;
+                    Push { text: "Continue"; primary: true; enabled: root.can-continue && !root.busy; clicked => { root.continue-rebase(); } }
+                    Push { text: "Skip Commit..."; selected: true; enabled: !root.busy; clicked => { root.skip-commit(); } }
+                }
                 if root.locked: HorizontalLayout {
                     alignment: start;
                     Push { text: "Abort " + root.operation + "..."; selected: true; enabled: !root.busy; clicked => { root.abort(); } }

@@ -1,11 +1,15 @@
-//! The push window, and the questions of a pull and a push.
+//! The push window, the rebase, and the question of how to combine two branches.
 
 use super::log_panel::file_rows;
 use super::view::View;
-use super::{App, PushChoice, PushRow, PushWindow, Reply, Slot, model, set_rows, spawn};
+use super::{App, PushChoice, PushRow, PushWindow, Reply, Slot, dialog_window, model, set_rows, spawn};
+use crate::branches::{self, Branch};
 use crate::files::Row;
+use crate::git::{Git, GitError};
 use crate::log::{self, Details, PAGE};
 use crate::push::{self, Outgoing};
+use crate::rebase::{self, Check, Outcome};
+use crate::status;
 use slint::{ComponentHandle, Timer, TimerMode};
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -60,7 +64,152 @@ fn removed_text(outgoing: &Outgoing) -> String {
     text
 }
 
+/// Tells what a rebase does to other people or to the history. Without a problem, this returns nothing.
+fn rebase_warning(check: &Check) -> Option<String> {
+    let mut text = vec![];
+    if check.pushed > 0 {
+        let commits = if check.pushed == 1 { "1 commit is".into() } else { format!("{} commits are", check.pushed) };
+        text.push(format!(
+            "{commits} already on a remote branch. The rebase replaces them, so a normal push fails after it. \
+             Other people can have these commits."
+        ));
+    }
+    if check.merges > 0 {
+        let commits =
+            if check.merges == 1 { "1 merge commit".into() } else { format!("{} merge commits", check.merges) };
+        text.push(format!("The rebase removes {commits}. You solve old conflicts again."));
+    }
+    (!text.is_empty()).then(|| text.join("\n\n"))
+}
+
 impl App {
+    pub fn connect_rebase(self: &Rc<Self>) {
+        self.ui.on_continue_rebase(self.handler(|app| {
+            let app = app.clone();
+            spawn(async move {
+                app.run_rebase("Continue", rebase::resume).await;
+            });
+        }));
+        self.ui.on_skip_commit(self.handler(|app| spawn(app.clone().skip_commit())));
+    }
+
+    async fn skip_commit(self: Rc<Self>) {
+        let Some(rebase) = self.commit.borrow().status.rebase.clone() else { return };
+        let root = self.root();
+        let text = format!("{}\n\nAfter the rebase, your branch does not have this commit.", rebase.subject);
+        if self.ask("Skip this commit?", &text, "Skip Commit").await && self.root() == root {
+            self.run_rebase("Skip Commit", rebase::skip).await;
+        }
+    }
+
+    /// Runs a step of a rebase, and explains its result. Returns true if the rebase is complete.
+    pub async fn run_rebase(
+        self: &Rc<Self>,
+        title: &str,
+        job: impl FnOnce(&Git) -> Result<Outcome, GitError> + Send + 'static,
+    ) -> bool {
+        match self.run_write(title, move |git, _| job(git)).await {
+            Some(Ok(Outcome::Done)) => true,
+            Some(Ok(Outcome::Stopped)) => {
+                self.ui.set_tab(0);
+                false
+            }
+            Some(Ok(Outcome::Stashed)) => {
+                let text = "Git could not restore all changes that you did not commit. The Stash tab has a copy of \
+                            them. If the Commit tab shows conflicts, solve them there.";
+                self.error("Some open changes do not fit", text).await;
+                true
+            }
+            Some(Err(error)) => self.report(title, Some(Err(error))).await,
+            None => false,
+        }
+    }
+
+    pub async fn rebase_onto(self: Rc<Self>, branch: Branch) {
+        let root = self.root();
+        let name = branch.full_ref();
+        let check = match self.read(Slot::Message, move |git| rebase::check(git, &name)).await {
+            Some(Ok(check)) => check,
+            Some(Err(error)) => return self.error("Rebase failed", &error.to_string()).await,
+            None => return,
+        };
+        if self.root() != root {
+            return;
+        }
+        if check.up_to_date {
+            let text = format!("{} already contains all commits of {}.", self.ui.get_branch_name(), branch.label());
+            return self.error("Nothing to rebase", &text).await;
+        }
+        self.rebase(check, branch.full_ref()).await;
+    }
+
+    /// Asks if the rebase has a problem, and then starts it. Returns true if it is complete.
+    async fn rebase(self: &Rc<Self>, check: Check, onto: String) -> bool {
+        let root = self.root();
+        if let Some(warning) = rebase_warning(&check)
+            && (!self.ask("Rebase these commits?", &warning, "Rebase Anyway").await || self.root() != root)
+        {
+            return false;
+        }
+        self.run_rebase("Rebase", move |git| rebase::start(git, &onto)).await
+    }
+
+    /// Asks how to combine the current branch with a remote branch, and does it. Returns true if this is complete.
+    pub async fn combine(self: &Rc<Self>, heading: &str, text: &str, remote: String) -> bool {
+        #[derive(Clone, Copy)]
+        enum Way {
+            Merge,
+            Rebase,
+        }
+        let root = self.root();
+        let window = dialog_window(heading, text, "Merge");
+        window.set_other("Rebase".into());
+        let reply = Reply::new();
+        window.on_done({
+            let reply = reply.clone();
+            move |accepted| reply.send(accepted.then_some(Way::Merge))
+        });
+        window.on_other_done({
+            let reply = reply.clone();
+            move || reply.send(Some(Way::Rebase))
+        });
+        let size = (window.get_start_width(), window.get_start_height());
+        let way = self.modal(&window, size, false, |window| window.invoke_start(), reply).await;
+        if self.root() != root {
+            return false;
+        }
+        let done = match way {
+            None => false,
+            Some(Way::Merge) => self.write("Merge", move |git, _| branches::merge_remote(git, &remote)).await,
+            Some(Way::Rebase) => {
+                let name = remote.clone();
+                match self.read(Slot::Message, move |git| rebase::check(git, &name)).await {
+                    Some(Ok(check)) if self.root() == root => self.rebase(check, remote).await,
+                    Some(Err(error)) => self.report("Rebase", Some(Err(error))).await,
+                    _ => false,
+                }
+            }
+        };
+        // A merge with conflicts is no error, but it is not complete.
+        done && self.root() == root
+            && self.read(Slot::Message, |git| status::load(git).is_ok_and(|status| !status.is_open())).await
+                == Some(true)
+    }
+
+    /// Gets the new commits after the remote refused a push, combines them, and pushes again.
+    async fn update_and_push(self: &Rc<Self>, old: Outgoing) {
+        let (root, remote) = (self.root(), old.remote.clone());
+        if !self.write("Fetch", move |git, cancel| branches::run_remote(git, &["fetch", &remote], cancel)).await
+            || self.root() != root
+        {
+            return;
+        }
+        let text = format!("{} has new commits, so the push did not work.", old.target_label());
+        if self.combine("Merge or rebase, and push again?", &text, old.tracking()).await && self.root() == root {
+            self.write("Push", move |git, cancel| push::push_again(git, &old, cancel)).await;
+        }
+    }
+
     /// Shows the commits, and then pushes them.
     pub async fn push(self: Rc<Self>) {
         let root = self.root();
@@ -84,7 +233,13 @@ impl App {
                 }
             }
         };
-        self.write("Push", move |git, cancel| push::push(git, &outgoing, force, cancel)).await;
+        let sent = outgoing.clone();
+        match self.run_write("Push", move |git, cancel| push::push(git, &sent, force, cancel)).await {
+            Some(Err(error)) if !force && push::is_rejected(&error) => self.update_and_push(outgoing).await,
+            result => {
+                self.report("Push", result).await;
+            }
+        }
     }
 
     async fn push_window(self: &Rc<Self>, outgoing: &Outgoing) -> PushChoice {
@@ -221,6 +376,15 @@ mod tests {
         let force = format!("origin/f {has}, or use a force push.");
         assert_eq!(text(outgoing(1, 1, "f")), (force, true));
         assert_eq!(text(outgoing(1, 1, "main")), (format!("origin/main {has}."), true));
+    }
+
+    #[test]
+    fn warns_before_a_rebase() {
+        let check = |pushed, merges| rebase_warning(&Check { commits: 9, pushed, merges, up_to_date: false });
+        assert_eq!(check(0, 0), None);
+        assert!(check(1, 0).unwrap().starts_with("1 commit is already on a remote branch."));
+        assert_eq!(check(0, 2).unwrap(), "The rebase removes 2 merge commits. You solve old conflicts again.");
+        assert!(check(2, 1).unwrap().contains("commits.\n\nThe rebase removes 1 merge commit."));
     }
 
     #[test]

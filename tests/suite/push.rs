@@ -1,6 +1,6 @@
 use crate::branches::remote;
 use crate::common::TestRepo;
-use git_client_lite::branches::{create, fetch};
+use git_client_lite::branches::{create, fetch, merge_remote};
 use git_client_lite::git::{Cancel, Git, GitError};
 use git_client_lite::push::*;
 
@@ -99,6 +99,25 @@ fn a_new_commit_of_another_person_is_a_rejection() {
     // This repository does not know the new commit yet.
     let error = push_now(&repo.git, &Cancel::default()).unwrap_err();
     assert!(is_rejected(&error), "{error}");
+}
+
+#[test]
+fn pushes_again_to_the_same_target() {
+    let (_dir, bare, repo) = remote();
+    let other = TestRepo::clone_of(&bare);
+    commit(&other, "c", "other person");
+    push_now(&other.git, &Cancel::default()).unwrap();
+    commit(&repo, "b", "mine");
+    let seen = outgoing(&repo.git).unwrap();
+    fetch(&repo.git, &Cancel::default()).unwrap();
+    merge_remote(&repo.git, &seen.tracking()).unwrap();
+    repo.sh(&["branch", "-q", "copy"]);
+    repo.sh(&["switch", "-q", "copy"]);
+    assert!(push_again(&repo.git, &seen, &Cancel::default()).is_err());
+    repo.sh(&["switch", "-q", "main"]);
+    push_again(&repo.git, &seen, &Cancel::default()).unwrap();
+    assert_eq!(repo.sh(&["rev-parse", "origin/main"]), repo.sh(&["rev-parse", "HEAD"]));
+    assert_eq!(repo.sh(&["log", "-1", "--format=%s"]), "Merge remote-tracking branch 'origin/main'");
 }
 
 #[test]

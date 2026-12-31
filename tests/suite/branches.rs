@@ -131,7 +131,7 @@ fn pull_fast_forward_and_diverged() {
     assert_eq!(status::load(&repo.git).unwrap().behind, 1);
     assert!(pull(&repo.git, &Cancel::default()).is_err());
     assert_eq!(repo.sh(&["rev-parse", "HEAD"]), head);
-    merge_upstream(&repo.git).unwrap();
+    merge_remote(&repo.git, "@{upstream}").unwrap();
     assert_eq!(repo.sh(&["log", "-1", "--format=%s"]), "Merge remote-tracking branch 'origin/main'");
     assert_eq!((repo.read("a"), repo.read("b")), ("local".into(), "other".into()));
 }

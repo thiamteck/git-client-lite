@@ -228,6 +228,7 @@ impl App {
         app.connect_log();
         app.connect_branches();
         app.connect_merge_view();
+        app.connect_rebase();
         ui.on_next_change(app.handler(|app| app.editor_key(EditorKey::NextChange)));
         ui.on_previous_change(app.handler(|app| app.editor_key(EditorKey::PreviousChange)));
         ui.on_view_changed(app.handler(App::load_view));

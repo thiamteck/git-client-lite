@@ -10,6 +10,7 @@ use std::rc::Rc;
 const DIVERGED: &str = "Your branch and the remote branch both have new commits.";
 const NEW: &str = "New Branch...";
 const MERGE: &str = "Merge into Current...";
+const REBASE: &str = "Rebase Current onto...";
 
 fn pull(git: &Git, cancel: &Cancel) -> Result<(), GitError> {
     branches::pull(git, cancel).map_err(|error| match status::load(git) {
@@ -45,7 +46,7 @@ impl App {
         let app = self.clone();
         ui.on_branch_menu(move |x, y| {
             let branches = app.log.borrow().branches.clone();
-            let (items, positions): (Vec<_>, Vec<_>) = menu_items(&[NEW, MERGE], &branches).into_iter().unzip();
+            let (items, positions): (Vec<_>, Vec<_>) = menu_items(&[NEW, MERGE, REBASE], &branches).into_iter().unzip();
             app.menu(x, y, items, true, move |app, i| {
                 let app = app.clone();
                 match positions[i].map(|i| branches[i].clone()) {
@@ -54,46 +55,53 @@ impl App {
                         app.write("Switch", move |git, _| branches::switch(git, &branch)).await;
                     }),
                     None if i == 0 => spawn(app.new_branch(None, "the current commit".into())),
-                    None => app.merge_menu(x, y),
+                    None => {
+                        let current = app.ui.get_branch_name();
+                        if i == 1 {
+                            app.other_branches(x, y, format!("Merge into {current}"), |app, branch| {
+                                spawn(app.merge(branch))
+                            });
+                        } else {
+                            app.other_branches(x, y, format!("Rebase {current} onto"), |app, branch| {
+                                spawn(app.rebase_onto(branch))
+                            });
+                        }
+                    }
                 }
             });
         });
     }
 
-    /// Shows all other branches. A click merges one into the current branch.
-    fn merge_menu(self: &Rc<Self>, x: f32, y: f32) {
+    /// Shows all other branches below a title, and runs a command for the selected one.
+    fn other_branches(self: &Rc<Self>, x: f32, y: f32, title: String, run: impl Fn(Rc<App>, Branch) + 'static) {
         let mut branches = self.log.borrow().branches.clone();
         branches.retain(|branch| !branch.current);
-        let title = format!("Merge into {}", self.ui.get_branch_name());
         let (mut items, positions): (Vec<_>, Vec<_>) = menu_items(&[&title], &branches).into_iter().unzip();
         items[0].header = true;
         self.menu(x, y, items, true, move |app, i| {
             let Some(branch) = positions[i].map(|i| branches[i].clone()) else { return };
-            let app = app.clone();
-            spawn(async move {
-                let Some(git) = app.git.borrow().clone() else { return };
-                let (root, name) = (app.root(), branch.clone());
-                let merged = background(move || branches::is_merged(&git, &name)).await;
-                if app.root() != root {
-                    return;
-                }
-                if merged {
-                    let text =
-                        format!("{} already contains all commits of {}.", app.ui.get_branch_name(), branch.label());
-                    return app.error("Nothing to merge", &text).await;
-                }
-                app.write("Merge", move |git, _| branches::merge(git, &branch)).await;
-            });
+            run(app.clone(), branch);
         });
     }
 
+    async fn merge(self: Rc<Self>, branch: Branch) {
+        let Some(git) = self.git.borrow().clone() else { return };
+        let (root, name) = (self.root(), branch.clone());
+        let merged = background(move || branches::is_merged(&git, &name)).await;
+        if self.root() != root {
+            return;
+        }
+        if merged {
+            let text = format!("{} already contains all commits of {}.", self.ui.get_branch_name(), branch.label());
+            return self.error("Nothing to merge", &text).await;
+        }
+        self.write("Merge", move |git, _| branches::merge(git, &branch)).await;
+    }
+
     async fn pull(self: Rc<Self>) {
-        let root = self.root();
         match self.run_write("Pull", pull).await {
             Some(Err(error)) if error.output == DIVERGED => {
-                if self.ask("Merge the remote branch?", DIVERGED, "Merge").await && self.root() == root {
-                    self.write("Merge", |git, _| branches::merge_upstream(git)).await;
-                }
+                self.combine("Merge or rebase?", DIVERGED, "@{upstream}".into()).await;
             }
             result => {
                 self.report("Pull", result).await;
@@ -125,7 +133,7 @@ mod tests {
             current,
         };
         let branches = [branch("dev", None, false), branch("main", None, true), branch("dev", Some("origin"), false)];
-        let items = menu_items(&[NEW, MERGE], &branches);
+        let items = menu_items(&[NEW, MERGE, REBASE], &branches);
         let rows: Vec<_> =
             items.iter().map(|(item, i)| (item.text.as_str(), item.header, item.detail.as_str(), *i)).collect();
         assert_eq!(
@@ -133,6 +141,7 @@ mod tests {
             [
                 ("New Branch...", false, "", None),
                 ("Merge into Current...", false, "", None),
+                ("Rebase Current onto...", false, "", None),
                 ("Local", true, "", None),
                 ("dev", false, "", Some(0)),
                 ("main", false, "✓", Some(1)),

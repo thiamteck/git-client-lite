@@ -30,6 +30,7 @@ export component Main inherits Window {
     in property <bool> has-checked <=> commit-tab.has-checked;
     in property <string> operation <=> commit-tab.operation;
     in property <bool> blocked <=> commit-tab.blocked;
+    in property <bool> can-continue <=> commit-tab.can-continue;
     in property <[FileRow]> files <=> files-tab.rows;
     in-out property <int> current-file <=> files-tab.current;
     in property <[FileRow]> stashes <=> stash-tab.rows;
@@ -85,6 +86,8 @@ export component Main inherits Window {
     callback commit <=> commit-tab.commit;
     callback set-amend <=> commit-tab.set-amend;
     callback abort <=> commit-tab.abort;
+    callback continue-rebase <=> commit-tab.continue-rebase;
+    callback skip-commit <=> commit-tab.skip-commit;
     callback filter-files <=> files-tab.filter;
     callback select-file <=> files-tab.select;
     callback fold-file <=> files-tab.fold;
