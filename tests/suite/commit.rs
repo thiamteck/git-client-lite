@@ -456,6 +456,9 @@ fn lists_the_messages_of_earlier_commits() {
     commit(&["-m", "one"]);
     repo.sh(&["switch", "-q", "main"]);
     repo.sh(&["reset", "-q", "--hard", "HEAD~1"]);
+    // A commit of another person arrives without a commit in this repository, as in a pull.
+    let other = repo.sh(&["commit-tree", "-p", "HEAD", "-m", "from another person", "HEAD^{tree}"]);
+    repo.sh(&["merge", "-q", "--ff-only", &other]);
     // A user can set these.
     repo.sh(&["config", "i18n.logOutputEncoding", "ISO-8859-1"]);
     repo.sh(&["config", "log.showSignature", "true"]);
