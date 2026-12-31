@@ -1,7 +1,7 @@
 //! Shows text in Scintilla, with one, two, or three panes next to each other.
 //! The editor is a native child window, so nothing that Slint draws can cover it.
 
-use crate::diff::{Mark, Side};
+use crate::diff::{Hunk, Mark, Side};
 use crate::language::{Token, language};
 use crate::merge::{Block, Take};
 use crate::win::{later, listen};
@@ -35,6 +35,10 @@ const BUTTON_STYLE: usize = 201;
 const BUTTON: u32 = 0x3574f0;
 /// The style of the date and the author next to a line.
 const BLAME_STYLE: usize = 202;
+/// The margin with the checkbox of each block, and its two symbols. The numbers of `Mark` come before them.
+const CHECK_MARGIN: usize = 2;
+const CHECKED: usize = 4;
+const UNCHECKED: usize = 5;
 
 type OnEvent = Rc<dyn Fn(EditorEvent)>;
 
@@ -66,6 +70,8 @@ pub enum EditorEvent {
     Changed,
     /// The user clicked the text next to this line: the button of a conflict block, or an annotation.
     Button(usize),
+    /// The user clicked the margin for checkboxes next to this line.
+    Check(usize),
 }
 
 /// Sends an event after the current message. Scintilla does not allow a change of the text during its own messages.
@@ -89,6 +95,10 @@ pub struct Editor {
     position: Rc<Cell<isize>>,
     /// The pane that the user clicked last.
     active: Rc<Cell<usize>>,
+    /// 1 if each pane has an empty line above its text.
+    shift: usize,
+    /// The line with the symbols of each block.
+    blocks: Vec<usize>,
 }
 
 fn send(window: HWND, message: u32, w: usize, l: isize) -> isize {
@@ -104,6 +114,25 @@ fn send_text(window: HWND, message: u32, w: usize, text: &str) -> isize {
 /// Windows stores colors as blue, green, red.
 fn color(rgb: u32) -> isize {
     ((rgb & 0xff) << 16 | rgb & 0xff00 | rgb >> 16) as isize
+}
+
+/// Draws a checkbox. Each pixel has four bytes: red, green, blue, and opacity. A character is not good enough, because
+/// the two characters come from different fonts.
+fn checkbox(size: usize, checked: bool) -> Vec<u8> {
+    let pixel = |x: usize, y: usize| {
+        let edge = x.min(y).min(size - 1 - x).min(size - 1 - y) == 0;
+        // The check has a short line down to its corner, and a long line up. The unit is the size of the box.
+        let (u, v) = ((x as f32 + 0.5) / size as f32, (y as f32 + 0.5) / size as f32);
+        let line = if u < 0.42 { 0.72 - (0.42 - u) } else { 0.72 - (u - 0.42) };
+        let check = (0.2..0.82).contains(&u) && (v - line).abs() < 0.1;
+        let (rgb, opacity) = match checked {
+            true if check => (0xffffff, 255),
+            true => (BUTTON, 255),
+            false => (BLAME, if edge { 255 } else { 0 }),
+        };
+        [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, opacity]
+    };
+    (0..size * size).flat_map(|i| pixel(i % size, i / size)).collect()
 }
 
 fn token_color(token: Token) -> isize {
@@ -155,7 +184,7 @@ impl Editor {
             prepare_pane(pane);
             listen(pane as isize, pane_listener(pane, i, position.clone(), active.clone()));
         }
-        Editor { host, panes, visible: 0, changes: vec![], position, active }
+        Editor { host, panes, visible: 0, changes: vec![], position, active, shift: 0, blocks: vec![] }
     }
 
     /// Shows one to three texts, and scrolls to the first change.
@@ -167,6 +196,8 @@ impl Editor {
         for (pane, window) in panes.iter().zip(self.panes) {
             fill_pane(window, path, pane, shift);
         }
+        self.shift = shift;
+        self.set_blocks(&[], &[]);
         self.changes = self.find_changes(panes.iter().map(|pane| pane.side), shift);
         for (i, window) in self.panes.into_iter().enumerate() {
             // SAFETY: `window` is a live child window.
@@ -289,6 +320,39 @@ impl Editor {
         fits
     }
 
+    /// Shows a checkbox for each block in the right pane. An empty list removes them.
+    pub fn set_blocks(&mut self, hunks: &[Hunk], checks: &[bool]) {
+        for pane in self.panes {
+            for symbol in [CHECKED, UNCHECKED] {
+                send(pane, SCI_MARKERDELETEALL, symbol, 0);
+            }
+            send(pane, SCI_SETMARGINWIDTHN, CHECK_MARGIN, 0);
+        }
+        // A deleted block has no line here, so it uses the line above it. This is the empty line for a block at the top.
+        self.blocks = hunks.iter().map(|hunk| hunk.new_start + self.shift - 1).collect();
+        if self.blocks.is_empty() || self.visible == 0 {
+            return;
+        }
+        let pane = self.panes[self.visible - 1];
+        // The size of the text depends on the monitor, so draw the symbols again each time.
+        let size = send(pane, SCI_TEXTHEIGHT, 0, 0) as usize * 7 / 10;
+        send(pane, SCI_RGBAIMAGESETWIDTH, size, 0);
+        send(pane, SCI_RGBAIMAGESETHEIGHT, size, 0);
+        for (symbol, checked) in [(CHECKED, true), (UNCHECKED, false)] {
+            send(pane, SCI_MARKERDEFINERGBAIMAGE, symbol, checkbox(size, checked).as_ptr() as isize);
+        }
+        for (line, checked) in self.blocks.iter().zip(checks) {
+            send(pane, SCI_MARKERADD, *line, if *checked { CHECKED } else { UNCHECKED } as isize);
+        }
+        let width = send_text(pane, SCI_TEXTWIDTH, STYLE_DEFAULT as usize, "999");
+        send(pane, SCI_SETMARGINWIDTHN, CHECK_MARGIN, width);
+    }
+
+    /// Returns the block that has its symbols at this line.
+    pub fn block_at(&self, line: usize) -> Option<usize> {
+        self.blocks.iter().position(|block| *block == line)
+    }
+
     /// Returns the screen lines where a block of colored lines starts, on any side.
     /// With open conflicts, it returns only those.
     fn find_changes<'a>(&self, sides: impl Iterator<Item = &'a Side> + Clone, shift: usize) -> Vec<isize> {
@@ -365,6 +429,11 @@ fn prepare_pane(pane: HWND) {
     send(pane, SCI_SETMARGINTYPEN, 1, SC_MARGIN_TEXT as isize);
     send(pane, SCI_SETMARGINSENSITIVEN, 1, 1);
     send(pane, SCI_SETMARGINCURSORN, 1, SC_CURSORARROW as isize);
+    send(pane, SCI_SETMARGINTYPEN, CHECK_MARGIN, SC_MARGIN_SYMBOL as isize);
+    send(pane, SCI_SETMARGINMASKN, CHECK_MARGIN, 1 << CHECKED | 1 << UNCHECKED);
+    send(pane, SCI_SETMARGINSENSITIVEN, CHECK_MARGIN, 1);
+    send(pane, SCI_SETMARGINCURSORN, CHECK_MARGIN, SC_CURSORARROW as isize);
+    send(pane, SCI_SETMARGINBACKN, CHECK_MARGIN, color(BACKGROUND));
     // The app does not need events for its own changes.
     send(pane, SCI_SETMODEVENTMASK, 0, 0);
     send(pane, SCI_SETMARGINLEFT, 0, 6);
@@ -502,28 +571,42 @@ fn pane_listener(
     })
 }
 
-/// The start of each notification that Scintilla sends.
+/// The start of each notification that Scintilla sends, up to the last field that the app reads.
 #[repr(C)]
 struct Notification {
     from: HWND,
     id: usize,
     code: u32,
     position: isize,
+    _character: [i32; 3],
+    _text: *const c_void,
+    _change: [isize; 2],
+    _message: i32,
+    _macro: [usize; 2],
+    _line: isize,
+    _fold: [i32; 2],
+    margin: i32,
 }
 
 /// Keeps all panes at the same scroll position.
 unsafe extern "system" fn host_proc(host: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    // SAFETY: Windows passes valid parameters. `WM_NOTIFY` always has a pointer to this header.
+    // SAFETY: Windows passes valid parameters. `WM_NOTIFY` always has a pointer to this structure.
     unsafe {
         if message != WM_NOTIFY {
             return DefWindowProcW(host, message, w, l);
         }
+        // Only Scintilla sends this message here, so the pointer has the complete structure.
         let notification = &*(l as *const Notification);
         match notification.code {
             SCN_MODIFIED => emit(EditorEvent::Changed),
             SCN_MARGINCLICK => {
                 let line = send(notification.from, SCI_LINEFROMPOSITION, notification.position as usize, 0);
-                emit(EditorEvent::Button(line as usize));
+                let line = line as usize;
+                emit(if notification.margin == CHECK_MARGIN as i32 {
+                    EditorEvent::Check(line)
+                } else {
+                    EditorEvent::Button(line)
+                });
             }
             _ => {}
         }

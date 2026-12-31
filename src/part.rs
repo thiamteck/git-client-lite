@@ -8,9 +8,7 @@ use std::fs;
 
 /// Tells if the user can select single blocks. UTF-16 text has NUL bytes, and Git counts its lines in a different way.
 pub fn has_parts(kind: &Kind, blocks: &[Block]) -> bool {
-    matches!(kind, Kind::Modified | Kind::Renamed { .. })
-        && !blocks.is_empty()
-        && blocks.iter().all(|block| !block.lines.contains(&0))
+    kind.has_both_sides() && !blocks.is_empty() && blocks.iter().all(|block| !block.lines.contains(&0))
 }
 
 /// Applies a patch from `patch`. The settings of the user cannot stop or change it.

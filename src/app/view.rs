@@ -6,6 +6,7 @@ use crate::blame;
 use crate::diff::{FileDiff, commit_diff, file_at, worktree_diff, worktree_file};
 use crate::git::GitError;
 use crate::log::Change;
+use crate::part::has_parts;
 use crate::status::Kind;
 use crate::text::Content;
 use std::rc::Rc;
@@ -58,6 +59,7 @@ impl App {
                 if self.can_solve() && entry.as_ref().is_some_and(|entry| entry.kind == Kind::Conflicted) {
                     self.ui.set_view_has_diff(false);
                     self.ui.set_can_annotate(false);
+                    *self.shown_blocks.borrow_mut() = None;
                     return spawn(app.load_merge(path));
                 }
                 let entry = entry.filter(|entry| entry.kind != Kind::Unversioned);
@@ -66,6 +68,9 @@ impl App {
                     Some(Kind::Renamed { from }) => format!("{from} → {path}"),
                     _ => path.clone(),
                 };
+                // An open operation commits complete files.
+                let kind = entry.as_ref().map(|entry| entry.kind.clone());
+                let kind = kind.filter(|_| !self.commit.borrow().status.is_open());
                 spawn(async move {
                     let file = path.clone();
                     let loaded = app.read(Slot::View, move |git| match entry.filter(|_| !as_file) {
@@ -73,7 +78,7 @@ impl App {
                         None => Ok(Loaded::File(worktree_file(git, &file))),
                     });
                     let loaded = loaded.await;
-                    app.show_loaded(&title, &path, loaded).await;
+                    app.show_loaded(&title, &path, kind, loaded).await;
                 });
             }
             View::Commit { hash, parent, change } => {
@@ -92,20 +97,38 @@ impl App {
                         commit_diff(git, parent.as_deref(), &hash, &change.old_path, &change.path).map(Loaded::Diff)
                     });
                     let loaded = loaded.await;
-                    app.show_loaded(&title, &path, loaded).await;
+                    app.show_loaded(&title, &path, None, loaded).await;
                 });
             }
         }
     }
 
-    async fn show_loaded(self: Rc<Self>, title: &str, path: &str, loaded: Option<Result<Loaded, GitError>>) {
+    /// With a kind of change, the user can choose blocks of the diff.
+    async fn show_loaded(
+        self: Rc<Self>,
+        title: &str,
+        path: &str,
+        kind: Option<Kind>,
+        loaded: Option<Result<Loaded, GitError>>,
+    ) {
         let one_text = matches!(loaded, Some(Ok(Loaded::File(Content::Text(_)))));
         match loaded {
-            Some(Ok(Loaded::Diff(diff))) => self.show_diff(title, path, &diff),
-            Some(Ok(Loaded::File(content))) => self.show_file(title, path, &content),
+            Some(Ok(Loaded::Diff(diff))) => {
+                self.show_diff(title, path, &diff);
+                let chosen = kind.is_some_and(|kind| has_parts(&kind, &diff.blocks));
+                if chosen {
+                    self.commit.borrow_mut().carry(path, &diff.blocks);
+                }
+                *self.shown_blocks.borrow_mut() = chosen.then(|| (path.into(), diff.blocks));
+            }
+            Some(Ok(Loaded::File(content))) => {
+                self.show_file(title, path, &content);
+                *self.shown_blocks.borrow_mut() = None;
+            }
             Some(Err(error)) => self.clear_view(&error.to_string()),
             None => return,
         }
+        self.update_commit_rows();
         self.ui.set_can_annotate(one_text && self.blame_source().is_some());
         self.load_blame().await;
     }

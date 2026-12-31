@@ -19,6 +19,13 @@ pub struct Entry {
     pub on_disk: bool,
 }
 
+impl Kind {
+    /// Tells if the file is in the last commit and on disk, so that it has changed blocks.
+    pub fn has_both_sides(&self) -> bool {
+        matches!(self, Kind::Modified | Kind::Renamed { .. })
+    }
+}
+
 impl Entry {
     /// Returns the path in the last commit.
     pub fn committed_path(&self) -> &str {

@@ -4,9 +4,11 @@ use super::view::View;
 use super::{App, Check, CommitRow, MenuItem, Slot, item, spawn};
 use crate::branches;
 use crate::commit;
+use crate::diff::Block;
 use crate::files;
 use crate::git::GitError;
 use crate::merge::Take;
+use crate::part::Choice;
 use crate::pick;
 use crate::status::{self, Entry, Kind, Operation, Status};
 use std::collections::{HashMap, HashSet};
@@ -65,28 +67,36 @@ fn in_group(key: &str, entry: &Entry) -> bool {
     format!("{}/{}", group_of(entry), entry.path).strip_prefix(key).is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// Builds the visible rows. `closed` has the keys of the closed groups and folders.
+/// Builds the visible rows. `parts` has the files with some checked blocks, and `closed` has the keys of the closed
+/// groups and folders.
 pub fn commit_rows(
     status: &Status,
     checks: &HashMap<String, bool>,
+    parts: &HashMap<String, Choice>,
     closed: &HashSet<String>,
     tree: bool,
 ) -> Vec<CommitRow> {
-    let checked = |entry: &Entry| checks.get(&status::key(entry)) == Some(&true);
+    let check = |entry: &Entry| match status::key(entry) {
+        key if checks.get(&key) != Some(&true) => Check::Off,
+        key if parts.contains_key(&key) => Check::Mixed,
+        _ => Check::On,
+    };
     let mut rows = vec![];
     for name in [CONFLICTS, CHANGES, UNVERSIONED] {
         let entries: Vec<&Entry> = status.entries.iter().filter(|entry| group_of(entry) == name).collect();
         if entries.is_empty() {
             continue;
         }
-        // The number of checked files and of all files, for each folder. The empty path is the group.
-        let mut counts: HashMap<&str, (usize, usize)> = HashMap::new();
+        // The number of files that are not off, of files that are on, and of all files, for each folder.
+        // The empty path is the group.
+        let mut counts: HashMap<&str, [usize; 3]> = HashMap::new();
         for entry in &entries {
             let folders = entry.path.match_indices('/').map(|(end, _)| &entry.path[..end]);
             for folder in folders.chain([""]) {
                 let count = counts.entry(folder).or_default();
-                count.0 += checked(entry) as usize;
-                count.1 += 1;
+                count[0] += (check(entry) != Check::Off) as usize;
+                count[1] += (check(entry) == Check::On) as usize;
+                count[2] += 1;
             }
         }
         let group = |key: String, name: &str, path: &str, depth: usize, open: bool| CommitRow {
@@ -96,11 +106,11 @@ pub fn commit_rows(
             folder: "".into(),
             kind: 0,
             check: match counts[path] {
-                (0, _) => Check::Off,
-                (checked, all) if checked == all => Check::On,
+                [0, ..] => Check::Off,
+                [_, on, all] if on == all => Check::On,
                 _ => Check::Mixed,
             },
-            count: counts[path].1 as i32,
+            count: counts[path][2] as i32,
             open,
             depth: depth as i32,
         };
@@ -123,7 +133,7 @@ pub fn commit_rows(
                 name: row.name.into(),
                 folder: if tree { "".into() } else { folder_of(&row.path).into() },
                 kind: color(&entry.kind),
-                check: if checked(entry) { Check::On } else { Check::Off },
+                check: check(entry),
                 count: 0,
                 open: false,
                 depth: row.depth as i32 + 1,
@@ -139,6 +149,8 @@ pub struct CommitTab {
     pub status: Status,
     /// The choices of the user. A merge does not change them.
     checks: HashMap<String, bool>,
+    /// The files of which only some blocks are checked. Their value in `checks` is true.
+    parts: HashMap<String, Choice>,
     closed: HashSet<String>,
     rows: Vec<CommitRow>,
     /// The message that the user typed before Amend replaced it.
@@ -157,6 +169,83 @@ impl CommitTab {
         }
         let entries = status.entries.iter();
         entries.map(|entry| (status::key(entry), is_in_operation(status, entry))).collect()
+    }
+
+    /// The choices of blocks that count now. An open operation commits complete files.
+    fn active_parts(&self) -> HashMap<String, Choice> {
+        if self.status.is_open() { HashMap::new() } else { self.parts.clone() }
+    }
+
+    fn new_rows(&self, tree: bool) -> Vec<CommitRow> {
+        commit_rows(&self.status, &self.active_checks(), &self.active_parts(), &self.closed, tree)
+    }
+
+    /// Takes a new status, and returns the old one.
+    fn set_status(&mut self, status: Status) -> Status {
+        self.checks = status::checks(&self.checks, &status.entries);
+        let has_blocks =
+            |path: &str| status.entries.iter().any(|entry| entry.path == path && entry.kind.has_both_sides());
+        for path in self.parts.extract_if(|path, _| !has_blocks(path)).map(|(path, _)| path) {
+            // The user did not check the complete file.
+            self.checks.entry(path).and_modify(|checked| *checked = false);
+        }
+        std::mem::replace(&mut self.status, status)
+    }
+
+    /// Returns the files with a choice of blocks.
+    pub fn part_paths(&self) -> Vec<String> {
+        self.parts.keys().cloned().collect()
+    }
+
+    /// Returns the check of each block of a file.
+    pub fn block_checks(&self, path: &str, blocks: &[Block]) -> Vec<bool> {
+        match self.parts.get(path) {
+            Some(choice) => choice.carry(blocks).checks(),
+            None => vec![self.checks.get(path) == Some(&true); blocks.len()],
+        }
+    }
+
+    /// Changes the check of one block.
+    pub fn choose(&mut self, path: &str, blocks: &[Block], i: usize) {
+        let mut choice = Choice::new(blocks, false);
+        for (block, checked) in self.block_checks(path, blocks).into_iter().enumerate() {
+            if checked != (block == i) {
+                choice.flip(block);
+            }
+        }
+        self.keep(path, choice);
+    }
+
+    /// Updates a choice after a change of the file.
+    pub fn carry(&mut self, path: &str, blocks: &[Block]) {
+        if let Some(choice) = self.parts.remove(path) {
+            self.keep(path, choice.carry(blocks));
+        }
+    }
+
+    fn keep(&mut self, path: &str, choice: Choice) {
+        self.checks.insert(path.into(), choice.state() != Some(false));
+        self.parts.remove(path);
+        if choice.state().is_none() {
+            self.parts.insert(path.into(), choice);
+        }
+    }
+
+    fn toggle(&mut self, row: usize) {
+        if has_fixed_files(&self.status) {
+            return;
+        }
+        let Some(row) = self.rows.get(row) else { return };
+        let on = row.check != Check::On;
+        let entries = self.status.entries.iter();
+        let keys: Vec<String> = match row.group {
+            true => entries.filter(|entry| in_group(&row.key, entry)).map(status::key).collect(),
+            false => vec![row.key.to_string()],
+        };
+        for key in keys {
+            self.parts.remove(&key);
+            self.checks.insert(key, on);
+        }
     }
 
     fn entry(&self, row: usize) -> Option<&Entry> {
@@ -231,7 +320,10 @@ impl App {
     pub fn connect_commit_tab(self: &Rc<Self>) {
         let ui = &self.ui;
         let app = self.clone();
-        ui.on_toggle(move |row| app.toggle(row as usize));
+        ui.on_toggle(move |row| {
+            app.commit.borrow_mut().toggle(row as usize);
+            app.update_commit_rows();
+        });
         let app = self.clone();
         ui.on_fold(move |row| {
             {
@@ -259,8 +351,8 @@ impl App {
         ui.on_abort(self.handler(|app| spawn(app.clone().abort())));
     }
 
-    /// Takes a new status from a refresh.
-    pub fn update_commit_tab(self: &Rc<Self>, status: Status) {
+    /// Takes a new status from a refresh, and the blocks of the files with a choice of blocks.
+    pub fn update_commit_tab(self: &Rc<Self>, status: Status, blocks: Vec<(String, Vec<Block>)>) {
         let (banner, blocked) = banner(&status);
         let (merge, fixed) = (status.operation == Operation::Merge, has_fixed_files(&status));
         let conflicts = status.entries.iter().filter(|entry| entry.kind == Kind::Conflicted);
@@ -274,8 +366,9 @@ impl App {
         ui.set_amend_enabled(status.has_commits && status.operation == Operation::None);
         let was_fixed = {
             let mut tab = self.commit.borrow_mut();
-            tab.checks = status::checks(&tab.checks, &status.entries);
-            has_fixed_files(&std::mem::replace(&mut tab.status, status))
+            let old = tab.set_status(status);
+            blocks.iter().for_each(|(path, blocks)| tab.carry(path, blocks));
+            has_fixed_files(&old)
         };
         if fixed && !was_fixed {
             if ui.get_amend() {
@@ -321,8 +414,9 @@ impl App {
     }
 
     pub fn update_commit_rows(&self) {
+        self.show_blocks();
         let mut tab = self.commit.borrow_mut();
-        let rows = commit_rows(&tab.status, &tab.active_checks(), &tab.closed, self.ui.get_folder_tree());
+        let rows = tab.new_rows(self.ui.get_folder_tree());
         self.ui.set_has_checked(tab.has_content());
         if rows == tab.rows {
             return;
@@ -336,23 +430,22 @@ impl App {
         tab.rows = rows;
     }
 
-    fn toggle(&self, row: usize) {
-        {
-            let mut tab = self.commit.borrow_mut();
-            if has_fixed_files(&tab.status) {
-                return;
-            }
-            let Some(row) = tab.rows.get(row).cloned() else { return };
-            let on = row.check != Check::On;
-            if row.group {
-                let entries = tab.status.entries.iter();
-                let keys: Vec<String> = entries.filter(|entry| in_group(&row.key, entry)).map(status::key).collect();
-                tab.checks.extend(keys.into_iter().map(|key| (key, on)));
-            } else {
-                tab.checks.insert(row.key.to_string(), on);
-            }
+    /// Changes the check of a block in the view.
+    pub fn choose_block(&self, i: usize) {
+        if let Some((path, blocks)) = &*self.shown_blocks.borrow() {
+            self.commit.borrow_mut().choose(path, blocks, i);
         }
         self.update_commit_rows();
+    }
+
+    /// Shows the check of each block, if the user can choose blocks in the view.
+    pub fn show_blocks(&self) {
+        let shown = self.shown_blocks.borrow();
+        let (path, blocks) = shown.as_ref().map_or(("", &[][..]), |(path, blocks)| (path, blocks));
+        let hunks: Vec<_> = blocks.iter().map(|block| block.hunk).collect();
+        if let Some(editor) = &mut *self.editor.borrow_mut() {
+            editor.set_blocks(&hunks, &self.commit.borrow().block_checks(path, blocks));
+        }
     }
 
     fn set_amend(self: &Rc<Self>, on: bool) {
@@ -386,9 +479,9 @@ impl App {
     }
 
     async fn commit(self: Rc<Self>, push: bool) {
-        let (entries, operation) = {
+        let (entries, parts, operation) = {
             let tab = self.commit.borrow();
-            (tab.checked(), tab.status.operation)
+            (tab.checked(), tab.active_parts(), tab.status.operation)
         };
         let (message, amend) = (self.ui.get_message().to_string(), self.ui.get_amend());
         let root = self.root();
@@ -411,7 +504,7 @@ impl App {
                     let paths: Vec<_> = entries.iter().map(|entry| entry.path.as_str()).collect();
                     commit::commit_operation(git, &paths, &message)
                 }
-                _ => commit::commit(git, &entries, &HashMap::new(), &message, amend),
+                _ => commit::commit(git, &entries, &parts, &message, amend),
             }
         };
         if !self.write("Commit", job).await {
@@ -486,6 +579,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diff::Hunk;
 
     fn entry(path: &str, kind: Kind) -> Entry {
         Entry { path: path.into(), kind, on_disk: true }
@@ -494,13 +588,13 @@ mod tests {
     fn rows(entries: Vec<Entry>, off: &[&str], closed: &[&str]) -> Vec<CommitRow> {
         let checks = entries.iter().map(|e| (status::key(e), !off.contains(&e.path.as_str()))).collect();
         let status = Status { entries, ..Status::default() };
-        commit_rows(&status, &checks, &closed.iter().map(|name| name.to_string()).collect(), false)
+        commit_rows(&status, &checks, &HashMap::new(), &closed.iter().map(|name| name.to_string()).collect(), false)
     }
 
     fn tree(entries: Vec<Entry>, off: &[&str], closed: &[&str]) -> Vec<CommitRow> {
         let checks = entries.iter().map(|e| (status::key(e), !off.contains(&e.path.as_str()))).collect();
         let status = Status { entries, ..Status::default() };
-        commit_rows(&status, &checks, &closed.iter().map(|name| name.to_string()).collect(), true)
+        commit_rows(&status, &checks, &HashMap::new(), &closed.iter().map(|name| name.to_string()).collect(), true)
     }
 
     fn names(rows: &[CommitRow]) -> Vec<&str> {
@@ -524,6 +618,95 @@ mod tests {
         assert_eq!([mixed[1].check, mixed[2].check], [Check::On, Check::Off]);
         assert_eq!(rows(entries.clone(), &[], &[])[0].check, Check::On);
         assert_eq!(rows(entries, &["a", "b", "c"], &[])[0].check, Check::Off);
+    }
+
+    /// Two changed files, and the blocks of the first one.
+    fn tab_with_blocks() -> (CommitTab, Vec<Block>) {
+        let mut tab = CommitTab::default();
+        tab.status.entries = vec![entry("src/a", Kind::Modified), entry("src/b", Kind::Modified)];
+        tab.checks = status::checks(&tab.checks, &tab.status.entries);
+        tab.rows = tab.new_rows(true);
+        (tab, blocks(&["one", "two"]))
+    }
+
+    fn blocks(texts: &[&str]) -> Vec<Block> {
+        let hunk = Hunk { old_start: 1, old_lines: 0, new_start: 2, new_lines: 1 };
+        texts.iter().map(|text| Block { hunk, lines: text.as_bytes().to_vec() }).collect()
+    }
+
+    fn check_of(tab: &CommitTab, name: &str) -> Check {
+        tab.new_rows(true).iter().find(|row| row.name == name).unwrap().check
+    }
+
+    #[test]
+    fn a_file_with_some_blocks_has_a_dash() {
+        let (mut tab, blocks) = tab_with_blocks();
+        tab.choose("src/a", &blocks, 0);
+        assert_eq!(tab.block_checks("src/a", &blocks), [false, true]);
+        assert_eq!([CHANGES, "src", "a", "b"].map(|name| check_of(&tab, name)), {
+            [Check::Mixed, Check::Mixed, Check::Mixed, Check::On]
+        });
+        assert_eq!(tab.new_rows(true)[0].count, 2);
+        assert_eq!(tab.checked().len(), 2);
+        // The other block completes the file again.
+        tab.choose("src/a", &blocks, 0);
+        assert_eq!((check_of(&tab, "a"), check_of(&tab, CHANGES)), (Check::On, Check::On));
+        assert!(tab.parts.is_empty());
+    }
+
+    #[test]
+    fn a_click_on_a_dash_checks_all_blocks() {
+        // A click on the file, and a click on its group.
+        for row in [2, 0] {
+            let (mut tab, blocks) = tab_with_blocks();
+            tab.choose("src/a", &blocks, 1);
+            for (check, all) in [(Check::On, true), (Check::Off, false)] {
+                tab.rows = tab.new_rows(true);
+                tab.toggle(row);
+                assert_eq!((check_of(&tab, "a"), tab.block_checks("src/a", &blocks)), (check, vec![all; 2]));
+            }
+        }
+    }
+
+    #[test]
+    fn a_choice_without_a_checked_block_clears_the_file() {
+        let (mut tab, blocks) = tab_with_blocks();
+        tab.choose("src/a", &blocks, 0);
+        tab.choose("src/a", &blocks, 1);
+        assert_eq!((check_of(&tab, "a"), tab.parts.len()), (Check::Off, 0));
+        // From a file without a check, one click checks one block.
+        tab.choose("src/a", &blocks, 1);
+        assert_eq!((check_of(&tab, "a"), tab.block_checks("src/a", &blocks)), (Check::Mixed, vec![false, true]));
+    }
+
+    #[test]
+    fn a_refresh_keeps_the_choice_only_for_blocks_that_are_left() {
+        let (mut tab, old) = tab_with_blocks();
+        tab.choose("src/a", &old, 0);
+        let now = blocks(&["new", "two", "one"]);
+        tab.carry("src/a", &now);
+        assert_eq!(tab.block_checks("src/a", &now), [false, true, false]);
+        tab.carry("src/a", &blocks(&["new", "one"]));
+        assert_eq!((check_of(&tab, "a"), tab.parts.len()), (Check::Off, 0));
+
+        // Another program deletes the file. The commit must not contain more than the user saw.
+        tab.choose("src/a", &old, 0);
+        let mut status = tab.status.clone();
+        status.entries[0].kind = Kind::Deleted;
+        tab.set_status(status);
+        assert_eq!((check_of(&tab, "a"), tab.parts.len()), (Check::Off, 0));
+    }
+
+    #[test]
+    fn an_open_operation_does_not_use_the_choice_of_blocks() {
+        let (mut tab, blocks) = tab_with_blocks();
+        tab.choose("src/a", &blocks, 0);
+        for operation in [Operation::Merge, Operation::Rebase] {
+            tab.status.operation = operation;
+            assert_eq!(check_of(&tab, "a"), Check::On);
+        }
+        tab.status.operation = Operation::None;
+        assert_eq!(check_of(&tab, "a"), Check::Mixed);
     }
 
     #[test]

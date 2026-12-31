@@ -10,7 +10,7 @@ mod stash_tab;
 mod view;
 
 use crate::blame;
-use crate::diff::{FileDiff, Side};
+use crate::diff::{Block, FileDiff, Side, worktree_blocks};
 use crate::editor::{Editor, EditorEvent, EditorKey, Pane};
 use crate::git::{CANCELED, Cancel, Git, GitError, OpenError};
 use crate::state::{self, State};
@@ -132,6 +132,8 @@ pub struct App {
     /// A hash of what the editor shows, so that a refresh without a change does not scroll.
     shown: Cell<u64>,
     view: RefCell<Option<View>>,
+    /// The path and the blocks of the diff in the editor, if the user can choose blocks.
+    shown_blocks: RefCell<Option<(String, Vec<Block>)>>,
     commit: RefCell<CommitTab>,
     /// The typed commit message of each repository that was open before.
     drafts: RefCell<HashMap<PathBuf, String>>,
@@ -191,6 +193,7 @@ impl App {
             menu: RefCell::default(),
             shown: Cell::default(),
             view: RefCell::default(),
+            shown_blocks: RefCell::default(),
             commit: RefCell::default(),
             drafts: RefCell::default(),
             files: RefCell::default(),
@@ -291,6 +294,12 @@ impl App {
         match event {
             EditorEvent::Key(key) => self.editor_key(key),
             EditorEvent::Changed => self.result_changed(),
+            EditorEvent::Check(line) => {
+                let block = self.editor.borrow().as_ref().and_then(|editor| editor.block_at(line));
+                if let Some(block) = block {
+                    self.choose_block(block);
+                }
+            }
             EditorEvent::Button(line) if self.merging.borrow().is_some() => self.block_button(line),
             EditorEvent::Button(line) => {
                 let commit = self.blame.borrow().get(line).and_then(|line| line.commit.clone());
@@ -491,12 +500,21 @@ impl App {
         spawn(self.clone().refresh_stashes());
         let app = self.clone();
         spawn(async move {
-            match app.read(Slot::Status, status::load).await {
-                Some(Ok(status)) => {
+            let parts = app.commit.borrow().part_paths();
+            let load = move |git: &Git| {
+                let status = status::load(git)?;
+                let entries =
+                    status.entries.iter().filter(|entry| parts.contains(&entry.path) && entry.kind.has_both_sides());
+                let blocks = entries.map(|entry| Ok((entry.path.clone(), worktree_blocks(git, entry)?)));
+                let blocks = blocks.collect::<Result<Vec<_>, _>>()?;
+                Ok::<_, GitError>((status, blocks))
+            };
+            match app.read(Slot::Status, load).await {
+                Some(Ok((status, blocks))) => {
                     app.ui.set_branch_name(status.head.as_str().into());
                     app.ui.set_ahead(status.ahead as i32);
                     app.ui.set_behind(status.behind as i32);
-                    app.update_commit_tab(status);
+                    app.update_commit_tab(status, blocks);
                     app.update_file_rows();
                     // A file in a commit cannot change.
                     if !matches!(*app.view.borrow(), Some(View::Commit { .. })) {
@@ -516,6 +534,7 @@ impl App {
         }
         self.shown.set(0);
         self.blame.borrow_mut().clear();
+        *self.shown_blocks.borrow_mut() = None;
         self.ui.set_can_annotate(false);
         self.leave_merge();
         self.ui.set_view_title("".into());
