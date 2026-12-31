@@ -109,7 +109,7 @@ fn commit_with_temporary_index(
                 let line = format!("{old}\t{}\0", entry.path).into_bytes();
                 temporary.run_input(&["update-index", "-z", "--index-info"], line)?;
             }
-            part::apply(&temporary, &["--cached"], patch)?;
+            part::apply(&temporary, &[], &["--cached"], patch)?;
         }
         temporary.run(&args)
     })();

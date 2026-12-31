@@ -1,9 +1,10 @@
 //! A part of a changed file: the blocks that the user selects for a commit, or takes back.
 
-use crate::diff::Block;
+use crate::diff::{Block, worktree_blocks};
 use crate::git::{Git, GitError};
-use crate::status::Kind;
+use crate::status::{Entry, Kind};
 use std::collections::HashMap;
+use std::fs;
 
 /// Tells if the user can select single blocks. UTF-16 text has NUL bytes, and Git counts its lines in a different way.
 pub fn has_parts(kind: &Kind, blocks: &[Block]) -> bool {
@@ -13,9 +14,9 @@ pub fn has_parts(kind: &Kind, blocks: &[Block]) -> bool {
 }
 
 /// Applies a patch from `patch`. The settings of the user cannot stop or change it.
-pub fn apply(git: &Git, options: &[&str], patch: Vec<u8>) -> Result<(), GitError> {
+pub fn apply(git: &Git, config: &[&str], options: &[&str], patch: Vec<u8>) -> Result<(), GitError> {
     let fixed = ["--unidiff-zero", "--whitespace=nowarn", "--no-ignore-whitespace", "-"];
-    git.run_input(&[&["apply"], options, &fixed].concat(), patch).map(drop)
+    git.run_input(&[config, &["apply"], options, &fixed].concat(), patch).map(drop)
 }
 
 /// Builds a patch of the chosen blocks, for the committed file. A patch for `--reverse` fits the file on disk.
@@ -41,6 +42,41 @@ pub fn patch(path: &str, blocks: &[Block], chosen: &[usize], reverse: bool) -> V
         patch.extend(&block.lines);
     }
     patch
+}
+
+/// Takes back one block in the file on disk. All other lines keep their bytes.
+pub fn revert(git: &Git, entry: &Entry, block: &Block) -> Result<(), GitError> {
+    let error = |output: &str| GitError { command: "git apply --reverse".into(), output: output.into() };
+    let io_error = |e: std::io::Error| error(&e.to_string());
+    let file = git.root().join(&entry.path);
+    let old = fs::read(&file).map_err(io_error)?;
+    // Git does not refuse a block at the wrong line, so compare the block with the file on disk first.
+    let blocks = worktree_blocks(git, entry)?;
+    let position = blocks.iter().position(|other| other == block);
+    let position = position.ok_or_else(|| error("The file changed. Look at the block again."))?;
+
+    let mut config = vec!["-c", "core.safecrlf=false"];
+    if !old.windows(2).any(|pair| pair == b"\r\n") {
+        // With `core.autocrlf=true`, Git writes Windows line ends into the complete file.
+        config.extend(["-c", "core.autocrlf=input"]);
+    }
+    apply(git, &config, &["--reverse"], patch(&entry.path, &blocks, &[position], true))?;
+
+    let hunk = block.hunk;
+    // For an empty range, Git gives the line before it.
+    let above = hunk.new_start - (hunk.new_lines > 0) as usize;
+    let length = |lines: usize| old.split_inclusive(|byte| *byte == b'\n').take(lines).map(<[u8]>::len).sum();
+    let (start, end): (usize, usize) = (length(above), length(above + hunk.new_lines));
+    let new = fs::read(&file).map_err(io_error)?;
+    if new.get(..start) != Some(&old[..start]) || !new[start..].ends_with(&old[end..]) {
+        fs::write(&file, &old).map_err(io_error)?;
+        return Err(error("Git changes the line ends of other lines in this file. Revert the block in an editor."));
+    }
+    // A staged version keeps the file in the list, also without a change on disk.
+    if blocks.len() == 1 && entry.kind == Kind::Modified {
+        git.run_paths(&["reset", "--quiet"], &[&entry.path])?;
+    }
+    Ok(())
 }
 
 /// The blocks of a file with their checks, in the order of the file.

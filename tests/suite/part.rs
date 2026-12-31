@@ -150,3 +150,79 @@ fn a_choice_knows_if_it_is_mixed() {
     assert_eq!(choice.state(), Some(false));
     assert_eq!(Choice::new(&[], true).state(), Some(false));
 }
+
+fn revert_block(repo: &TestRepo, path: &str, i: usize) -> Result<(), String> {
+    let entry = entry(repo, path);
+    let block = worktree_blocks(&repo.git, &entry).unwrap().remove(i);
+    revert(&repo.git, &entry, &block).map_err(|error| error.output)
+}
+
+#[test]
+fn reverts_only_one_block() {
+    let repo = changed("f", OLD, NEW);
+    revert_block(&repo, "f", 1).unwrap();
+    assert_eq!(words(&repo.read("f")), "1 2 A B C 3 4 5 6 7 8 NEW 9 10 11 12");
+    assert_eq!(repo.sh(&["diff", "--cached"]), "");
+}
+
+#[test]
+fn a_moved_block_is_not_reverted() {
+    let repo = changed("f", OLD, NEW);
+    let (entry, block) = (entry(&repo, "f"), blocks(&repo, "f").remove(1));
+    let moved = format!("top\ntop\n{NEW}");
+    repo.write("f", &moved);
+    let error = revert(&repo.git, &entry, &block).unwrap_err();
+    assert_eq!(error.output, "The file changed. Look at the block again.");
+    assert_eq!(repo.read("f"), moved);
+}
+
+#[test]
+fn a_revert_keeps_the_line_ends() {
+    let windows = |text: &str| text.replace('\n', "\r\n");
+    for (auto, committed, disk, expected) in [
+        ("true", "1\n2\n3\n".into(), "1\nX\n3\n".into(), "1\n2\n3\n".to_string()),
+        ("true", "1\n2\n3\n".into(), windows("1\nX\n3\n"), windows("1\n2\n3\n")),
+        ("false", windows("1\n2\n3\n"), windows("1\nX\n3\n"), windows("1\n2\n3\n")),
+        ("false", "1\r\n2\n3\n".into(), "1\r\nX\n3\n".into(), "1\r\n2\n3\n".into()),
+        // The last line has no line end, before or after the change.
+        ("true", "1\n2".to_string(), "1\nX\n".to_string(), "1\n2".into()),
+        ("false", "1\n2\n".into(), "1\nX".into(), "1\n2\n".into()),
+    ] {
+        let repo = changed("f", &committed, &disk);
+        repo.sh(&["config", "core.autocrlf", auto]);
+        repo.sh(&["config", "core.safecrlf", "true"]);
+        revert_block(&repo, "f", 0).unwrap();
+        assert_eq!(repo.read("f"), expected, "{auto} {disk:?}");
+    }
+}
+
+#[test]
+fn a_revert_does_not_change_mixed_line_ends() {
+    let mixed = "1\r\nX\n3\r\n4\n";
+    let repo = changed("f", "1\n2\n3\n4\n", mixed);
+    repo.sh(&["config", "core.autocrlf", "true"]);
+    let error = revert_block(&repo, "f", 0).unwrap_err();
+    assert_eq!(error, "Git changes the line ends of other lines in this file. Revert the block in an editor.");
+    assert_eq!(repo.read("f"), mixed);
+}
+
+#[test]
+fn the_last_block_removes_the_file_from_the_list() {
+    let repo = changed("f", OLD, NEW);
+    repo.sh(&["add", "f"]);
+    for left in (0..3).rev() {
+        revert_block(&repo, "f", 0).unwrap();
+        assert_eq!(status::load(&repo.git).unwrap().entries.len(), (left > 0) as usize);
+    }
+    assert_eq!(repo.read("f"), OLD);
+}
+
+#[test]
+fn a_renamed_file_stays_renamed() {
+    let repo = changed("f", OLD, OLD);
+    repo.sh(&["mv", "f", "new name"]);
+    repo.write("new name", &OLD.replace("6\n", "six\n"));
+    revert_block(&repo, "new name", 0).unwrap();
+    assert_eq!(repo.read("new name"), OLD);
+    assert_eq!(entry(&repo, "new name").kind, Kind::Renamed { from: "f".into() });
+}
