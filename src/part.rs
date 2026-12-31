@@ -1,6 +1,7 @@
 //! A part of a changed file: the blocks that the user selects for a commit, or takes back.
 
 use crate::diff::Block;
+use crate::git::{Git, GitError};
 use crate::status::Kind;
 use std::collections::HashMap;
 
@@ -9,6 +10,12 @@ pub fn has_parts(kind: &Kind, blocks: &[Block]) -> bool {
     matches!(kind, Kind::Modified | Kind::Renamed { .. })
         && !blocks.is_empty()
         && blocks.iter().all(|block| !block.lines.contains(&0))
+}
+
+/// Applies a patch from `patch`. The settings of the user cannot stop or change it.
+pub fn apply(git: &Git, options: &[&str], patch: Vec<u8>) -> Result<(), GitError> {
+    let fixed = ["--unidiff-zero", "--whitespace=nowarn", "--no-ignore-whitespace", "-"];
+    git.run_input(&[&["apply"], options, &fixed].concat(), patch).map(drop)
 }
 
 /// Builds a patch of the chosen blocks, for the committed file. A patch for `--reverse` fits the file on disk.

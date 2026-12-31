@@ -1,10 +1,20 @@
+use crate::diff::worktree_blocks;
 use crate::git::{Git, GitError};
+use crate::part::{self, Choice};
 use crate::status::{Entry, Kind};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 
 /// Commits the content on disk of `entries`. All other staged files stay staged.
-pub fn commit(git: &Git, entries: &[Entry], message: &str, amend: bool) -> Result<(), GitError> {
+/// `parts` has the paths of the files from which the commit takes only the checked blocks.
+pub fn commit(
+    git: &Git,
+    entries: &[Entry],
+    parts: &HashMap<String, Choice>,
+    message: &str,
+    amend: bool,
+) -> Result<(), GitError> {
+    let patches = patches(git, entries, parts)?;
     // `git commit --only` adds a removed path again if it finds it on disk. This can be an ignored file,
     // a new file at the old path of a rename, or a rename that changes only upper or lower case.
     let special = entries.iter().any(|entry| match &entry.kind {
@@ -12,8 +22,8 @@ pub fn commit(git: &Git, entries: &[Entry], message: &str, amend: bool) -> Resul
         Kind::Deleted => git.is_on_disk(&entry.path),
         _ => false,
     });
-    if special {
-        return commit_with_temporary_index(git, entries, message, amend);
+    if special || !patches.is_empty() {
+        return commit_with_temporary_index(git, entries, patches, message, amend);
     }
 
     let mut args = vec!["commit", "--quiet", "--only", "-m", message];
@@ -36,14 +46,44 @@ pub fn commit(git: &Git, entries: &[Entry], message: &str, amend: bool) -> Resul
     result.map(drop)
 }
 
+/// Returns a patch with the checked blocks of each file that has a choice. The file can change after the choice.
+fn patches<'a>(
+    git: &Git,
+    entries: &'a [Entry],
+    parts: &HashMap<String, Choice>,
+) -> Result<Vec<(&'a Entry, Vec<u8>)>, GitError> {
+    let (mut patches, mut changed) = (vec![], vec![]);
+    for entry in entries.iter().filter(|entry| entry.kind != Kind::Unversioned) {
+        let Some(choice) = parts.get(&entry.path) else { continue };
+        let blocks = worktree_blocks(git, entry)?;
+        match choice.select(&blocks) {
+            Some(chosen) => patches.push((entry, part::patch(&entry.path, &blocks, &chosen, false))),
+            None => changed.push(entry.path.as_str()),
+        }
+    }
+    if !changed.is_empty() {
+        let output = format!("The checked blocks changed in:\n{}\nLook at the changes again.", changed.join("\n"));
+        return Err(GitError { command: "git commit".into(), output });
+    }
+    Ok(patches)
+}
+
 /// Commits through a copy of the index, so that a failure does not change the real one.
-fn commit_with_temporary_index(git: &Git, entries: &[Entry], message: &str, amend: bool) -> Result<(), GitError> {
+fn commit_with_temporary_index(
+    git: &Git,
+    entries: &[Entry],
+    patches: Vec<(&Entry, Vec<u8>)>,
+    message: &str,
+    amend: bool,
+) -> Result<(), GitError> {
     let copy = git.git_path("lite-index");
     let io_error = |e: std::io::Error| GitError { command: "copy the index".into(), output: e.to_string() };
     fs::copy(git.git_path("index"), &copy).map_err(io_error)?;
     let temporary = git.with_env("GIT_INDEX_FILE", &copy);
 
-    let add = paths(entries, |entry| entry.kind != Kind::Deleted);
+    let in_part = |entry: &Entry| patches.iter().any(|(part, _)| *part == entry);
+    let add = paths(entries, |entry| entry.kind != Kind::Deleted && !in_part(entry));
+    let parts = paths(entries, in_part);
     let mut remove = paths(entries, |entry| entry.kind == Kind::Deleted);
     remove.extend(old_paths(entries));
     remove.retain(|path| !add.contains(path));
@@ -61,11 +101,21 @@ fn commit_with_temporary_index(git: &Git, entries: &[Entry], message: &str, amen
             // The user checked these files on purpose, so ignore rules do not matter.
             temporary.run_paths(&["add", "--force"], &add)?;
         }
+        for (entry, patch) in patches {
+            if let Kind::Renamed { from } = &entry.kind {
+                // Put the committed content at the new path. The patch then changes it there.
+                let old = git.text(&["ls-tree", "HEAD", "--", from])?;
+                let old = old.split('\t').next().unwrap_or_default();
+                let line = format!("{old}\t{}\0", entry.path).into_bytes();
+                temporary.run_input(&["update-index", "-z", "--index-info"], line)?;
+            }
+            part::apply(&temporary, &["--cached"], patch)?;
+        }
         temporary.run(&args)
     })();
     let _ = fs::remove_file(&copy);
     result?;
-    git.run_paths(&["reset", "--quiet"], &[add, remove].concat()).map(drop)
+    git.run_paths(&["reset", "--quiet"], &[add, parts, remove].concat()).map(drop)
 }
 
 fn paths(entries: &[Entry], filter: impl Fn(&Entry) -> bool) -> Vec<&str> {

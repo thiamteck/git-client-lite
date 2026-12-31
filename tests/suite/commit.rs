@@ -1,7 +1,10 @@
 use crate::common::TestRepo;
 use git_client_lite::commit::*;
+use git_client_lite::diff::worktree_blocks;
 use git_client_lite::git::{Git, GitError};
+use git_client_lite::part::Choice;
 use git_client_lite::status::{self, Entry, Kind};
+use std::collections::HashMap;
 use std::fs;
 
 /// Commits the given paths, as if the user had checked every entry with that path.
@@ -9,7 +12,7 @@ fn commit_paths(git: &Git, paths: &[&str], amend: bool) -> Result<(), GitError> 
     let entries: Vec<Entry> =
         status::load(git).unwrap().entries.into_iter().filter(|e| paths.contains(&e.path.as_str())).collect();
     assert!(entries.len() >= paths.len(), "missing entries: {entries:?}");
-    commit(git, &entries, "message", amend)
+    commit(git, &entries, &HashMap::new(), "message", amend)
 }
 
 fn last_commit(repo: &TestRepo) -> String {
@@ -118,7 +121,7 @@ fn commits_removal_from_index() {
     repo.sh(&["rm", "-q", "--cached", "b"]);
     let entries: Vec<Entry> =
         status::load(&repo.git).unwrap().entries.into_iter().filter(|e| e.kind == Kind::Deleted).collect();
-    commit(&repo.git, &entries, "message", false).unwrap();
+    commit(&repo.git, &entries, &HashMap::new(), "message", false).unwrap();
     assert_eq!(last_commit(&repo), "D\tb");
     assert_eq!(status_text(&repo), "?? b");
 }
@@ -174,7 +177,7 @@ fn amend_message_only() {
     repo.write("b", "two\n");
     repo.sh(&["add", "b"]);
     let files = last_commit(&repo);
-    commit(&repo.git, &[], "new subject", true).unwrap();
+    commit(&repo.git, &[], &HashMap::new(), "new subject", true).unwrap();
     assert_eq!(repo.sh(&["log", "--format=%s"]), "new subject");
     assert_eq!(last_commit(&repo), files);
     assert_eq!(status_text(&repo), "M  b");
@@ -192,7 +195,7 @@ fn amend_with_a_file() {
 #[test]
 fn message_keeps_hash_lines() {
     let repo = three_files();
-    commit(&repo.git, &[], "a\n\n#12 fixed", true).unwrap();
+    commit(&repo.git, &[], &HashMap::new(), "a\n\n#12 fixed", true).unwrap();
     assert_eq!(last_message(&repo.git), "a\n\n#12 fixed");
 }
 
@@ -331,4 +334,112 @@ fn reverts_a_case_only_rename() {
     let entries = status::load(&repo.git).unwrap().entries;
     revert(&repo.git, entries.iter().find(|entry| entry.path == "foo.txt").unwrap()).unwrap();
     assert_eq!(status_text(&repo), "M  s");
+}
+
+const TEN: &str = "0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n";
+/// The first block adds two lines, so the second one is not at the line of the diff if the first one is left out.
+const TWO_BLOCKS: &str = "0\nx\ny\n1\n2\n3\n4\n5\n6\n7\n8\nend\n9\n";
+const SECOND_BLOCK: &str = "0\n1\n2\n3\n4\n5\n6\n7\n8\nend\n9";
+
+/// Checks only the second block of a file.
+fn second_block(repo: &TestRepo, path: &str) -> HashMap<String, Choice> {
+    let entry = status::load(&repo.git).unwrap().entries.into_iter().find(|entry| entry.path == path).unwrap();
+    let mut choice = Choice::new(&worktree_blocks(&repo.git, &entry).unwrap(), false);
+    choice.flip(1);
+    HashMap::from([(path.to_string(), choice)])
+}
+
+fn commit_all_with(repo: &TestRepo, parts: &HashMap<String, Choice>, amend: bool) -> Result<(), GitError> {
+    commit(&repo.git, &status::load(&repo.git).unwrap().entries, parts, "message", amend)
+}
+
+fn ten_lines() -> TestRepo {
+    let repo = TestRepo::new();
+    repo.write("a", TEN);
+    repo.write("b", "one\n");
+    repo.commit_all("base");
+    repo.write("a", TWO_BLOCKS);
+    repo
+}
+
+#[test]
+fn commits_only_the_checked_blocks() {
+    let repo = ten_lines();
+    repo.write("b", "two\n");
+    commit_all_with(&repo, &second_block(&repo, "a"), false).unwrap();
+    assert_eq!(repo.sh(&["show", "HEAD:a"]), SECOND_BLOCK);
+    assert_eq!(repo.sh(&["show", "HEAD:b"]), "two");
+    assert_eq!(repo.read("a"), TWO_BLOCKS);
+    assert_eq!(status_text(&repo), " M a");
+}
+
+#[test]
+fn commits_a_block_of_a_renamed_file() {
+    for (old, new) in [("a", "moved 中.txt"), ("a", "A")] {
+        let repo = ten_lines();
+        repo.sh(&["mv", old, new]);
+        commit_all_with(&repo, &second_block(&repo, new), false).unwrap();
+        assert!(last_commit(&repo).starts_with('R'), "{}", last_commit(&repo));
+        assert_eq!(repo.sh(&["show", &format!("HEAD:{new}")]), SECOND_BLOCK);
+        assert_eq!(repo.sh(&["-c", "core.quotepath=false", "diff", "--name-status"]), format!("M\t{new}"));
+        assert_eq!(repo.sh(&["diff", "--cached", "--name-only"]), "");
+    }
+}
+
+#[test]
+fn amends_with_a_block() {
+    let repo = ten_lines();
+    commit_all_with(&repo, &second_block(&repo, "a"), true).unwrap();
+    assert_eq!(repo.sh(&["rev-list", "--count", "HEAD"]), "1");
+    assert_eq!(repo.sh(&["show", "HEAD:a"]), SECOND_BLOCK);
+    assert_eq!(status_text(&repo), " M a");
+}
+
+#[test]
+fn a_failed_hook_keeps_the_index_and_the_file() {
+    let repo = ten_lines();
+    failing_hook(&repo);
+    repo.write("b", "staged\n");
+    repo.sh(&["add", "b"]);
+    let staged = repo.sh(&["diff", "--cached"]);
+    let error = commit_all_with(&repo, &second_block(&repo, "a"), false).unwrap_err();
+    assert!(error.output.contains("hook says no"));
+    assert_eq!(repo.sh(&["diff", "--cached"]), staged);
+    assert_eq!(repo.read("a"), TWO_BLOCKS);
+}
+
+#[test]
+fn a_changed_block_stops_the_commit() {
+    let repo = ten_lines();
+    repo.write("b", "two\n");
+    let parts = second_block(&repo, "a");
+    repo.write("a", &TWO_BLOCKS.replace("end", "END"));
+    let error = commit_all_with(&repo, &parts, false).unwrap_err();
+    assert_eq!(error.output, "The checked blocks changed in:\na\nLook at the changes again.");
+    assert_eq!(repo.sh(&["rev-list", "--count", "HEAD"]), "1");
+    assert_eq!(status_text(&repo), " M a\n M b");
+}
+
+#[test]
+fn a_block_keeps_windows_line_ends() {
+    let repo = ten_lines();
+    repo.sh(&["config", "core.autocrlf", "true"]);
+    let windows = TWO_BLOCKS.replace('\n', "\r\n");
+    repo.write("a", &windows);
+    commit_all_with(&repo, &second_block(&repo, "a"), false).unwrap();
+    assert_eq!(repo.sh(&["cat-file", "blob", "HEAD:a"]), SECOND_BLOCK);
+    assert_eq!(repo.read("a"), windows);
+}
+
+#[test]
+fn the_settings_of_the_user_do_not_stop_a_block() {
+    let repo = ten_lines();
+    for (name, value) in
+        [("apply.whitespace", "error"), ("apply.ignoreWhitespace", "change"), ("diff.noprefix", "true")]
+    {
+        repo.sh(&["config", name, value]);
+    }
+    repo.write("a", &TWO_BLOCKS.replace("end", "end \t "));
+    commit_all_with(&repo, &second_block(&repo, "a"), false).unwrap();
+    assert_eq!(repo.sh(&["show", "HEAD:a"]), SECOND_BLOCK.replace("end", "end \t "));
 }

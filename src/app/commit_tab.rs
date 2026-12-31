@@ -411,7 +411,7 @@ impl App {
                     let paths: Vec<_> = entries.iter().map(|entry| entry.path.as_str()).collect();
                     commit::commit_operation(git, &paths, &message)
                 }
-                _ => commit::commit(git, &entries, &message, amend),
+                _ => commit::commit(git, &entries, &HashMap::new(), &message, amend),
             }
         };
         if !self.write("Commit", job).await {
