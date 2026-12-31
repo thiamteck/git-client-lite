@@ -380,7 +380,10 @@ fn a_merge_that_renames_has_the_names_of_its_first_parent() {
     repo.commit_all("rename");
     repo.sh(&["merge", "-q", "-m", "merge", "side"]);
     let history = history(&repo.git, "HEAD", "b").unwrap();
-    assert_eq!(rows(&history)[..2], [("merge", change('M', "b", "b")), ("rename", change('R', "a", "b"))]);
+    let rows = rows(&history);
+    assert_eq!(rows[0], ("merge", change('M', "b", "b")));
+    // Since version 2.56, Git also lists the commit of the side branch, before this one.
+    assert!(rows.contains(&("rename", change('R', "a", "b"))), "{rows:?}");
 }
 
 #[test]

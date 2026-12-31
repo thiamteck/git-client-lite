@@ -3,7 +3,7 @@ use std::io::{ErrorKind, Write};
 use std::ops::RangeInclusive;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -107,6 +107,11 @@ impl Git {
 
     /// Runs a command that also succeeds with other exit codes, such as a diff.
     pub fn run_codes(&self, args: &[&str], codes: RangeInclusive<i32>) -> Result<Vec<u8>, GitError> {
+        Ok(self.run_output(args, codes)?.stdout)
+    }
+
+    /// Also returns the exit code and the error text.
+    pub fn run_output(&self, args: &[&str], codes: RangeInclusive<i32>) -> Result<Output, GitError> {
         self.execute(args, vec![], &Cancel::default(), codes)
     }
 
@@ -118,11 +123,11 @@ impl Git {
     /// Runs a command for a list of paths. Each path is taken literally.
     pub fn run_paths(&self, args: &[&str], paths: &[&str]) -> Result<Vec<u8>, GitError> {
         let args = [args, &["--pathspec-from-file=-", "--pathspec-file-nul"]].concat();
-        self.execute(&args, paths.join("\0").into_bytes(), &Cancel::default(), 0..=0)
+        Ok(self.execute(&args, paths.join("\0").into_bytes(), &Cancel::default(), 0..=0)?.stdout)
     }
 
     pub fn run_cancellable(&self, args: &[&str], cancel: &Cancel) -> Result<Vec<u8>, GitError> {
-        self.execute(args, vec![], cancel, 0..=0)
+        Ok(self.execute(args, vec![], cancel, 0..=0)?.stdout)
     }
 
     /// Returns a copy that sets one more environment variable.
@@ -148,7 +153,7 @@ impl Git {
         input: Vec<u8>,
         cancel: &Cancel,
         codes: RangeInclusive<i32>,
-    ) -> Result<Vec<u8>, GitError> {
+    ) -> Result<Output, GitError> {
         let error = |output: String| GitError { command: format!("git {}", args.join(" ")), output };
         let mut state = cancel.0.lock().unwrap();
         if state.canceled {
@@ -187,7 +192,7 @@ impl Git {
         }
         let out = out.map_err(|e| error(e.to_string()))?;
         if out.status.code().is_some_and(|code| codes.contains(&code)) {
-            return Ok(out.stdout);
+            return Ok(out);
         }
         let text = [out.stderr, out.stdout].concat();
         Err(error(String::from_utf8_lossy(&text).trim().to_string()))

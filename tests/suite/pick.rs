@@ -187,6 +187,16 @@ fn a_hook_can_stop_the_new_commit() {
 }
 
 #[test]
+fn a_hook_can_stop_a_revert() {
+    let repo = TestRepo::two_sides();
+    failing_hook(&repo, "prepare-commit-msg");
+    let before = head(&repo);
+    let error = revert(&repo.git, &before).unwrap_err();
+    assert!(error.output.contains("hook says no"), "{error}");
+    assert_eq!(head(&repo), before);
+}
+
+#[test]
 fn a_known_solution_waits_for_the_commit() {
     let repo = TestRepo::two_sides();
     for name in ["rerere.enabled", "rerere.autoUpdate"] {

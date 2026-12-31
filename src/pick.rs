@@ -3,6 +3,7 @@
 use crate::git::{Git, GitError};
 use crate::log;
 use crate::status::{self, Operation};
+use std::fs;
 
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
@@ -68,14 +69,23 @@ fn apply(git: &Git, command: &[&str], hash: &str) -> Result<Outcome, GitError> {
 
 fn run(git: &Git, command: &[&str]) -> Result<Outcome, GitError> {
     let before = git.text(&["rev-parse", "HEAD"])?;
-    // The exit code is 1 for conflicts and for no effect. A refused command and a failed commit have another code.
-    git.run_codes(command, 0..=1)?;
+    // The exit code is 1 for conflicts and for no effect. A refused command has another code.
+    let out = git.run_output(command, 0..=1)?;
     let status = status::load(git)?;
     if git.text(&["rev-parse", "HEAD"])? != before {
         return Ok(Outcome::Done);
     }
-    if status.has_conflicts() || !status.staged.is_empty() {
+    if status.has_conflicts() {
         return Ok(Outcome::Conflicts);
+    }
+    if !status.staged.is_empty() {
+        // Git knew the solution of a conflict, or a hook stopped the commit. Since version 2.56, both have the exit
+        // code 1. Only after a conflict does the message have a list of the files.
+        let message = fs::read_to_string(git.git_path("MERGE_MSG")).unwrap_or_default();
+        if message.contains(" Conflicts:\n") {
+            return Ok(Outcome::Conflicts);
+        }
+        return Err(error(command[0], String::from_utf8_lossy(&out.stderr).trim()));
     }
     if status.operation != Operation::None {
         abort(git, status.operation)?;
