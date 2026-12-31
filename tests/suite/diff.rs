@@ -168,3 +168,40 @@ fn pairs_the_lines_of_a_block() {
     let diff = worktree_diff(&repo.git, &entry(&repo, "a")).unwrap();
     assert_eq!((diff.left.words, diff.right.words), (vec![(1, 8..9)], vec![(1, 8..9)]));
 }
+
+#[test]
+fn a_file_has_blocks_only_if_the_editor_counts_the_same_lines() {
+    let utf16 = |text: &str| -> Vec<u8> {
+        "\u{feff}".encode_utf16().chain(text.encode_utf16()).flat_map(u16::to_le_bytes).collect()
+    };
+    for (old, new, blocks) in [
+        (b"a\r\nb\r\n".to_vec(), b"a\r\nX\r\n".to_vec(), 1),
+        // The editor also ends a line at a single carriage return.
+        (b"a\rb\nd\ne\n".to_vec(), b"a\rb\nd\nE\n".to_vec(), 0),
+        (b"a\r\r\nb\n".to_vec(), b"a\r\r\nB\n".to_vec(), 0),
+        // A byte of the first character looks like a line end. The changed block has no NUL byte.
+        (utf16("上海中国上海"), utf16("上海美国上海"), 0),
+    ] {
+        let repo = TestRepo::new();
+        let file = repo.git.root().join("a");
+        std::fs::write(&file, &old).unwrap();
+        repo.commit_all("one");
+        std::fs::write(&file, &new).unwrap();
+        let diff = worktree_diff(&repo.git, &entry(&repo, "a")).unwrap();
+        assert_eq!(diff.blocks.len(), blocks, "{:?}", diff.old);
+        assert!(!diff.right.marks.is_empty());
+    }
+}
+
+#[test]
+fn a_large_diff_has_words_only_at_its_start() {
+    let row = |start: usize| (start..start + 100).map(|n| n.to_string()).collect::<Vec<_>>().join(",") + "\n";
+    let repo = TestRepo::new();
+    repo.write("a", &(1000..4000).map(row).collect::<String>());
+    repo.commit_all("one");
+    repo.write("a", &(11000..14000).map(row).collect::<String>());
+    let diff = worktree_diff(&repo.git, &entry(&repo, "a")).unwrap();
+    assert_eq!(diff.right.marks.len(), 3000);
+    let last = diff.right.words.last().unwrap().0;
+    assert!((100..2999).contains(&last), "{last}");
+}

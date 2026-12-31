@@ -94,6 +94,8 @@ fn ranges(words: &[&str], equal: &[bool]) -> Vec<Range<usize>> {
 }
 
 #[cfg(test)]
+// A list with one range is what these tests expect, not a list of numbers.
+#[allow(clippy::single_range_in_vec_init)]
 mod tests {
     use super::*;
 

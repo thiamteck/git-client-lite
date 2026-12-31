@@ -46,7 +46,7 @@ pub struct FileDiff {
     pub new: Content,
     pub left: Side,
     pub right: Side,
-    /// Empty if one side is missing.
+    /// Empty if one side is missing, or if the editor counts the lines in a different way.
     pub blocks: Vec<Block>,
 }
 
@@ -112,7 +112,7 @@ pub fn worktree_diff(git: &Git, entry: &Entry) -> Result<FileDiff, GitError> {
     }
     let old_path = entry.committed_path();
     let blob = format!("HEAD:{old_path}");
-    compare(git, &[&blob, "--", &entry.path], || file_at(git, "HEAD", old_path), || worktree_file(git, &entry.path))
+    compare(git, &[&blob, "--", &entry.path], || bytes_at(git, "HEAD", old_path), || worktree_bytes(git, &entry.path))
 }
 
 /// Returns only the blocks of `worktree_diff`, for a file that is on both sides.
@@ -131,7 +131,7 @@ pub fn commit_diff(
 ) -> Result<FileDiff, GitError> {
     let Some(parent) = parent else { return Ok(one_side(Content::Missing, file_at(git, commit, new_path))) };
     let (old, new) = (format!("{parent}:{old_path}"), format!("{commit}:{new_path}"));
-    compare(git, &[&old, &new], || file_at(git, parent, old_path), || file_at(git, commit, new_path))
+    compare(git, &[&old, &new], || bytes_at(git, parent, old_path), || bytes_at(git, commit, new_path))
 }
 
 fn one_side(old: Content, new: Content) -> FileDiff {
@@ -146,13 +146,15 @@ const OPTIONS: [&str; 7] =
 fn compare(
     git: &Git,
     what: &[&str],
-    old: impl FnOnce() -> Content + Send,
-    new: impl FnOnce() -> Content + Send,
+    old: impl FnOnce() -> Result<Vec<u8>, Content> + Send,
+    new: impl FnOnce() -> Result<Vec<u8>, Content> + Send,
 ) -> Result<FileDiff, GitError> {
     let (diff, old, new) = thread::scope(|scope| {
         let (old, new) = (scope.spawn(old), scope.spawn(new));
         (git.run(&[&OPTIONS, what].concat()), old.join().unwrap(), new.join().unwrap())
     });
+    let same_lines = [&old, &new].iter().all(|side| side.as_ref().is_ok_and(|bytes| has_git_lines(bytes)));
+    let (old, new) = (content(old), content(new));
     if old == Content::Missing || new == Content::Missing {
         return Ok(one_side(old, new));
     }
@@ -162,19 +164,26 @@ fn compare(
     if let (Content::Text(old), Content::Text(new)) = (&old, &new) {
         (left.words, right.words) = changed_words(&hunks, old, new);
     }
-    Ok(FileDiff { old, new, left, right, blocks })
+    Ok(FileDiff { old, new, left, right, blocks: if same_lines { blocks } else { vec![] } })
 }
+
+/// A diff with long lines of data has too many words to compare. This is enough for 10,000 changed lines of 100 bytes.
+const MAX_WORD_WORK: usize = 100_000_000;
 
 type Words = Vec<(usize, Range<usize>)>;
 
 /// Compares the first old line of each block with its first new line, the second one with the second one, and so on.
 fn changed_words(hunks: &[Hunk], old: &str, new: &str) -> (Words, Words) {
     let (old, new): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
-    let (mut left, mut right) = (vec![], vec![]);
+    let (mut left, mut right, mut work) = (vec![], vec![], 0);
     for hunk in hunks {
         for i in 0..hunk.old_lines.min(hunk.new_lines) {
             let (a, b) = (hunk.old_start - 1 + i, hunk.new_start - 1 + i);
             let (Some(old), Some(new)) = (old.get(a), new.get(b)) else { continue };
+            work += old.len() * new.len();
+            if work > MAX_WORD_WORK {
+                return (left, right);
+            }
             let words = words::changed(old, new);
             left.extend(words.0.into_iter().map(|range| (a, range)));
             right.extend(words.1.into_iter().map(|range| (b, range)));
@@ -183,14 +192,34 @@ fn changed_words(hunks: &[Hunk], old: &str, new: &str) -> (Words, Words) {
     (left, right)
 }
 
+/// Tells if the editor ends a line only where Git does. The editor also ends a line at a single carriage return, and
+/// Git finds line ends inside the characters of UTF-16 text.
+fn has_git_lines(bytes: &[u8]) -> bool {
+    let utf16 = bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]);
+    !utf16 && bytes.split(|byte| *byte == b'\r').skip(1).all(|rest| rest.starts_with(b"\n"))
+}
+
 pub fn worktree_file(git: &Git, path: &str) -> Content {
-    let file = git.root().join(path);
-    match fs::metadata(&file) {
-        Ok(data) if data.len() > MAX_SIZE => Content::TooLarge,
-        _ => fs::read(&file).map_or(Content::Missing, decode),
-    }
+    content(worktree_bytes(git, path))
 }
 
 pub fn file_at(git: &Git, commit: &str, path: &str) -> Content {
-    git.run(&["cat-file", "blob", &format!("{commit}:{path}")]).map_or(Content::Missing, decode)
+    content(bytes_at(git, commit, path))
+}
+
+fn content(bytes: Result<Vec<u8>, Content>) -> Content {
+    bytes.map_or_else(|other| other, decode)
+}
+
+/// Returns the bytes of a file, or the reason why there are none.
+fn worktree_bytes(git: &Git, path: &str) -> Result<Vec<u8>, Content> {
+    let file = git.root().join(path);
+    match fs::metadata(&file) {
+        Ok(data) if data.len() > MAX_SIZE => Err(Content::TooLarge),
+        _ => fs::read(&file).map_err(|_| Content::Missing),
+    }
+}
+
+fn bytes_at(git: &Git, commit: &str, path: &str) -> Result<Vec<u8>, Content> {
+    git.run(&["cat-file", "blob", &format!("{commit}:{path}")]).map_err(|_| Content::Missing)
 }

@@ -505,8 +505,9 @@ impl App {
                 let status = status::load(git)?;
                 let entries =
                     status.entries.iter().filter(|entry| parts.contains(&entry.path) && entry.kind.has_both_sides());
-                let blocks = entries.map(|entry| Ok((entry.path.clone(), worktree_blocks(git, entry)?)));
-                let blocks = blocks.collect::<Result<Vec<_>, _>>()?;
+                // Another program can lock a file. The other files still need their new status.
+                let blocks = entries.filter_map(|entry| Some((entry.path.clone(), worktree_blocks(git, entry).ok()?)));
+                let blocks: Vec<_> = blocks.collect();
                 Ok::<_, GitError>((status, blocks))
             };
             match app.read(Slot::Status, load).await {

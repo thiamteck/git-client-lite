@@ -226,3 +226,54 @@ fn a_renamed_file_stays_renamed() {
     assert_eq!(repo.read("new name"), OLD);
     assert_eq!(entry(&repo, "new name").kind, Kind::Renamed { from: "f".into() });
 }
+
+/// Lets a Git filter change `f`, as another program can do at the same time.
+fn with_filter(kind: &str, command: &str) -> TestRepo {
+    let repo = changed("f", OLD, NEW);
+    repo.write(".git/info/attributes", "f filter=other\n");
+    repo.sh(&["config", &format!("filter.other.{kind}"), command]);
+    repo
+}
+
+#[test]
+fn a_revert_keeps_a_save_during_the_diff() {
+    let repo = with_filter("clean", "cat; test ! -e .git/save || { rm .git/save; echo saved >> f; }");
+    let (entry, block) = (entry(&repo, "f"), blocks(&repo, "f").remove(1));
+    repo.write(".git/save", "");
+    let error = revert(&repo.git, &entry, &block).unwrap_err();
+    assert_eq!(error.output, "The file changed. Look at the block again.");
+    assert_eq!(repo.read("f"), format!("{NEW}saved\n"));
+}
+
+#[test]
+fn a_revert_keeps_a_save_during_the_write() {
+    let repo = with_filter("smudge", "cat; echo saved");
+    assert_eq!(revert_block(&repo, "f", 1).unwrap_err(), "The file changed. Look at the block again.");
+    assert!(repo.read("f").ends_with("12\nsaved\n"), "{}", repo.read("f"));
+}
+
+#[test]
+fn a_last_line_without_a_line_end_is_not_the_line_above_it() {
+    let repo = changed("f", "x\nb\nb\nb", "X\nb\nb\n");
+    let staged = |chosen: &[usize]| {
+        repo.sh(&["reset", "-q"]);
+        apply(&repo.git, &[], &["--cached"], patch("f", &blocks(&repo, "f"), chosen, false)).unwrap();
+        repo.git.run(&["show", ":f"]).unwrap()
+    };
+    assert_eq!(staged(&[1]), b"x\nb\nb\n");
+    assert_eq!(staged(&[0, 1]), b"X\nb\nb\n");
+
+    let repo = changed("f", "x\nb\nb\n", "X\nb\nb\nb");
+    revert_block(&repo, "f", 1).unwrap();
+    assert_eq!(repo.read("f"), "X\nb\nb\n");
+}
+
+#[test]
+fn a_block_can_be_the_complete_file() {
+    let repo = changed("f", "a\nb\n", "");
+    apply(&repo.git, &[], &["--cached"], patch("f", &blocks(&repo, "f"), &[0], false)).unwrap();
+    assert_eq!(repo.git.run(&["show", ":f"]).unwrap(), b"");
+    repo.sh(&["reset", "-q"]);
+    revert_block(&repo, "f", 0).unwrap();
+    assert_eq!(repo.read("f"), "a\nb\n");
+}

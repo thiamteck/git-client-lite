@@ -24,15 +24,15 @@ pub fn patch(path: &str, blocks: &[Block], chosen: &[usize], reverse: bool) -> V
     // The tab ends a name with spaces. Windows does not allow the characters that Git must quote.
     let mut patch = format!("--- a/{path}\t\n+++ b/{path}\t\n").into_bytes();
     let mut shift = 0;
-    // For an empty range, Git gives the line before it.
+    // For an empty range, Git gives the line before it. `git apply` starts to search at the new number, so that one
+    // must be the exact position. If not, a last line without a line end can fit the equal line above it.
     let first = |start: usize, lines: usize| start as isize + (lines == 0) as isize;
-    let start = |first: isize, lines: usize| (first - (lines == 0) as isize) as usize;
     for block in chosen.iter().map(|i| &blocks[*i]) {
         let mut hunk = block.hunk;
         if reverse {
-            hunk.old_start = start(first(hunk.new_start, hunk.new_lines) - shift, hunk.old_lines);
+            hunk.old_start = (first(hunk.new_start, hunk.new_lines) - shift) as usize;
         } else {
-            hunk.new_start = start(first(hunk.old_start, hunk.old_lines) + shift, hunk.new_lines);
+            hunk.new_start = (first(hunk.old_start, hunk.old_lines) + shift) as usize;
         }
         shift += hunk.new_lines as isize - hunk.old_lines as isize;
         let numbers = (hunk.old_start, hunk.old_lines, hunk.new_start, hunk.new_lines);
@@ -45,20 +45,25 @@ pub fn patch(path: &str, blocks: &[Block], chosen: &[usize], reverse: bool) -> V
 /// Takes back one block in the file on disk. All other lines keep their bytes.
 pub fn revert(git: &Git, entry: &Entry, block: &Block) -> Result<(), GitError> {
     let error = |output: &str| GitError { command: "git apply --reverse".into(), output: output.into() };
+    let changed = || error("The file changed. Look at the block again.");
     let io_error = |e: std::io::Error| error(&e.to_string());
     let file = git.root().join(&entry.path);
     let old = fs::read(&file).map_err(io_error)?;
     // Git does not refuse a block at the wrong line, so compare the block with the file on disk first.
     let blocks = worktree_blocks(git, entry)?;
     let position = blocks.iter().position(|other| other == block);
-    let position = position.ok_or_else(|| error("The file changed. Look at the block again."))?;
+    let position = position.ok_or_else(changed)?;
 
     let mut config = vec!["-c", "core.safecrlf=false"];
     if !old.windows(2).any(|pair| pair == b"\r\n") {
         // With `core.autocrlf=true`, Git writes Windows line ends into the complete file.
         config.extend(["-c", "core.autocrlf=input"]);
     }
-    apply(git, &config, &["--reverse"], patch(&entry.path, &blocks, &[position], true))?;
+    let patch = patch(&entry.path, &blocks, &[position], true);
+    if fs::read(&file).map_err(io_error)? != old {
+        return Err(changed());
+    }
+    apply(git, &config, &["--reverse"], patch)?;
 
     let hunk = block.hunk;
     // For an empty range, Git gives the line before it.
@@ -66,7 +71,14 @@ pub fn revert(git: &Git, entry: &Entry, block: &Block) -> Result<(), GitError> {
     let length = |lines: usize| old.split_inclusive(|byte| *byte == b'\n').take(lines).map(<[u8]>::len).sum();
     let (start, end): (usize, usize) = (length(above), length(above + hunk.new_lines));
     let new = fs::read(&file).map_err(io_error)?;
-    if new.get(..start) != Some(&old[..start]) || !new[start..].ends_with(&old[end..]) {
+    let keeps_other_lines =
+        |new: &[u8], above: &[u8], below: &[u8]| new.strip_prefix(above).is_some_and(|rest| rest.ends_with(below));
+    if !keeps_other_lines(&new, &old[..start], &old[end..]) {
+        let bare = |text: &[u8]| text.iter().copied().filter(|byte| *byte != b'\r').collect::<Vec<u8>>();
+        if !keeps_other_lines(&bare(&new), &bare(&old[..start]), &bare(&old[end..])) {
+            // Another program saved the file at the same time. Do not replace its work.
+            return Err(changed());
+        }
         fs::write(&file, &old).map_err(io_error)?;
         return Err(error("Git changes the line ends of other lines in this file. Revert the block in an editor."));
     }

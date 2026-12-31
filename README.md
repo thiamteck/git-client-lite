@@ -25,11 +25,11 @@ A block is a group of changed lines that are next to each other. In the diff of 
 - To discard one block, click its arrow. The app asks first, because you cannot undo this.
 - To change the checkbox at the cursor with the keyboard, press Space.
 
-![Order.java with one block that is not checked, and a dash in the list](docs/images/blocks.png)
-
 If the file changes on the disk, the app keeps your choice for the blocks that are still there. New blocks are not checked. A stronger color shows the changed words in a line.
 
 During a merge, a rebase, a cherry-pick, or a revert, you can commit only complete files.
+
+![A diff with one block that is not checked](docs/images/blocks.png)
 
 ## Find things
 
