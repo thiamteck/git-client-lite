@@ -168,7 +168,9 @@ fn compare(
     if let (Content::Text(old), Content::Text(new)) = (&old, &new) {
         (left.words, right.words) = changed_words(&hunks, old, new);
         if ignore_spaces {
-            add_hidden_gaps(&hunks, (old, &mut left), (new, &mut right));
+            if same_lines {
+                add_hidden_gaps(&hunks, (old, &mut left), (new, &mut right));
+            }
             trim_words(old, &mut left.words);
             trim_words(new, &mut right.words);
         }
@@ -187,6 +189,8 @@ fn add_hidden_gaps(hunks: &[Hunk], (old, left): (&str, &mut Side), (new, right):
         hunks.iter().map(|hunk| (range(hunk.old_start, hunk.old_lines), range(hunk.new_start, hunk.new_lines)));
     let (mut i, mut j) = (0, 0);
     for ((old_start, old_end), (new_start, new_end)) in changed.chain([((old.len(), 0), (new.len(), 0))]) {
+        // Another program can shorten the file between the diff and the read.
+        let (old_start, new_start) = (old_start.min(old.len()), new_start.min(new.len()));
         while i < old_start || j < new_start {
             let line = |lines: &[bool], i: usize, end: usize| lines.get(i).copied().filter(|_| i < end);
             // Between two changes, the lines that are not empty are the same on both sides.

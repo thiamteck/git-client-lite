@@ -31,7 +31,10 @@ pub fn add(git: &Git, path: &str, file: File) -> Result<bool, GitError> {
     }
     // The slash at the start keeps `!` and `#` from being special. Windows does not allow `*`, `?`, and `\` in a name.
     let line = format!("/{}", path.replace('[', "\\["));
-    if !old.split(|byte| *byte == b'\n').any(|other| other.trim_ascii_end() == line.as_bytes()) {
+    // A line with `!` can cancel the lines before it. Git ignores spaces at the end of a line, but not tabs.
+    let text = String::from_utf8_lossy(&old);
+    let mut last_rules = text.rsplit('\n').take_while(|rule| !rule.starts_with('!'));
+    if !last_rules.any(|rule| rule.trim_end_matches([' ', '\r']) == line) {
         let end = if old.windows(2).any(|bytes| bytes == b"\r\n") { "\r\n" } else { "\n" };
         let start = if old.is_empty() || old.ends_with(b"\n") { "" } else { end };
         let append = || {

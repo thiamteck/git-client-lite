@@ -231,3 +231,19 @@ fn hides_changes_of_spaces() {
     let diff = worktree_diff(&repo.git, &entry(&repo, "f"), true).unwrap();
     assert_eq!(diff.left.marks, [(5, Mark::Changed), (9, Mark::Changed)]);
 }
+
+#[test]
+fn hides_spaces_in_a_text_with_other_line_numbers() {
+    // Git finds a line end in each of these characters, so its line numbers are larger than the text.
+    let utf16 = |text: &str| -> Vec<u8> {
+        "\u{feff}".encode_utf16().chain(text.encode_utf16()).flat_map(u16::to_le_bytes).collect()
+    };
+    let repo = TestRepo::new();
+    let file = repo.git.root().join("a");
+    std::fs::write(&file, utf16("上上上上\r\nend 1\r\n")).unwrap();
+    repo.commit_all("one");
+    std::fs::write(&file, utf16("上上上上\r\nend 2\r\n")).unwrap();
+    let diff = worktree_diff(&repo.git, &entry(&repo, "a"), true).unwrap();
+    assert_eq!(diff.new, text("上上上上\r\nend 2\r\n"));
+    assert!(diff.blocks.is_empty());
+}

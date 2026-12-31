@@ -28,6 +28,10 @@ fn keeps_the_lines_of_the_user() {
         ("*.log", "*.log\n/a\n"),
         ("*.log\r\nb", "*.log\r\nb\r\n/a\r\n"),
         ("/a\r\nb\r\n", "/a\r\nb\r\n"),
+        // A later rule in the same file cancels the first line.
+        ("/a\n!/a\n", "/a\n!/a\n/a\n"),
+        // For Git, a tab is a part of the name.
+        ("/a\t\n", "/a\t\n/a\n"),
     ] {
         repo.write("a", "x");
         repo.write(".gitignore", old);
