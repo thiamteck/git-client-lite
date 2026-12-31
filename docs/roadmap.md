@@ -34,10 +34,9 @@ These features only read the repository.
 
 ## 0.4.0: Parts of a file
 
-- [ ] Commit single blocks
-- [ ] Revert one block
-- [ ] Highlight the changed words in a line
-- [ ] Commit single lines. This part can move to a later release.
+- [x] Commit single blocks
+- [x] Revert one block
+- [x] Highlight the changed words in a line
 
 ## Not in a release yet
 
@@ -51,6 +50,7 @@ The user already has the agent on the computer. See the [research](ai-commit-mes
 
 ### Commit
 
+- [ ] Commit single lines
 - [ ] Message history
 - [ ] Set the author and the sign-off line
 - [ ] Changelists

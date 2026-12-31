@@ -109,6 +109,20 @@ Use a merge with these conflicts: a normal text, a file with CRLF line ends and 
 - Apply a stash while one of its files has an open change. The app refuses and names the file.
 - Add a stash in a terminal while the menu is open, and select "Drop...". The correct stash is gone.
 
+## Parts of a file
+
+- Clear one of three blocks, and commit. The commit has only the other two, and the file on the disk does not change.
+- Look at the dash of the file, its folder, and its group. A click on the dash checks all blocks. A second click clears them.
+- Change the file in another editor while one block is not checked. The choice stays, and a new block is not checked.
+- Delete the first line of a file. Its checkbox is above the first line, and it works.
+- Commit one block while a hook stops the commit. The staged files and the file on the disk stay as they are.
+- Revert one block, and then the last one. The file disappears from the list.
+- Revert a block in a file with Windows and Unix line ends. The other lines do not change, or the app refuses.
+- Change the file while the question about the revert is open. The app refuses.
+- Press F7, and then Space. The checkbox of that block changes.
+- Start a merge or a rebase. The diff has no checkboxes and no arrows.
+- Move the window to a monitor with another scale. The checkboxes have the size of the text.
+
 ## Conflicts of other operations
 
 - Cherry-pick, revert, and apply a stash with a conflict. The Commit tab opens, and the banner names the operation.

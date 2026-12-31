@@ -3,6 +3,7 @@
 **A small Git client for Windows, inspired by the Git client of IntelliJ IDEA.** Check the files that you want, and commit them. There is no staging step.
 
 - The Commit tab groups files into "Changes" and "Unversioned Files".
+- You can commit only some blocks of a file, and revert a single block.
 - The Files tab opens every file, also files without changes.
 - The diff and the file view use Scintilla, the engine of Notepad++.
 - The log shows the history of local and remote branches. You can filter it by text, author, path, and date.
@@ -14,6 +15,21 @@
 - The Stash tab puts your open changes away, and brings them back later.
 
 ![The Commit tab with checked files, a diff, and the log](docs/images/commit.png)
+
+## Commit a part of a file
+
+A block is a group of changed lines that are next to each other. In the diff of a changed file, each block has a checkbox and an arrow.
+
+- To leave a block out of the commit, clear its checkbox. The file in the list then has a dash.
+- To take all blocks again, click the dash.
+- To discard one block, click its arrow. The app asks first, because you cannot undo this.
+- To change the checkbox at the cursor with the keyboard, press Space.
+
+![Order.java with one block that is not checked, and a dash in the list](docs/images/blocks.png)
+
+If the file changes on the disk, the app keeps your choice for the blocks that are still there. New blocks are not checked. A stronger color shows the changed words in a line.
+
+During a merge, a rebase, a cherry-pick, or a revert, you can commit only complete files.
 
 ## Find things
 
