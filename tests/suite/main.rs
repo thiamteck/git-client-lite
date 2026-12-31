@@ -8,6 +8,7 @@ mod diff;
 mod files;
 mod git;
 mod history;
+mod ignore;
 mod log;
 mod merge;
 mod part;

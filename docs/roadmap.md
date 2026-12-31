@@ -47,13 +47,15 @@ These features only read the repository.
 - [x] Compare two commits or two branches
 - [x] Reset the branch to a commit
 - [x] Edit an older message, squash, and drop
+- [x] Message history
+- [x] Ignore spaces in the diff
+- [x] Add a file or a folder to `.gitignore`
 
 ## Not in a release yet
 
 ### Commit
 
 - [ ] Commit single lines
-- [ ] Message history
 - [ ] Set the author and the sign-off line
 - [ ] Changelists
 
@@ -61,7 +63,6 @@ These features only read the repository.
 
 - [ ] Edit the file in the diff
 - [ ] One-column view
-- [ ] Ignore spaces
 - [ ] Create and apply a patch file
 
 ### Log
@@ -84,7 +85,6 @@ These features only read the repository.
 
 ### Other
 
-- [ ] Add a file to `.gitignore`
 - [ ] Show the Git commands that the app runs
 - [ ] Light theme
 

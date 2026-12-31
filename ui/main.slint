@@ -58,6 +58,8 @@ export component Main inherits Window {
     in-out property <int> filter-days;
     /// The view shows the plain file, and not the diff.
     in-out property <bool> view-as-file;
+    /// The diff hides changes of spaces and empty lines.
+    in-out property <bool> ignore-spaces;
     in property <bool> view-has-diff;
     /// The view shows one text that Git can annotate.
     in property <bool> can-annotate;
@@ -87,6 +89,7 @@ export component Main inherits Window {
     callback change-menu <=> commit-tab.context;
     callback commit <=> commit-tab.commit;
     callback set-amend <=> commit-tab.set-amend;
+    callback message-history <=> commit-tab.message-history;
     callback abort <=> commit-tab.abort;
     callback continue-rebase <=> commit-tab.continue-rebase;
     callback skip-commit <=> commit-tab.skip-commit;
@@ -272,6 +275,7 @@ export component Main inherits Window {
                                     padding-top: 3px;
                                     padding-bottom: 3px;
                                     spacing: 2px;
+                                    if !root.view-as-file: Push { text: "Ignore Spaces"; selected: root.ignore-spaces; clicked => { root.ignore-spaces = !root.ignore-spaces; root.view-changed(); } }
                                     Push { text: "↑"; description: "Previous Change"; clicked => { root.previous-change(); } }
                                     Push { text: "↓"; description: "Next Change"; clicked => { root.next-change(); } }
                                     Push { text: "Diff"; selected: !root.view-as-file; clicked => { root.view-as-file = false; root.view-changed(); } }

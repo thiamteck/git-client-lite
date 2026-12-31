@@ -112,6 +112,7 @@ pub enum Slot {
     Status,
     View,
     Message,
+    MessageHistory,
     Files,
     Log,
     Details,
@@ -128,7 +129,7 @@ pub struct App {
     editor: RefCell<Option<Editor>>,
     state: RefCell<State>,
     git: RefCell<Option<Git>>,
-    reads: [Cell<u64>; 12],
+    reads: [Cell<u64>; 13],
     /// Set while a command that changes the repository runs.
     writing: RefCell<Option<Cancel>>,
     menu: RefCell<Option<MenuWindow>>,
@@ -216,6 +217,7 @@ impl App {
         ui.set_log_height(state.log_height);
         ui.set_log_open(state.log_open);
         ui.set_folder_tree(state.folder_tree);
+        ui.set_ignore_spaces(state.ignore_spaces);
         drop(state);
         app.show_recent();
         ui.set_changes(model(vec![]));
@@ -350,6 +352,7 @@ impl App {
         state.log_height = ui.get_log_height();
         state.log_open = ui.get_log_open();
         state.folder_tree = ui.get_folder_tree();
+        state.ignore_spaces = ui.get_ignore_spaces();
         state::save(&state);
     }
 
@@ -570,7 +573,8 @@ impl App {
         let mut hasher = DefaultHasher::new();
         (title, path).hash(&mut hasher);
         for (text, side) in panes {
-            (text, &side.gaps).hash(&mut hasher);
+            // "Ignore Spaces" can change only the marks.
+            (text, side).hash(&mut hasher);
         }
         let hash = hasher.finish();
         if self.shown.replace(hash) == hash {

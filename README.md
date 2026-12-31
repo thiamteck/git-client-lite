@@ -34,6 +34,12 @@ During a merge, a rebase, a cherry-pick, or a revert, you can commit only comple
 
 ![A diff with one block that is not checked](docs/images/blocks.png)
 
+## Small helpers
+
+- To hide changes of spaces and empty lines, click "Ignore Spaces" above the diff. While it is on, you cannot select blocks. A commit still has all changes that you checked before.
+- To use an earlier commit message again, click "History" above the message box, and select the message.
+- To ignore an unversioned file or folder, right-click it and select "Add to .gitignore". If only you want to ignore it, select "Add to .git/info/exclude". Git does not commit this second file.
+
 ## Find things
 
 - To find a commit, type in the fields above the log. The first field accepts a part of the message or a hash.

@@ -65,17 +65,17 @@ fn worktree_diff_of_each_kind() {
     repo.sh(&["mv", "old [1]", "new [1]"]);
     repo.write("new [1]", &(lines(0..20) + "more\n"));
 
-    let diff = worktree_diff(&repo.git, &entry(&repo, "changed")).unwrap();
+    let diff = worktree_diff(&repo.git, &entry(&repo, "changed"), false).unwrap();
     assert_eq!((&diff.old, &diff.new), (&text("one\ntwo\n"), &text("one\n2\n")));
     assert_eq!(diff.left.marks, [(1, Mark::Changed)]);
 
-    let diff = worktree_diff(&repo.git, &entry(&repo, "gone")).unwrap();
+    let diff = worktree_diff(&repo.git, &entry(&repo, "gone"), false).unwrap();
     assert_eq!((diff.old, diff.new), (text("x\n"), Content::Missing));
 
-    let diff = worktree_diff(&repo.git, &entry(&repo, "added")).unwrap();
+    let diff = worktree_diff(&repo.git, &entry(&repo, "added"), false).unwrap();
     assert_eq!((diff.old, diff.new), (Content::Missing, text("x\n")));
 
-    let diff = worktree_diff(&repo.git, &entry(&repo, "new [1]")).unwrap();
+    let diff = worktree_diff(&repo.git, &entry(&repo, "new [1]"), false).unwrap();
     assert_eq!(diff.old, text(&lines(0..20)));
     assert_eq!((diff.left.gaps, diff.right.marks), (vec![(20, 1)], vec![(20, Mark::Added)]));
 }
@@ -94,7 +94,7 @@ fn same_height_on_both_sides() {
         + &lines(42..60)
         + "end\n";
     repo.write("f", &new);
-    let diff = worktree_diff(&repo.git, &entry(&repo, "f")).unwrap();
+    let diff = worktree_diff(&repo.git, &entry(&repo, "f"), false).unwrap();
     assert_eq!(height(&diff.old, &diff.left), height(&diff.new, &diff.right));
     assert_eq!(diff.left.gaps[0], (0, 1));
     assert_eq!(diff.left.gaps.len() + diff.right.gaps.len(), 5);
@@ -107,7 +107,7 @@ fn line_ends_are_not_a_change() {
     repo.write("f", "one\r\ntwo\r\nthree\r\n");
     repo.commit_all("base");
     repo.write("f", "one\r\ntwo\r\nnew\r\n");
-    let diff = worktree_diff(&repo.git, &entry(&repo, "f")).unwrap();
+    let diff = worktree_diff(&repo.git, &entry(&repo, "f"), false).unwrap();
     assert_eq!(diff.right.marks, [(2, Mark::Changed)]);
 }
 
@@ -116,10 +116,10 @@ fn first_commit_of_a_repository() {
     let repo = TestRepo::new();
     repo.write("a", "x\n");
     repo.sh(&["add", "a"]);
-    let diff = worktree_diff(&repo.git, &entry(&repo, "a")).unwrap();
+    let diff = worktree_diff(&repo.git, &entry(&repo, "a"), false).unwrap();
     assert_eq!((diff.old, diff.new), (Content::Missing, text("x\n")));
     repo.commit_all("one");
-    let diff = commit_diff(&repo.git, None, "HEAD", "a", "a").unwrap();
+    let diff = commit_diff(&repo.git, None, "HEAD", "a", "a", false).unwrap();
     assert_eq!((diff.old, diff.new), (Content::Missing, text("x\n")));
     assert_eq!(diff.right, Side::default());
 }
@@ -132,7 +132,7 @@ fn diff_of_a_commit() {
     repo.sh(&["mv", "a", "b"]);
     repo.write("b", &lines(0..18));
     repo.commit_all("two");
-    let diff = commit_diff(&repo.git, Some("HEAD~1"), "HEAD", "a", "b").unwrap();
+    let diff = commit_diff(&repo.git, Some("HEAD~1"), "HEAD", "a", "b", false).unwrap();
     assert_eq!((diff.old, diff.new), (text(&lines(0..20)), text(&lines(0..18))));
     assert_eq!(diff.right.gaps, [(18, 2)]);
     assert_eq!(file_at(&repo.git, "HEAD~1", "a"), text(&lines(0..20)));
@@ -147,7 +147,7 @@ fn external_diff_is_ignored() {
     repo.write("a", "one\n");
     repo.commit_all("one");
     repo.write("a", "two\n");
-    let diff = worktree_diff(&repo.git, &entry(&repo, "a")).unwrap();
+    let diff = worktree_diff(&repo.git, &entry(&repo, "a"), false).unwrap();
     assert_eq!(diff.left.marks, [(0, Mark::Changed)]);
 }
 
@@ -165,7 +165,7 @@ fn pairs_the_lines_of_a_block() {
     repo.write("a", "top\r\nlet a = 1;\r\nend\r\n");
     repo.commit_all("one");
     repo.write("a", "top\r\nlet a = 2;\r\nlet b = 1;\r\nend\r\nlast line\r\n");
-    let diff = worktree_diff(&repo.git, &entry(&repo, "a")).unwrap();
+    let diff = worktree_diff(&repo.git, &entry(&repo, "a"), false).unwrap();
     assert_eq!((diff.left.words, diff.right.words), (vec![(1, 8..9)], vec![(1, 8..9)]));
 }
 
@@ -187,7 +187,7 @@ fn a_file_has_blocks_only_if_the_editor_counts_the_same_lines() {
         std::fs::write(&file, &old).unwrap();
         repo.commit_all("one");
         std::fs::write(&file, &new).unwrap();
-        let diff = worktree_diff(&repo.git, &entry(&repo, "a")).unwrap();
+        let diff = worktree_diff(&repo.git, &entry(&repo, "a"), false).unwrap();
         assert_eq!(diff.blocks.len(), blocks, "{:?}", diff.old);
         assert!(!diff.right.marks.is_empty());
     }
@@ -200,8 +200,34 @@ fn a_large_diff_has_words_only_at_its_start() {
     repo.write("a", &(1000..4000).map(row).collect::<String>());
     repo.commit_all("one");
     repo.write("a", &(11000..14000).map(row).collect::<String>());
-    let diff = worktree_diff(&repo.git, &entry(&repo, "a")).unwrap();
+    let diff = worktree_diff(&repo.git, &entry(&repo, "a"), false).unwrap();
     assert_eq!(diff.right.marks.len(), 3000);
     let last = diff.right.words.last().unwrap().0;
     assert!((100..2999).contains(&last), "{last}");
+}
+
+#[test]
+fn hides_changes_of_spaces() {
+    let repo = TestRepo::new();
+    let old = "a\nb\n\nq\nlet x = 1;\nk\nd\ne\nf\n";
+    repo.write("f", old);
+    repo.commit_all("one");
+    repo.write("f", "\n \na\n    b\nq\nlet  y=1;\nk\n\t\nd\nE\nf\n\n");
+    repo.commit_all("two");
+    let diff = commit_diff(&repo.git, Some("HEAD~1"), "HEAD", "f", "f", false).unwrap();
+    assert!(diff.left.marks.len() > 2 && !diff.blocks.is_empty());
+    let diff = commit_diff(&repo.git, Some("HEAD~1"), "HEAD", "f", "f", true).unwrap();
+    assert_eq!(diff.left.marks, [(4, Mark::Changed), (7, Mark::Changed)]);
+    assert_eq!(diff.right.marks, [(5, Mark::Changed), (9, Mark::Changed)]);
+    // The user cannot see all changes, so there is no choice of blocks.
+    assert!(diff.blocks.is_empty());
+    // Hidden empty lines have a gap on the other side.
+    assert_eq!(diff.left.gaps, [(0, 2), (6, 1), (9, 1)]);
+    assert_eq!(diff.right.gaps, [(4, 1)]);
+    assert_eq!(height(&diff.old, &diff.left), height(&diff.new, &diff.right));
+    // The other spaces in this line are not a changed word.
+    assert_eq!(diff.right.words[0], (5, 5..6));
+    repo.write("f", old);
+    let diff = worktree_diff(&repo.git, &entry(&repo, "f"), true).unwrap();
+    assert_eq!(diff.left.marks, [(5, Mark::Changed), (9, Mark::Changed)]);
 }

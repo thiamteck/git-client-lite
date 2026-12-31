@@ -11,6 +11,7 @@ pub struct State {
     pub log_height: f32,
     pub log_open: bool,
     pub folder_tree: bool,
+    pub ignore_spaces: bool,
 }
 
 impl Default for State {
@@ -23,6 +24,7 @@ impl Default for State {
             log_height: 220.0,
             log_open: true,
             folder_tree: true,
+            ignore_spaces: false,
         }
     }
 }
@@ -45,6 +47,7 @@ pub fn parse(text: &str) -> State {
             ("recent", _) => state.recent.push(value.into()),
             ("log_open", _) => state.log_open = value == "true",
             ("folder_tree", _) => state.folder_tree = value == "true",
+            ("ignore_spaces", _) => state.ignore_spaces = value == "true",
             ("width", Some(number)) => state.width = number,
             ("height", Some(number)) => state.height = number,
             ("left_width", Some(number)) => state.left_width = number,
@@ -56,10 +59,10 @@ pub fn parse(text: &str) -> State {
 }
 
 pub fn format(state: &State) -> String {
-    let State { recent, width, height, left_width, log_height, log_open, folder_tree } = state;
+    let State { recent, width, height, left_width, log_height, log_open, folder_tree, ignore_spaces } = state;
     let mut text = format!(
         "width={width}\nheight={height}\nleft_width={left_width}\nlog_height={log_height}\nlog_open={log_open}\n\
-         folder_tree={folder_tree}\n"
+         folder_tree={folder_tree}\nignore_spaces={ignore_spaces}\n"
     );
     for folder in recent {
         text += &format!("recent={}\n", folder.display());

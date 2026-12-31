@@ -7,6 +7,7 @@ pub mod editor;
 pub mod files;
 pub mod git;
 pub mod history;
+pub mod ignore;
 pub mod language;
 pub mod log;
 pub mod merge;

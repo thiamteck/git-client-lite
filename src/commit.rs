@@ -163,6 +163,21 @@ pub fn last_message(git: &Git) -> String {
     git.text(&["log", "-1", "--format=%B"]).unwrap_or_default()
 }
 
+/// Returns the last different messages of commits in this repository, also of amended and dropped commits.
+pub fn recent_messages(git: &Git) -> Vec<String> {
+    // The reflog also has other moves of the branch, such as a pull. Without a commit, there is an error.
+    let args = ["log", "-g", "-E", "--grep-reflog=^commit", "-n", "200", "-z", "--no-show-signature"];
+    let out = git.run(&[&args[..], &["--encoding=UTF-8", "--format=%B"]].concat()).unwrap_or_default();
+    let mut messages: Vec<String> = vec![];
+    for message in String::from_utf8_lossy(&out).split('\0').map(str::trim_end) {
+        if !message.is_empty() && !messages.iter().any(|other| other == message) {
+            messages.push(message.into());
+        }
+    }
+    messages.truncate(25);
+    messages
+}
+
 /// Tells if the last commit is already on the upstream branch.
 pub fn head_is_pushed(git: &Git) -> bool {
     git.run(&["merge-base", "--is-ancestor", "HEAD", "@{upstream}"]).is_ok()

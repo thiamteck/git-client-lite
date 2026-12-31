@@ -7,6 +7,7 @@ use crate::diff::Block;
 use crate::editor::Editor;
 use crate::files;
 use crate::git::GitError;
+use crate::ignore;
 use crate::merge::Take;
 use crate::part::{self, Choice};
 use crate::pick;
@@ -30,11 +31,14 @@ fn group_of(entry: &Entry) -> &'static str {
 pub const HISTORY: &str = "Show History";
 pub const ANNOTATE: &str = "Annotate";
 const STASH: &str = "Stash Changes...";
+const IGNORE: &str = "Add to .gitignore";
+const EXCLUDE: &str = "Add to .git/info/exclude";
 
 /// Returns the menu entries of a file, and tells which ones are on. A file without changes has no kind.
 pub fn commands(kind: Option<&Kind>, can_solve: bool) -> Vec<(&'static str, bool)> {
     let changes: &[&str] = match kind {
-        None | Some(Kind::Unversioned) => &[],
+        None => &[],
+        Some(Kind::Unversioned) => &[IGNORE, EXCLUDE],
         Some(Kind::Conflicted) if can_solve => &["Mark as Resolved", "Accept Yours", "Accept Theirs"],
         Some(Kind::Conflicted) => &["Mark as Resolved"],
         Some(_) => &["Revert..."],
@@ -358,6 +362,8 @@ impl App {
         ui.on_commit(move |push| spawn(app.clone().commit(push)));
         let app = self.clone();
         ui.on_set_amend(move |on| app.set_amend(on));
+        let app = self.clone();
+        ui.on_message_history(move |x, y| spawn(app.clone().message_history(x, y)));
         ui.on_abort(self.handler(|app| spawn(app.clone().abort())));
     }
 
@@ -485,6 +491,17 @@ impl App {
         });
     }
 
+    /// Shows the last messages. The one that the user selects replaces the text in the message box.
+    async fn message_history(self: Rc<Self>, x: f32, y: f32) {
+        let Some(messages) = self.read(Slot::MessageHistory, commit::recent_messages).await else { return };
+        if messages.is_empty() {
+            let none = MenuItem { enabled: false, ..item("No messages yet", "") };
+            return self.menu(x, y, vec![none], false, |_, _| {});
+        }
+        let items = messages.iter().map(|message| item(message.lines().next().unwrap_or_default(), "")).collect();
+        self.menu(x, y, items, true, move |app, i| app.ui.set_message(messages[i].as_str().into()));
+    }
+
     /// Turns Amend off, because the last commit is another one now.
     pub fn stop_amend(self: &Rc<Self>) {
         if self.ui.get_amend() {
@@ -547,7 +564,7 @@ impl App {
     }
 
     fn change_menu(self: &Rc<Self>, row: usize, x: f32, y: f32) {
-        let Some(entry) = self.commit.borrow().entry(row).cloned() else { return };
+        let Some(entry) = self.commit.borrow().entry(row).cloned() else { return self.folder_menu(row, x, y) };
         let mut commands = commands(Some(&entry.kind), self.can_solve());
         commands.push((STASH, can_stash(&self.commit.borrow().status)));
         let idle = self.writing.borrow().is_none();
@@ -562,6 +579,7 @@ impl App {
                     HISTORY => app.show_history(None, entry.committed_path()),
                     ANNOTATE => app.annotate(View::Worktree { path: entry.path, unversioned: false }),
                     STASH => app.stash().await,
+                    IGNORE | EXCLUDE => app.ignore(entry.path, command).await,
                     "Accept Yours" => app.accept(entry.path, Take::Yours).await,
                     "Accept Theirs" => app.accept(entry.path, Take::Theirs).await,
                     "Mark as Resolved" => app.mark_resolved(entry.path).await,
@@ -569,6 +587,30 @@ impl App {
                 }
             });
         });
+    }
+
+    /// The menu of a folder with unversioned files.
+    fn folder_menu(self: &Rc<Self>, row: usize, x: f32, y: f32) {
+        let key = self.commit.borrow().rows.get(row).map(|row| row.key.to_string()).unwrap_or_default();
+        let Some(folder) = key.strip_prefix(&format!("{UNVERSIONED}/")).map(|folder| format!("{folder}/")) else {
+            return;
+        };
+        let enabled = self.writing.borrow().is_none();
+        let items = [IGNORE, EXCLUDE].map(|text| MenuItem { enabled, ..item(text, "") });
+        self.menu(x, y, items.into(), false, move |app, i| {
+            spawn(app.clone().ignore(folder.clone(), [IGNORE, EXCLUDE][i]));
+        });
+    }
+
+    async fn ignore(self: Rc<Self>, path: String, command: &'static str) {
+        let file = if command == IGNORE { ignore::File::Shared } else { ignore::File::Local };
+        let name = path.clone();
+        let result = self.run_write(command, move |git, _| ignore::add(git, &path, file)).await;
+        if let Some(Ok(false)) = result {
+            let text = format!("{name}\n\nThe new line is in the file, but a rule in another ignore file cancels it.");
+            return self.error("Git does not ignore all of these files", &text).await;
+        }
+        self.report(command, result.map(|result| result.map(drop))).await;
     }
 
     async fn revert(self: Rc<Self>, entry: Entry) {
@@ -882,7 +924,8 @@ mod tests {
         let menu = |kind: Option<Kind>, merge| commands(kind.as_ref(), merge);
         let both = |on| [(HISTORY, on), (ANNOTATE, on)];
         assert_eq!(menu(None, false), both(true));
-        assert_eq!(menu(Some(Kind::Unversioned), false), both(false));
+        let ignore = [(IGNORE, true), (EXCLUDE, true)];
+        assert_eq!(menu(Some(Kind::Unversioned), false), [&ignore[..], &both(false)].concat());
         assert_eq!(menu(Some(Kind::Modified), false), [&[("Revert...", true)][..], &both(true)].concat());
         assert_eq!(menu(Some(Kind::Added), false), [&[("Revert...", true)][..], &both(false)].concat());
         let off = [(HISTORY, true), (ANNOTATE, false)];

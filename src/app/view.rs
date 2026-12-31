@@ -45,7 +45,7 @@ impl App {
     pub fn load_view(self: &Rc<Self>) {
         let Some(view) = self.view.borrow().clone() else { return };
         let app = self.clone();
-        let as_file = self.ui.get_view_as_file();
+        let (as_file, ignore_spaces) = (self.ui.get_view_as_file(), self.ui.get_ignore_spaces());
         match view {
             View::Worktree { path, unversioned } => {
                 let entry = self
@@ -74,7 +74,7 @@ impl App {
                 spawn(async move {
                     let file = path.clone();
                     let loaded = app.read(Slot::View, move |git| match entry.filter(|_| !as_file) {
-                        Some(entry) => worktree_diff(git, &entry).map(Loaded::Diff),
+                        Some(entry) => worktree_diff(git, &entry, ignore_spaces).map(Loaded::Diff),
                         None => Ok(Loaded::File(worktree_file(git, &file))),
                     });
                     let loaded = loaded.await;
@@ -94,7 +94,8 @@ impl App {
                         if as_file {
                             return Ok(Loaded::File(file_at(git, &hash, &change.path)));
                         }
-                        commit_diff(git, parent.as_deref(), &hash, &change.old_path, &change.path).map(Loaded::Diff)
+                        commit_diff(git, parent.as_deref(), &hash, &change.old_path, &change.path, ignore_spaces)
+                            .map(Loaded::Diff)
                     });
                     let loaded = loaded.await;
                     app.show_loaded(&title, &path, None, loaded).await;

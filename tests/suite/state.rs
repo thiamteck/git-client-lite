@@ -11,9 +11,10 @@ fn keeps_all_values() {
         log_height: 150.0,
         log_open: false,
         folder_tree: false,
+        ignore_spaces: true,
     };
     assert_eq!(parse(&format(&state)), state);
-    assert!(State::default().folder_tree);
+    assert!(State::default().folder_tree && !State::default().ignore_spaces);
 }
 
 #[test]

@@ -58,6 +58,7 @@ export component CommitTab inherits Rectangle {
     callback context(int, length, length);
     callback commit(bool);
     callback set-amend(bool);
+    callback message-history(length, length);
     callback abort();
     callback continue-rebase();
     callback skip-commit();
@@ -151,7 +152,7 @@ export component CommitTab inherits Rectangle {
             padding: 8px;
             spacing: 8px;
             HorizontalLayout {
-                height: 20px;
+                height: 26px;
                 CheckMark {
                     check: root.amend ? Check.on : Check.off;
                     enabled: root.amend-enabled && !root.busy;
@@ -159,6 +160,12 @@ export component CommitTab inherits Rectangle {
                     clicked => { root.set-amend(!root.amend); }
                 }
                 Label { text: "Amend"; color: root.amend-enabled ? Theme.text : Theme.dim; horizontal-stretch: 1; }
+                Push {
+                    text: "History";
+                    description: "Commit Message History";
+                    arrow: true;
+                    clicked => { root.message-history(self.absolute-position.x, self.absolute-position.y + self.height); }
+                }
             }
             FocusScope {
                 height: 96px;

@@ -153,6 +153,12 @@ Use a merge with these conflicts: a normal text, a file with CRLF line ends and 
 - Reset the branch in each of the three ways.
 - Compare two commits, and a branch with the current branch.
 
+## Daily helpers
+
+- Select some blocks of a file, turn "Ignore Spaces" on and off, and commit. The commit has only the checked blocks.
+- With Amend on, select a message from "History". Turn Amend off. The text from before Amend is back.
+- Add a file with `[` in its name, and a folder, to `.gitignore`. Both leave the list.
+
 ## Right-click menu
 
 - Import the install file as the README shows.

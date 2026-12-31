@@ -8,6 +8,9 @@ This file lists the changes that you can see in each version of Git Client Lite.
 - Reset the current branch to a commit, and keep or discard the changes.
 - Compare two commits, or a branch with the current branch.
 - Select several commits in the log with Ctrl or Shift.
+- Select an earlier commit message with "History" above the message box.
+- Hide changes of spaces and empty lines in the diff with "Ignore Spaces".
+- Add an unversioned file or folder to `.gitignore` or `.git/info/exclude` with the right-click menu.
 
 ### Fixed
 

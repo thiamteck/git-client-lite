@@ -443,3 +443,26 @@ fn the_settings_of_the_user_do_not_stop_a_block() {
     commit_all_with(&repo, &second_block(&repo, "a"), false).unwrap();
     assert_eq!(repo.sh(&["show", "HEAD:a"]), SECOND_BLOCK.replace("end", "end \t "));
 }
+
+#[test]
+fn lists_the_messages_of_earlier_commits() {
+    let repo = TestRepo::new();
+    assert!(recent_messages(&repo.git).is_empty());
+    let commit = |args: &[&str]| repo.sh(&[&["commit", "-q", "--allow-empty"], args].concat());
+    commit(&["-m", "one"]);
+    commit(&["-m", "two\n\nbody größe"]);
+    commit(&["--amend", "-m", "better"]);
+    repo.sh(&["switch", "-qc", "other"]);
+    commit(&["-m", "one"]);
+    repo.sh(&["switch", "-q", "main"]);
+    repo.sh(&["reset", "-q", "--hard", "HEAD~1"]);
+    // A user can set these.
+    repo.sh(&["config", "i18n.logOutputEncoding", "ISO-8859-1"]);
+    repo.sh(&["config", "log.showSignature", "true"]);
+    assert_eq!(recent_messages(&repo.git), ["one", "better", "two\n\nbody größe"]);
+    for i in 0..30 {
+        commit(&["-m", &format!("number {i}")]);
+    }
+    let messages = recent_messages(&repo.git);
+    assert_eq!((messages.len(), messages[0].as_str(), messages[24].as_str()), (25, "number 29", "number 5"));
+}

@@ -21,7 +21,7 @@ pub struct Block {
     pub lines: Vec<u8>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq)]
 pub enum Mark {
     Added,
     Deleted,
@@ -30,7 +30,7 @@ pub enum Mark {
 }
 
 /// How one side of a diff looks.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, Hash, PartialEq)]
 pub struct Side {
     /// Colored lines. The first line is 0.
     pub marks: Vec<(usize, Mark)>,
@@ -103,8 +103,8 @@ pub fn sides(hunks: &[Hunk]) -> (Side, Side) {
     (left, right)
 }
 
-/// Compares a changed file on disk with the last commit.
-pub fn worktree_diff(git: &Git, entry: &Entry) -> Result<FileDiff, GitError> {
+/// Compares a changed file on disk with the last commit. Without the spaces, there are no blocks to choose.
+pub fn worktree_diff(git: &Git, entry: &Entry, ignore_spaces: bool) -> Result<FileDiff, GitError> {
     match &entry.kind {
         Kind::Added | Kind::Unversioned => return Ok(one_side(Content::Missing, worktree_file(git, &entry.path))),
         Kind::Deleted => return Ok(one_side(file_at(git, "HEAD", &entry.path), Content::Missing)),
@@ -112,7 +112,8 @@ pub fn worktree_diff(git: &Git, entry: &Entry) -> Result<FileDiff, GitError> {
     }
     let old_path = entry.committed_path();
     let blob = format!("HEAD:{old_path}");
-    compare(git, &[&blob, "--", &entry.path], || bytes_at(git, "HEAD", old_path), || worktree_bytes(git, &entry.path))
+    let what = [&blob, "--", &entry.path];
+    compare(git, &what, ignore_spaces, || bytes_at(git, "HEAD", old_path), || worktree_bytes(git, &entry.path))
 }
 
 /// Returns only the blocks of `worktree_diff`, for a file that is on both sides.
@@ -128,10 +129,11 @@ pub fn commit_diff(
     commit: &str,
     old_path: &str,
     new_path: &str,
+    ignore_spaces: bool,
 ) -> Result<FileDiff, GitError> {
     let Some(parent) = parent else { return Ok(one_side(Content::Missing, file_at(git, commit, new_path))) };
     let (old, new) = (format!("{parent}:{old_path}"), format!("{commit}:{new_path}"));
-    compare(git, &[&old, &new], || bytes_at(git, parent, old_path), || bytes_at(git, commit, new_path))
+    compare(git, &[&old, &new], ignore_spaces, || bytes_at(git, parent, old_path), || bytes_at(git, commit, new_path))
 }
 
 fn one_side(old: Content, new: Content) -> FileDiff {
@@ -146,12 +148,14 @@ const OPTIONS: [&str; 7] =
 fn compare(
     git: &Git,
     what: &[&str],
+    ignore_spaces: bool,
     old: impl FnOnce() -> Result<Vec<u8>, Content> + Send,
     new: impl FnOnce() -> Result<Vec<u8>, Content> + Send,
 ) -> Result<FileDiff, GitError> {
+    let spaces: &[&str] = if ignore_spaces { &["-w", "--ignore-blank-lines"] } else { &[] };
     let (diff, old, new) = thread::scope(|scope| {
         let (old, new) = (scope.spawn(old), scope.spawn(new));
-        (git.run(&[&OPTIONS, what].concat()), old.join().unwrap(), new.join().unwrap())
+        (git.run(&[&OPTIONS, spaces, what].concat()), old.join().unwrap(), new.join().unwrap())
     });
     let same_lines = [&old, &new].iter().all(|side| side.as_ref().is_ok_and(|bytes| has_git_lines(bytes)));
     let (old, new) = (content(old), content(new));
@@ -163,8 +167,63 @@ fn compare(
     let (mut left, mut right) = sides(&hunks);
     if let (Content::Text(old), Content::Text(new)) = (&old, &new) {
         (left.words, right.words) = changed_words(&hunks, old, new);
+        if ignore_spaces {
+            add_hidden_gaps(&hunks, (old, &mut left), (new, &mut right));
+            trim_words(old, &mut left.words);
+            trim_words(new, &mut right.words);
+        }
     }
-    Ok(FileDiff { old, new, left, right, blocks: if same_lines { blocks } else { vec![] } })
+    Ok(FileDiff { old, new, left, right, blocks: if same_lines && !ignore_spaces { blocks } else { vec![] } })
+}
+
+/// Adds a gap beside each empty line that is only on one side and that the diff does not show.
+fn add_hidden_gaps(hunks: &[Hunk], (old, left): (&str, &mut Side), (new, right): (&str, &mut Side)) {
+    let is_blank = |line: &str| line.trim().is_empty();
+    let old: Vec<bool> = old.lines().map(is_blank).collect();
+    let new: Vec<bool> = new.lines().map(is_blank).collect();
+    // For an empty range, Git gives the line before it.
+    let range = |start: usize, lines: usize| (start - (lines > 0) as usize, start - (lines > 0) as usize + lines);
+    let changed =
+        hunks.iter().map(|hunk| (range(hunk.old_start, hunk.old_lines), range(hunk.new_start, hunk.new_lines)));
+    let (mut i, mut j) = (0, 0);
+    for ((old_start, old_end), (new_start, new_end)) in changed.chain([((old.len(), 0), (new.len(), 0))]) {
+        while i < old_start || j < new_start {
+            let line = |lines: &[bool], i: usize, end: usize| lines.get(i).copied().filter(|_| i < end);
+            // Between two changes, the lines that are not empty are the same on both sides.
+            match (line(&old, i, old_start), line(&new, j, new_start)) {
+                (Some(true), Some(false)) | (_, None) => {
+                    right.gaps.push((j, 1));
+                    i += 1;
+                }
+                (Some(false), Some(true)) | (None, _) => {
+                    left.gaps.push((i, 1));
+                    j += 1;
+                }
+                _ => (i, j) = (i + 1, j + 1),
+            }
+        }
+        (i, j) = (old_end, new_end);
+    }
+    for side in [left, right] {
+        side.gaps.sort();
+        side.gaps.dedup_by(|next, gap| {
+            next.0 == gap.0 && {
+                gap.1 += next.1;
+                true
+            }
+        });
+    }
+}
+
+/// Removes the spaces around each changed word.
+fn trim_words(text: &str, words: &mut Words) {
+    let lines: Vec<&str> = text.lines().collect();
+    for (line, range) in words.iter_mut() {
+        let word = &lines[*line][range.clone()];
+        range.start += word.len() - word.trim_start().len();
+        range.end = range.start + word.trim().len();
+    }
+    words.retain(|(_, range)| !range.is_empty());
 }
 
 /// A diff with long lines of data has too many words to compare. This is enough for 10,000 changed lines of 100 bytes.
