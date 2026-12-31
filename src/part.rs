@@ -42,6 +42,10 @@ pub fn patch(path: &str, blocks: &[Block], chosen: &[usize], reverse: bool) -> V
     patch
 }
 
+fn has_unix_line_end(text: &[u8]) -> bool {
+    text.split_inclusive(|byte| *byte == b'\n').any(|line| line.ends_with(b"\n") && !line.ends_with(b"\r\n"))
+}
+
 /// Takes back one block in the file on disk. All other lines keep their bytes.
 pub fn revert(git: &Git, entry: &Entry, block: &Block) -> Result<(), GitError> {
     let error = |output: &str| GitError { command: "git apply --reverse".into(), output: output.into() };
@@ -58,6 +62,9 @@ pub fn revert(git: &Git, entry: &Entry, block: &Block) -> Result<(), GitError> {
     if !old.windows(2).any(|pair| pair == b"\r\n") {
         // With `core.autocrlf=true`, Git writes Windows line ends into the complete file.
         config.extend(["-c", "core.autocrlf=input"]);
+    } else if !has_unix_line_end(&old) && !block.lines.contains(&b'\r') {
+        // Git removed the Windows line ends for the diff. With `core.autocrlf=input`, it does not write them back.
+        config.extend(["-c", "core.autocrlf=true"]);
     }
     let patch = patch(&entry.path, &blocks, &[position], true);
     if fs::read(&file).map_err(io_error)? != old {

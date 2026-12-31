@@ -183,6 +183,11 @@ fn a_revert_keeps_the_line_ends() {
         ("true", "1\n2\n3\n".into(), "1\nX\n3\n".into(), "1\n2\n3\n".to_string()),
         ("true", "1\n2\n3\n".into(), windows("1\nX\n3\n"), windows("1\n2\n3\n")),
         ("false", windows("1\n2\n3\n"), windows("1\nX\n3\n"), windows("1\n2\n3\n")),
+        // A changed, an added, and a deleted line.
+        ("input", "1\n2\n3\n".into(), windows("1\nX\n3\n"), windows("1\n2\n3\n")),
+        ("input", "1\n2\n3\n".into(), windows("1\n2\nX\n3\n"), windows("1\n2\n3\n")),
+        ("input", "1\n2\n3\n".into(), windows("1\n3\n"), windows("1\n2\n3\n")),
+        ("input", windows("1\n2\n3\n"), windows("1\nX\n3\n"), windows("1\n2\n3\n")),
         ("false", "1\r\n2\n3\n".into(), "1\r\nX\n3\n".into(), "1\r\n2\n3\n".into()),
         // The last line has no line end, before or after the change.
         ("true", "1\n2".to_string(), "1\nX\n".to_string(), "1\n2".into()),
