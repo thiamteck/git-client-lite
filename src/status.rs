@@ -1,6 +1,6 @@
 use crate::git::{Git, GitError};
 use crate::log::Change;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -230,6 +230,33 @@ impl Status {
     fn add(&mut self, path: String, kind: Kind) {
         self.entries.push(Entry { path, kind, on_disk: true });
     }
+}
+
+/// Fails if one of these paths is on the disk, but Git does not track it. `paths` has a zero byte after each path. Git
+/// overwrites such a file without a warning if it is ignored, or with `git reset --hard`.
+pub fn check_untracked(git: &Git, paths: &[u8]) -> Result<(), GitError> {
+    // Windows ignores upper and lower case.
+    let tracked = git.run(&["ls-files", "-z"])?;
+    let tracked = String::from_utf8_lossy(&tracked).to_lowercase();
+    let tracked: HashSet<&str> = tracked.split('\0').collect();
+    let mut found = BTreeSet::new();
+    for path in String::from_utf8_lossy(paths).split('\0').filter(|path| !path.is_empty()) {
+        // A file can also be in the place of a folder.
+        let folders = path.match_indices('/').map(|(i, _)| &path[..i]);
+        let folders = folders.filter(|folder| !git.root().join(folder).is_dir());
+        let is_untracked = |path: &&str| git.is_on_disk(path) && !tracked.contains(&*path.to_lowercase());
+        let Some(path) = folders.chain([path]).find(is_untracked) else { continue };
+        let is_folder = git.root().join(path).is_dir();
+        if !is_folder || !git.run(&["ls-files", "--others", "-z", "--", path])?.is_empty() {
+            found.insert(path.to_string());
+        }
+    }
+    if found.is_empty() {
+        return Ok(());
+    }
+    let text = "Git does not track these files. Move them first, because they get overwritten:";
+    let output = format!("{text}\n{}", Vec::from_iter(found).join("\n"));
+    Err(GitError { command: "git ls-files".into(), output })
 }
 
 /// A path can be both deleted from the index and unversioned, so the two entries need different keys.

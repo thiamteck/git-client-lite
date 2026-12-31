@@ -485,11 +485,16 @@ impl App {
         });
     }
 
-    /// Turns Amend off, and gives the message of an undone commit back to the user.
-    pub fn restore_message(self: &Rc<Self>, old: &str) {
+    /// Turns Amend off, because the last commit is another one now.
+    pub fn stop_amend(self: &Rc<Self>) {
         if self.ui.get_amend() {
             self.set_amend(false);
         }
+    }
+
+    /// Turns Amend off, and gives the message of an undone commit back to the user.
+    pub fn restore_message(self: &Rc<Self>, old: &str) {
+        self.stop_amend();
         self.ui.set_message(joined_message(&self.ui.get_message(), old).into());
     }
 

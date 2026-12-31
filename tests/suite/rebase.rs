@@ -424,3 +424,13 @@ fn an_old_result_does_not_fit_after_a_rebase() {
     // Git has the same three versions, but now the other one is yours.
     assert_ne!(id(&repo.git), rebase);
 }
+
+#[test]
+fn an_ignored_file_in_the_way_stops_the_rebase() {
+    let repo = clean();
+    repo.write(".git/info/exclude", "m\n");
+    repo.write("m", "precious\n");
+    let error = start(&repo.git, MAIN).unwrap_err();
+    assert!(error.output.ends_with("\nm"), "{error}");
+    assert_eq!((repo.read("m"), status(&repo.git).operation), ("precious\n".into(), Operation::None));
+}

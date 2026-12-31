@@ -9,6 +9,11 @@ This file lists the changes that you can see in each version of Git Client Lite.
 - Compare two commits, or a branch with the current branch.
 - Select several commits in the log with Ctrl or Shift.
 
+### Fixed
+
+- A rebase does not overwrite a file that Git ignores. The app stops and names the file.
+- A rebase keeps empty lines in the messages of commits without conflicts.
+
 ## 0.4.0 (2026-12-31)
 
 You can commit parts of a file, see the commits before a push, and rebase a branch in the app.

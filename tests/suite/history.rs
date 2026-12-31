@@ -162,3 +162,66 @@ fn stops_if_the_branch_changed_after_the_question() {
     }
     assert_eq!(list(&repo), before);
 }
+
+#[test]
+fn keeps_a_file_that_git_does_not_track_anymore() {
+    let repo = five();
+    repo.write("secret", "old\n");
+    repo.commit_all("add");
+    repo.sh(&["rm", "-q", "--cached", "secret"]);
+    repo.write(".gitignore", "secret\n");
+    repo.sh(&["add", ".gitignore"]);
+    repo.sh(&["commit", "-q", "-m", "stop"]);
+    repo.write("secret", "precious\n");
+    let head = repo.sh(&["rev-parse", "HEAD"]);
+    let hash = |rev: &str| vec![repo.sh(&["rev-parse", rev])];
+    let results = [
+        check(&repo.git, &hash("HEAD~1")).and_then(|selection| replace(&repo.git, &selection, "new")),
+        // Git adds and removes the file in the commits after this one.
+        check(&repo.git, &hash("HEAD~2")).and_then(|selection| replace(&repo.git, &selection, "new")),
+        check(&repo.git, &hash("HEAD")).and_then(|selection| drop(&repo.git, &selection)),
+    ];
+    for result in results {
+        let error = result.unwrap_err();
+        assert!(error.output.contains("does not track") && error.output.ends_with("\nsecret"), "{error}");
+    }
+    assert_eq!((repo.read("secret"), repo.sh(&["rev-parse", "HEAD"])), ("precious\n".into(), head));
+    // The file is not in the way of the last message.
+    let selection = check(&repo.git, &hash("HEAD")).unwrap();
+    assert_eq!(replace(&repo.git, &selection, "new").unwrap(), Outcome::Done);
+    assert_eq!(repo.read("secret"), "precious\n");
+}
+
+#[test]
+fn does_not_cut_off_the_history_of_a_shallow_clone() {
+    let source = five();
+    let url = format!("file://{}", source.git.root().to_str().unwrap().replace('\\', "/"));
+    let repo = TestRepo::new();
+    repo.sh(&["fetch", "-q", "--depth=2", &url, "main"]);
+    repo.sh(&["reset", "-q", "--hard", "FETCH_HEAD"]);
+    let oldest = repo.sh(&["rev-parse", "HEAD~1"]);
+    assert!(check(&repo.git, &[oldest]).unwrap_err().output.contains("older history"));
+}
+
+#[test]
+fn keeps_names_and_messages_with_another_encoding() {
+    let repo = five();
+    repo.sh(&["commit", "-q", "--amend", "-m", "Größe", "--author", "Jörg <j@example.invalid>"]);
+    repo.sh(&["config", "i18n.logOutputEncoding", "ISO-8859-1"]);
+    let selection = check(&repo.git, &hashes(&repo, &[5])).unwrap();
+    assert_eq!(selection.message, "Größe");
+    replace(&repo.git, &selection, "Maß").unwrap();
+    assert_eq!(repo.sh(&["log", "-1", "--encoding=UTF-8", "--format=%an %s"]), "Jörg Maß");
+}
+
+#[test]
+fn the_messages_of_later_commits_stay_the_same() {
+    let repo = five();
+    let text = "Title\n\n\n# two empty lines  \n\nend\n";
+    repo.sh(&["commit", "-q", "--amend", "--cleanup=verbatim", "-m", text]);
+    let before = repo.sh(&["cat-file", "commit", "HEAD"]);
+    let selection = check(&repo.git, &hashes(&repo, &[2])).unwrap();
+    replace(&repo.git, &selection, "new").unwrap();
+    let body = |commit: &str| commit.split_once("\n\n").unwrap().1.to_string();
+    assert_eq!(body(&repo.sh(&["cat-file", "commit", "HEAD"])), body(&before));
+}

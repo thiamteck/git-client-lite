@@ -3,7 +3,7 @@
 use crate::branches::{self, check_place};
 use crate::git::{Git, GitError};
 use crate::status;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mode {
@@ -69,13 +69,12 @@ pub fn run(git: &Git, check: &Check, mode: Mode) -> Result<(), GitError> {
     }
     if mode == Mode::Mixed {
         // The files that are new in the removed commits stay known to Git.
-        return git.run(&["reset", "--quiet", "--mixed", "--intent-to-add", &check.hash]).map(drop);
+        git.run(&["reset", "--quiet", "--mixed", "--intent-to-add", &check.hash])?;
+        return forget_extra_files(git);
     }
-    let blocked = untracked_in_the_way(git, &check.hash)?;
-    if !blocked.is_empty() {
-        let text = "Git does not track these files, and the reset would overwrite them. Move them first:";
-        return Err(error(format!("{text}\n{}", blocked.join("\n"))));
-    }
+    // These are the files of the commit that Git does not track now.
+    let args = ["diff", "--cached", "--name-only", "--no-renames", "--diff-filter=D", "-z", &check.hash];
+    status::check_untracked(git, &git.run(&args)?)?;
     if mode == Mode::Hard {
         return git.run(&["reset", "--quiet", "--hard", &check.hash]).map(drop);
     }
@@ -92,21 +91,26 @@ pub fn run(git: &Git, check: &Check, mode: Mode) -> Result<(), GitError> {
     Ok(())
 }
 
-/// Finds files that the commit has, that Git does not track now, and that are on the disk. `git reset --hard` overwrites
-/// them without a warning.
-fn untracked_in_the_way(git: &Git, hash: &str) -> Result<Vec<String>, GitError> {
-    let args = ["diff", "--cached", "--name-only", "--no-renames", "--diff-filter=D", "-z", hash];
-    let missing = git.run(&args)?;
-    let tracked = git.run(&["ls-files", "-z"])?;
-    let (missing, tracked) = (String::from_utf8_lossy(&missing), String::from_utf8_lossy(&tracked));
-    let tracked: HashSet<&str> = tracked.split('\0').collect();
-    let mut found = BTreeSet::new();
-    for path in missing.split('\0').filter(|path| !path.is_empty()) {
-        // A file can also be in the place of a folder that the commit needs.
-        let folders =
-            path.match_indices('/').map(|(i, _)| &path[..i]).filter(|folder| !git.root().join(folder).is_dir());
-        let in_the_way = folders.chain([path]).find(|path| git.is_on_disk(path) && !tracked.contains(path));
-        found.extend(in_the_way.map(String::from));
+/// After a mixed reset, the new files also have the files that are not on the disk, and the old name of a file that has
+/// the same name in other letters.
+fn forget_extra_files(git: &Git) -> Result<(), GitError> {
+    let new = git.run(&[
+        "diff",
+        "--cached",
+        "--name-only",
+        "--ita-visible-in-index",
+        "--diff-filter=A",
+        "--no-renames",
+        "-z",
+    ])?;
+    let new = String::from_utf8_lossy(&new);
+    let old = git.run(&["ls-tree", "-r", "--name-only", "-z", "HEAD"])?;
+    let old = String::from_utf8_lossy(&old).to_lowercase();
+    let old: HashSet<&str> = old.split('\0').collect();
+    let extra = new.split('\0').filter(|path| !path.is_empty());
+    let extra: Vec<&str> = extra.filter(|path| !git.is_on_disk(path) || old.contains(&*path.to_lowercase())).collect();
+    if !extra.is_empty() {
+        git.run_input(&["update-index", "--force-remove", "-z", "--stdin"], extra.join("\0").into_bytes())?;
     }
-    Ok(found.into_iter().collect())
+    Ok(())
 }

@@ -32,7 +32,7 @@ fn error(output: impl Into<String>) -> GitError {
 pub fn check(git: &Git, hashes: &[String]) -> Result<Selection, GitError> {
     rebase::check_ready(git)?;
     let place = branches::place(git)?;
-    let args = ["log", "--no-walk", "--stdin", "-z", "--format=%H%x1f%P%x1f%s%x1f%B"];
+    let args = ["log", "--no-walk", "--stdin", "-z", "--encoding=UTF-8", "--format=%H%x1f%P%x1f%s%x1f%B"];
     let out = git.run_input(&args, hashes.join("\n").into_bytes())?;
     let out = String::from_utf8_lossy(&out);
     let commits: HashMap<&str, Vec<&str>> = out
@@ -65,6 +65,11 @@ pub fn check(git: &Git, hashes: &[String]) -> Result<Selection, GitError> {
     }
     let oldest = chain[chain.len() - 1].0;
     let base = Some(next.to_string()).filter(|base| !base.is_empty());
+    // The log hides the parents of the last commit in a shallow clone, but the commit itself has them.
+    if base.is_none() && git.text(&["cat-file", "commit", oldest])?.lines().any(|line| line.starts_with("parent ")) {
+        return Err(error("This clone does not have the older history. Get it with `git fetch --unshallow`."));
+    }
+    rebase::check_files(git, newest, newest)?;
 
     let remotes = branches::remotes(git)?;
     let found = git.text(&["for-each-ref", "--contains", oldest, "--format=%(refname:lstrip=2)", "refs/remotes"])?;
@@ -100,7 +105,8 @@ pub fn replace(git: &Git, selection: &Selection, message: &str) -> Result<Outcom
     if message.trim().is_empty() {
         return Err(error("Type a commit message."));
     }
-    let author = git.text(&["log", "-1", "--date=raw", "--format=%an%n%ae%n@%ad", &selection.oldest])?;
+    let author =
+        git.text(&["log", "-1", "--date=raw", "--encoding=UTF-8", "--format=%an%n%ae%n@%ad", &selection.oldest])?;
     let mut author = author.lines();
     let mut commit = git.clone();
     for key in ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE"] {
@@ -116,7 +122,7 @@ pub fn replace(git: &Git, selection: &Selection, message: &str) -> Result<Outcom
     }
     let new = commit.run_input(&args, format!("{}\n", message.trim_end()).into_bytes())?;
     let new = String::from_utf8_lossy(&new);
-    rebase::start_with(git, &["--onto", new.trim(), &selection.newest])
+    rebase::start_with(git, new.trim(), &selection.newest)
 }
 
 /// Removes the selected commits and their changes.
@@ -125,5 +131,5 @@ pub fn drop(git: &Git, selection: &Selection) -> Result<Outcome, GitError> {
     let Some(base) = &selection.base else {
         return Err(error("The app cannot drop the first commit of a branch."));
     };
-    rebase::start_with(git, &["--onto", base, &selection.newest])
+    rebase::start_with(git, base, &selection.newest)
 }

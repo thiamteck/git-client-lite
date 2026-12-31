@@ -73,17 +73,27 @@ pub fn check_ready(git: &Git) -> Result<Status, GitError> {
 }
 
 pub fn start(git: &Git, onto: &str) -> Result<Outcome, GitError> {
-    start_with(git, &[onto])
+    start_with(git, onto, onto)
 }
 
-/// Git puts open changes away, and restores them after the last commit. `target` tells which commits go where.
-pub fn start_with(git: &Git, target: &[&str]) -> Result<Outcome, GitError> {
+/// Fails if a rebase of the commits after `upstream` overwrites a file that Git does not track.
+pub fn check_files(git: &Git, onto: &str, upstream: &str) -> Result<(), GitError> {
+    // Git checks out `onto`, and then the files of each commit.
+    let mut paths = git.run(&["diff", "--name-only", "--no-renames", "-z", "HEAD", onto, "--"])?;
+    let range = format!("{upstream}..HEAD");
+    paths.extend(git.run(&["log", "--format=", "--name-only", "--no-renames", "-z", &range, "--"])?);
+    status::check_untracked(git, &paths)
+}
+
+/// Moves the commits after `upstream`. Git puts open changes away, and restores them after the last commit.
+pub fn start_with(git: &Git, onto: &str, upstream: &str) -> Result<Outcome, GitError> {
     let status = check_ready(git)?;
+    check_files(git, onto, upstream)?;
     // Git cannot stash a file that it knows without its content.
     if !status.new_files().is_empty() {
         git.run_paths(&["add", "--force"], &status.new_files())?;
     }
-    run(git, &[&["--merge", "--autostash"], target].concat())
+    run(git, &["--merge", "--autostash", "--onto", onto, upstream])
 }
 
 /// Commits the solved files, and goes on with the next commit.
@@ -102,15 +112,16 @@ pub fn resume(git: &Git) -> Result<Outcome, GitError> {
     run(git, &["--continue"])
 }
 
-/// In a rebase from a terminal, Git adds a list of the conflicts to the message, and expects that an editor removes it.
+/// Git adds a list of the conflicts to the message, and expects that an editor removes it.
 fn remove_conflict_list(git: &Git) -> Result<(), GitError> {
     for name in ["rebase-merge/message", "MERGE_MSG"] {
         let file = git.git_path(name);
         let Ok(text) = fs::read(&file) else { continue };
         let list = b"\n# Conflicts:\n#\t";
-        let is_cut = |line: &[u8]| line.starts_with(b"# ------------------------ >8 ---");
-        let start = text.windows(list.len()).rposition(|part| part == list);
-        if let Some(start) = start.filter(|_| !text.split(|byte| *byte == b'\n').any(is_cut)) {
+        // With `commit.cleanup=scissors`, Git puts this line before the list.
+        let cut = b"\n# ------------------------ >8 ---";
+        let find = |what: &[u8]| text.windows(what.len()).rposition(|part| part == what);
+        if let Some(start) = find(cut).or_else(|| find(list)) {
             fs::write(&file, &text[..=start]).map_err(|e| error(e.to_string()))?;
         }
     }
@@ -134,9 +145,12 @@ fn run(git: &Git, args: &[&str]) -> Result<Outcome, GitError> {
     let newest = || git.text(&["rev-parse", "--verify", "--quiet", "refs/stash"]).ok();
     let state = || Ok::<_, GitError>((status::load(git)?, git.text(&["rev-parse", "HEAD"])?));
     let (stash, before) = (newest(), state()?);
-    // A colon means no editor. Without the option, Git removes the lines of a message that start with `#`.
+    // The normal cleanup removes the lines of a message that start with `#`, and some empty lines. For `--continue`, Git
+    // adds a help text to the message, and only `scissors` removes it again.
+    let cleanup = if args == ["--continue"] { "commit.cleanup=scissors" } else { "commit.cleanup=verbatim" };
+    // A colon means no editor.
     let quiet = git.with_env("GIT_EDITOR", Path::new(":"));
-    let mut result = quiet.run(&[&["-c", "commit.cleanup=scissors", "rebase"], args].concat());
+    let mut result = quiet.run(&[&["-c", cleanup, "rebase"], args].concat());
     let folder = git.git_path("rebase-merge");
     if let Err(error) = &mut result
         && folder.exists()

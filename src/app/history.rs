@@ -82,6 +82,7 @@ impl App {
         let accepted = self.modal(&window, size, false, |window| window.invoke_start(), reply).await;
         let message = window.get_value().to_string();
         if accepted && self.root() == root && (squash || message != selection.message) {
+            self.stop_amend();
             self.run_rebase(title, move |git| history::replace(git, &selection, &message)).await;
         }
     }
@@ -92,6 +93,7 @@ impl App {
         let Some(selection) = self.check_commits(title, &commits).await else { return };
         let heading = if commits.len() > 1 { "Drop these commits?" } else { "Drop this commit?" };
         if self.ask(heading, &drop_text(&selection), "Drop").await && self.root() == root {
+            self.stop_amend();
             self.run_rebase(title, move |git| history::drop(git, &selection)).await;
         }
     }
@@ -116,6 +118,7 @@ impl App {
         let size = (window.get_start_width(), window.get_start_height());
         if self.modal(&window, size, false, |window| window.invoke_start(), reply).await && self.root() == root {
             let mode = [Mode::Mixed, Mode::Keep, Mode::Hard][window.get_choice() as usize];
+            self.stop_amend();
             self.write("Reset", move |git, _| reset::run(git, &check, mode)).await;
         }
     }

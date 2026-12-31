@@ -42,10 +42,14 @@ A change of the history starts only in these conditions. If not, the app tells y
 - No other operation is open.
 - The remote branches `main` and `master` do not have the commits.
 - At least one commit stays on the branch after a drop.
+- The clone has the commit before the selected ones.
+- No file that Git does not track is in the place of a file that the rebase needs. If Git ignores such a file, it overwrites it without a warning. This condition is also for a normal rebase.
 
 If another remote branch has one of the changed commits, the app asks first, because you then need a force push.
 
 The hook `commit-msg` does not run for a new message. If `commit.gpgsign` is on, the app also signs the new commit.
+
+If "Amend" is on, the app turns it off before each of these actions, because the last commit changes.
 
 ## Reset
 

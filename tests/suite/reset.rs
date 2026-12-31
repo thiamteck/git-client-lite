@@ -147,3 +147,40 @@ fn stops_if_something_changed_or_is_open() {
     let open = TestRepo::conflict();
     assert!(check(&open.git, &open.sh(&["rev-parse", "HEAD"])).unwrap_err().output.contains("open operation"));
 }
+
+#[test]
+fn a_new_name_with_other_letters_is_the_same_file() {
+    for mode in [Mode::Mixed, Mode::Keep, Mode::Hard] {
+        let repo = TestRepo::new();
+        repo.write("File", "1\n");
+        repo.commit_all("c1");
+        repo.sh(&["mv", "File", "file"]);
+        repo.write("file", "2\n");
+        repo.commit_all("c2");
+        reset(&repo, "HEAD~1", mode).unwrap();
+        assert_eq!(repo.sh(&["ls-files"]), "File", "{mode:?}");
+        let expected = if mode == Mode::Mixed { "2\n" } else { "1\n" };
+        assert_eq!(repo.read("File"), expected, "{mode:?}");
+        assert_eq!(status::load(&repo.git).unwrap().entries.len(), (mode == Mode::Mixed) as usize);
+    }
+}
+
+#[test]
+fn a_file_can_replace_a_folder_that_git_tracks() {
+    let repo = TestRepo::new();
+    repo.write("conf", "file\n");
+    repo.commit_all("c1");
+    repo.delete("conf");
+    repo.write("conf/a", "a\n");
+    repo.commit_all("c2");
+    reset(&repo, "HEAD~1", Mode::Hard).unwrap();
+    assert_eq!(repo.read("conf"), "file\n");
+}
+
+#[test]
+fn does_not_show_a_new_file_that_the_user_deleted() {
+    let repo = repo();
+    repo.delete("new");
+    reset(&repo, "HEAD~2", Mode::Mixed).unwrap();
+    expect(&repo, &[("a", Kind::Modified), ("k", Kind::Deleted), ("z", Kind::Added)]);
+}
