@@ -5,10 +5,11 @@ use super::{App, Check, CommitRow, MenuItem, Slot, item, spawn};
 use crate::branches;
 use crate::commit;
 use crate::diff::Block;
+use crate::editor::Editor;
 use crate::files;
 use crate::git::GitError;
 use crate::merge::Take;
-use crate::part::Choice;
+use crate::part::{self, Choice};
 use crate::pick;
 use crate::status::{self, Entry, Kind, Operation, Status};
 use std::collections::{HashMap, HashSet};
@@ -430,8 +431,9 @@ impl App {
         tab.rows = rows;
     }
 
-    /// Changes the check of a block in the view.
-    pub fn choose_block(&self, i: usize) {
+    /// Changes the check of the block that `find` returns.
+    pub fn choose_block(&self, find: impl Fn(&Editor) -> Option<usize>) {
+        let Some(i) = self.editor.borrow().as_ref().and_then(find) else { return };
         if let Some((path, blocks)) = &*self.shown_blocks.borrow() {
             self.commit.borrow_mut().choose(path, blocks, i);
         }
@@ -554,6 +556,19 @@ impl App {
         let root = self.root();
         if self.ask("Revert the changes?", &text, "Revert").await && self.root() == root {
             self.write("Revert", move |git, _| commit::revert(git, &entry)).await;
+        }
+    }
+
+    /// Reverts the block with its symbols at this line.
+    pub async fn revert_block(self: Rc<Self>, line: usize) {
+        let Some(i) = self.editor.borrow().as_ref().and_then(|editor| editor.block_at(line)) else { return };
+        let shown = self.shown_blocks.borrow().as_ref().map(|(path, blocks)| (path.clone(), blocks[i].clone()));
+        let Some((path, block)) = shown else { return };
+        let entry = self.commit.borrow().status.entries.iter().find(|entry| entry.path == path).cloned();
+        let Some(entry) = entry else { return };
+        let (text, root) = (format!("{path}\n\nThis discards the change. You cannot undo it."), self.root());
+        if self.ask("Revert this block?", &text, "Revert").await && self.root() == root {
+            self.write("Revert", move |git, _| part::revert(git, &entry, &block)).await;
         }
     }
 

@@ -294,12 +294,8 @@ impl App {
         match event {
             EditorEvent::Key(key) => self.editor_key(key),
             EditorEvent::Changed => self.result_changed(),
-            EditorEvent::Check(line) => {
-                let block = self.editor.borrow().as_ref().and_then(|editor| editor.block_at(line));
-                if let Some(block) = block {
-                    self.choose_block(block);
-                }
-            }
+            EditorEvent::Check(line) => self.choose_block(|editor| editor.block_at(line)),
+            EditorEvent::Revert(line) => spawn(self.clone().revert_block(line)),
             EditorEvent::Button(line) if self.merging.borrow().is_some() => self.block_button(line),
             EditorEvent::Button(line) => {
                 let commit = self.blame.borrow().get(line).and_then(|line| line.commit.clone());
@@ -311,6 +307,10 @@ impl App {
     }
 
     fn editor_key(self: &Rc<Self>, key: EditorKey) {
+        // This changes the editor, so do it before the borrow below.
+        if key == EditorKey::Space {
+            return self.choose_block(Editor::block_at_caret);
+        }
         match (key, &*self.editor.borrow()) {
             (EditorKey::Refresh, _) => self.refresh(),
             (EditorKey::Find | EditorKey::Escape, _) => {
@@ -322,7 +322,7 @@ impl App {
             }
             (EditorKey::NextChange, Some(editor)) => editor.next_change(),
             (EditorKey::PreviousChange, Some(editor)) => editor.previous_change(),
-            (_, None) => {}
+            (EditorKey::Space, _) | (_, None) => {}
         }
     }
 
