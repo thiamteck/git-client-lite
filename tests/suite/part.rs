@@ -1,5 +1,5 @@
 use crate::common::TestRepo;
-use git_client_lite::diff::{Block, worktree_blocks};
+use git_client_lite::diff::{Block, Hunk, worktree_blocks};
 use git_client_lite::part::*;
 use git_client_lite::status::{self, Entry, Kind};
 use std::fs;
@@ -94,4 +94,59 @@ fn only_some_files_have_parts() {
     repo.commit_all("utf16");
     write("a\nx\n");
     assert!(!has_parts(&Kind::Modified, &blocks(&repo, "f")));
+}
+
+/// Makes blocks that have only a text.
+fn texts(texts: &[&str]) -> Vec<Block> {
+    let hunk = Hunk { old_start: 1, old_lines: 0, new_start: 1, new_lines: 1 };
+    texts.iter().map(|text| Block { hunk, lines: format!("+{text}\n").into_bytes() }).collect()
+}
+
+/// Tests what a choice becomes after a change of the file.
+fn assert_choice(before: &[(&str, bool)], now: &[&str], carried: &[bool], selected: Option<&[usize]>) {
+    let mut choice = Choice::new(&texts(&before.iter().map(|block| block.0).collect::<Vec<_>>()), false);
+    for (i, _) in before.iter().enumerate().filter(|(_, block)| block.1) {
+        choice.flip(i);
+    }
+    assert_eq!(choice.carry(&texts(now)).checks(), carried);
+    assert_eq!(choice.select(&texts(now)).as_deref(), selected);
+}
+
+#[test]
+fn keeps_the_choice_of_moved_blocks() {
+    assert_choice(&[("a", true), ("b", false)], &["b", "a"], &[false, true], Some(&[1]));
+}
+
+#[test]
+fn a_new_block_starts_unchecked() {
+    assert_choice(&[("a", true), ("b", false)], &["a", "x", "b"], &[true, false, false], Some(&[0]));
+}
+
+#[test]
+fn a_checked_block_that_is_gone_stops_the_commit() {
+    assert_choice(&[("a", true), ("b", false)], &["b"], &[false], None);
+    assert_choice(&[("a", true), ("b", false)], &["a"], &[true], Some(&[0]));
+}
+
+#[test]
+fn equal_blocks_keep_their_order() {
+    assert_choice(&[("}", false), ("}", true)], &["}", "}"], &[false, true], Some(&[1]));
+}
+
+#[test]
+fn another_equal_block_makes_the_choice_unclear() {
+    assert_choice(&[("}", false), ("}", true)], &["}", "}", "}"], &[false; 3], None);
+    assert_choice(&[("}", true), ("}", true), ("b", false)], &["}", "}", "}", "b"], &[false; 4], None);
+    assert_choice(&[("}", false), ("b", true)], &["}", "}", "b"], &[false, false, true], Some(&[2]));
+}
+
+#[test]
+fn a_choice_knows_if_it_is_mixed() {
+    let mut choice = Choice::new(&texts(&["a", "b"]), true);
+    assert_eq!(choice.state(), Some(true));
+    choice.flip(0);
+    assert_eq!((choice.state(), choice.checks()), (None, vec![false, true]));
+    choice.flip(1);
+    assert_eq!(choice.state(), Some(false));
+    assert_eq!(Choice::new(&[], true).state(), Some(false));
 }

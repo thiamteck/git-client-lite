@@ -2,6 +2,7 @@
 
 use crate::diff::Block;
 use crate::status::Kind;
+use std::collections::HashMap;
 
 /// Tells if the user can select single blocks. UTF-16 text has NUL bytes, and Git counts its lines in a different way.
 pub fn has_parts(kind: &Kind, blocks: &[Block]) -> bool {
@@ -33,4 +34,59 @@ pub fn patch(path: &str, blocks: &[Block], chosen: &[usize], reverse: bool) -> V
         patch.extend(&block.lines);
     }
     patch
+}
+
+/// The blocks of a file with their checks, in the order of the file.
+///
+/// A block has no line number here, because an edit moves the blocks below it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Choice(Vec<(Vec<u8>, bool)>);
+
+impl Choice {
+    pub fn new(blocks: &[Block], checked: bool) -> Choice {
+        Choice(blocks.iter().map(|block| (block.lines.clone(), checked)).collect())
+    }
+
+    pub fn flip(&mut self, i: usize) {
+        self.0[i].1 ^= true;
+    }
+
+    pub fn checks(&self) -> Vec<bool> {
+        self.0.iter().map(|block| block.1).collect()
+    }
+
+    /// Tells if all blocks or no blocks are checked. A mix gives nothing.
+    pub fn state(&self) -> Option<bool> {
+        let checked = self.0.iter().filter(|block| block.1).count();
+        if checked == 0 { Some(false) } else { (checked == self.0.len()).then_some(true) }
+    }
+
+    /// Returns the choice after a change of the file. New blocks, and blocks with an unclear choice, are not checked.
+    pub fn carry(&self, blocks: &[Block]) -> Choice {
+        let (old, new) = (positions(self.0.iter().map(|block| &block.0)), positions(blocks.iter().map(|b| &b.lines)));
+        let mut choice = Choice::new(blocks, false);
+        for (text, now) in &new {
+            // Only with the same number of equal blocks does their order tell which one the user checked.
+            if let Some(before) = old.get(text).filter(|before| before.len() == now.len()) {
+                now.iter().zip(before).for_each(|(now, before)| choice.0[*now].1 = self.0[*before].1);
+            }
+        }
+        choice
+    }
+
+    /// Returns the positions of the checked blocks for a commit, or nothing if one of them is gone or unclear.
+    pub fn select(&self, blocks: &[Block]) -> Option<Vec<usize>> {
+        let checks = self.carry(blocks).checks();
+        let selected: Vec<usize> = (0..blocks.len()).filter(|i| checks[*i]).collect();
+        (selected.len() == self.0.iter().filter(|block| block.1).count()).then_some(selected)
+    }
+}
+
+/// Returns where each text is.
+fn positions<'a>(texts: impl Iterator<Item = &'a Vec<u8>>) -> HashMap<&'a Vec<u8>, Vec<usize>> {
+    let mut positions: HashMap<_, Vec<usize>> = HashMap::new();
+    for (i, text) in texts.enumerate() {
+        positions.entry(text).or_default().push(i);
+    }
+    positions
 }
