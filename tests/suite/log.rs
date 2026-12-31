@@ -395,3 +395,13 @@ fn a_mailmap_name_is_in_the_list_the_details_and_the_filter() {
     assert_eq!(load(&repo.git, &Scope::All, &filter, 0).unwrap()[0].author, "Jane Doe");
     assert_eq!(details(&repo.git, "HEAD").unwrap().author, "Jane Doe <jane@example.invalid>");
 }
+
+#[test]
+fn compares_two_branches() {
+    let repo = TestRepo::two_sides();
+    let side = repo.sh(&["rev-parse", "side"]);
+    let (hash, details) = compare(&repo.git, ("main", "HEAD"), ("side", "refs/heads/side")).unwrap();
+    assert_eq!((hash.as_str(), details.parent.as_deref()), (side.as_str(), Some(&*repo.sh(&["rev-parse", "main"]))));
+    assert_eq!(details.changes.iter().map(|change| change.path.as_str()).collect::<Vec<_>>(), ["a"]);
+    assert!(details.message.contains("Left: main") && details.message.contains("Right: side"), "{}", details.message);
+}

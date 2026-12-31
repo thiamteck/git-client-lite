@@ -2,7 +2,7 @@
 
 use crate::branches::CHANGED;
 use crate::git::{Git, GitError};
-use crate::status::{self, Kind, Rebase};
+use crate::status::{self, Kind, Rebase, Status};
 use std::fs;
 use std::path::Path;
 
@@ -46,8 +46,8 @@ pub fn check(git: &Git, onto: &str) -> Result<Check, GitError> {
     })
 }
 
-/// Git puts open changes away, and restores them after the last commit.
-pub fn start(git: &Git, onto: &str) -> Result<Outcome, GitError> {
+/// Fails with the reason if a rebase cannot start now.
+pub fn check_ready(git: &Git) -> Result<Status, GitError> {
     let status = status::load(git)?;
     if status.is_open() {
         return Err(error("Finish the open operation first."));
@@ -69,11 +69,21 @@ pub fn start(git: &Git, onto: &str) -> Result<Outcome, GitError> {
         let text = "Git does not track these files anymore, but they are still on the disk. Commit this change first:";
         return Err(error(format!("{text}\n{}", on_disk.join("\n"))));
     }
+    Ok(status)
+}
+
+pub fn start(git: &Git, onto: &str) -> Result<Outcome, GitError> {
+    start_with(git, &[onto])
+}
+
+/// Git puts open changes away, and restores them after the last commit. `target` tells which commits go where.
+pub fn start_with(git: &Git, target: &[&str]) -> Result<Outcome, GitError> {
+    let status = check_ready(git)?;
     // Git cannot stash a file that it knows without its content.
     if !status.new_files().is_empty() {
         git.run_paths(&["add", "--force"], &status.new_files())?;
     }
-    run(git, &["--merge", "--autostash", onto])
+    run(git, &[&["--merge", "--autostash"], target].concat())
 }
 
 /// Commits the solved files, and goes on with the next commit.

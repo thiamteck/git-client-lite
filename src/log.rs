@@ -312,6 +312,21 @@ pub fn details(git: &Git, hash: &str) -> Result<Details, GitError> {
     Ok(Details { parent, author: next(), date: next(), message: next(), changes })
 }
 
+/// Compares two states, each with its name and its revision. Returns the hash of the right one. The parent in the details
+/// is the left one.
+pub fn compare(git: &Git, left: (&str, &str), right: (&str, &str)) -> Result<(String, Details), GitError> {
+    let read = |(name, rev): (&str, &str)| -> Result<_, GitError> {
+        let text =
+            git.text(&["show", "-s", DATE, "--format=%H%x1f%h  %ad  %aN%n%s", &format!("{rev}^{{commit}}"), "--"])?;
+        let (hash, text) = text.split_once('\x1f').unwrap_or_default();
+        Ok((hash.to_string(), format!("{name}\n{text}")))
+    };
+    let ((old, left), (new, right)) = (read(left)?, read(right)?);
+    let changes = changes(git, Some(&old), &new)?;
+    let message = format!("Left: {left}\n\nRight: {right}");
+    Ok((new, Details { message, author: String::new(), date: String::new(), parent: Some(old), changes }))
+}
+
 /// Returns the changed files between two commits. Without a parent, all files are new.
 pub fn changes(git: &Git, parent: Option<&str>, hash: &str) -> Result<Vec<Change>, GitError> {
     let mut args = vec!["diff-tree", "-r", "-M", "-z", "--name-status", "--no-commit-id"];

@@ -46,10 +46,14 @@ impl Outgoing {
         format!("refs/remotes/{}/{}", self.remote, self.name())
     }
 
-    /// Other people normally use these branches, so a force push is not possible.
     pub fn is_protected(&self) -> bool {
-        ["main", "master"].contains(&self.name().to_lowercase().as_str())
+        is_protected(self.name())
     }
+}
+
+/// Other people normally use these branches, so nobody can replace their commits.
+pub fn is_protected(name: &str) -> bool {
+    ["main", "master"].contains(&name.to_lowercase().as_str())
 }
 
 /// Returns the remote and the full name to push to.
