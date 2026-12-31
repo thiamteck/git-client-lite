@@ -46,6 +46,7 @@ export component CommitTab inherits Rectangle {
     in property <string> operation;
     /// The open operation is a rebase without a conflict.
     in property <bool> can-continue;
+    in property <bool> can-skip;
     property <bool> locked: root.operation != "";
     /// A conflict or a rebase does not allow a commit.
     in property <bool> blocked;
@@ -85,7 +86,7 @@ export component CommitTab inherits Rectangle {
                     alignment: start;
                     spacing: 6px;
                     Push { text: "Continue"; primary: true; enabled: root.can-continue && !root.busy; clicked => { root.continue-rebase(); } }
-                    Push { text: "Skip Commit..."; selected: true; enabled: !root.busy; clicked => { root.skip-commit(); } }
+                    Push { text: "Skip Commit..."; selected: self.enabled; enabled: root.can-skip && !root.busy; clicked => { root.skip-commit(); } }
                 }
                 if root.locked: HorizontalLayout {
                     alignment: start;

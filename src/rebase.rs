@@ -1,13 +1,15 @@
 //! Moves the commits of the current branch onto another branch.
 
+use crate::branches::CHANGED;
 use crate::git::{Git, GitError};
-use crate::status;
+use crate::status::{self, Kind, Rebase};
+use std::fs;
 use std::path::Path;
 
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
     Done,
-    /// The next commit has conflicts.
+    /// The next commit has conflicts, or the user asked for a stop here in a terminal.
     Stopped,
     /// The rebase is complete, but some open changes did not fit. Git keeps them in a stash.
     Stashed,
@@ -54,6 +56,19 @@ pub fn start(git: &Git, onto: &str) -> Result<Outcome, GitError> {
         let text = "These files are partly staged. Commit them, or unstage them in the other program:";
         return Err(error(format!("{text}\n{}", status.partly_staged.join("\n"))));
     }
+    // Git cannot put such a file away. It then stops in the middle, or it adds the file again.
+    let on_disk = status.entries.iter().filter_map(|entry| match &entry.kind {
+        Kind::Deleted if entry.on_disk => Some(entry.path.as_str()),
+        Kind::Renamed { from } if from.to_lowercase() != entry.path.to_lowercase() && git.is_on_disk(from) => {
+            Some(from)
+        }
+        _ => None,
+    });
+    let on_disk: Vec<_> = on_disk.collect();
+    if !on_disk.is_empty() {
+        let text = "Git does not track these files anymore, but they are still on the disk. Commit this change first:";
+        return Err(error(format!("{text}\n{}", on_disk.join("\n"))));
+    }
     // Git cannot stash a file that it knows without its content.
     if !status.new_files().is_empty() {
         git.run_paths(&["add", "--force"], &status.new_files())?;
@@ -73,11 +88,30 @@ pub fn resume(git: &Git) -> Result<Outcome, GitError> {
     if !changed.is_empty() {
         git.run_paths(&["add", "--all", "--force"], &changed)?;
     }
+    remove_conflict_list(git)?;
     run(git, &["--continue"])
 }
 
-/// Leaves out the current commit, and goes on with the next one.
-pub fn skip(git: &Git) -> Result<Outcome, GitError> {
+/// In a rebase from a terminal, Git adds a list of the conflicts to the message, and expects that an editor removes it.
+fn remove_conflict_list(git: &Git) -> Result<(), GitError> {
+    for name in ["rebase-merge/message", "MERGE_MSG"] {
+        let file = git.git_path(name);
+        let Ok(text) = fs::read(&file) else { continue };
+        let list = b"\n# Conflicts:\n#\t";
+        let is_cut = |line: &[u8]| line.starts_with(b"# ------------------------ >8 ---");
+        let start = text.windows(list.len()).rposition(|part| part == list);
+        if let Some(start) = start.filter(|_| !text.split(|byte| *byte == b'\n').any(is_cut)) {
+            fs::write(&file, &text[..=start]).map_err(|e| error(e.to_string()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Leaves out the commit that the user saw, and goes on with the next one.
+pub fn skip(git: &Git, seen: &Rebase) -> Result<Outcome, GitError> {
+    if !seen.can_skip || status::load(git)?.rebase.as_ref() != Some(seen) {
+        return Err(error(CHANGED));
+    }
     run(git, &["--skip"])
 }
 
@@ -88,14 +122,29 @@ pub fn abort(git: &Git) -> Result<Outcome, GitError> {
 
 fn run(git: &Git, args: &[&str]) -> Result<Outcome, GitError> {
     let newest = || git.text(&["rev-parse", "--verify", "--quiet", "refs/stash"]).ok();
-    let before = newest();
-    // Git skips the editor for the commit message if its name is a colon.
-    let result = git.with_env("GIT_EDITOR", Path::new(":")).run(&[&["rebase"], args].concat());
-    let status = status::load(git)?;
-    if status.rebase.is_some() && status.has_conflicts() {
+    let state = || Ok::<_, GitError>((status::load(git)?, git.text(&["rev-parse", "HEAD"])?));
+    let (stash, before) = (newest(), state()?);
+    // A colon means no editor. Without the option, Git removes the lines of a message that start with `#`.
+    let quiet = git.with_env("GIT_EDITOR", Path::new(":"));
+    let mut result = quiet.run(&[&["-c", "commit.cleanup=scissors", "rebase"], args].concat());
+    let folder = git.git_path("rebase-merge");
+    if let Err(error) = &mut result
+        && folder.exists()
+        && !folder.join("head-name").exists()
+    {
+        // Git could not put all changes away, such as for a locked file. Only this folder knows the changes that are
+        // gone from the disk. This moves them to the stash list, and ends the rebase.
+        git.run(&["rebase", "--quit"])?;
+        if newest() != stash {
+            error.output += "\n\nThe rebase did not start. The Stash tab has your open changes.";
+        }
+    }
+    let after = state()?;
+    let is_new = (&after.0.rebase, &after.1) != (&before.0.rebase, &before.1);
+    if after.0.rebase.is_some() && (result.is_ok() || after.0.has_conflicts() && is_new) {
         return Ok(Outcome::Stopped);
     }
     result?;
     // If the open changes do not fit, Git still reports success.
-    Ok(if newest() == before { Outcome::Done } else { Outcome::Stashed })
+    Ok(if newest() == stash { Outcome::Done } else { Outcome::Stashed })
 }

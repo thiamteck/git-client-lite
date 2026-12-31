@@ -40,9 +40,11 @@ You start a rebase from the branch menu ("Rebase Current onto..."), or from the 
 - If a commit is already on a remote, or if the rebase removes merge commits, the app asks first.
 - Git cannot stash a new file that it knows only by name. The app adds the content of such a file first.
 - If a file is partly staged, the app does not start, because the stash loses the staged version.
+- If a file left Git but is still on the disk, the app does not start, because Git cannot stash it.
+- If Git cannot stash all changes, such as for a locked file, the app ends the rebase. The changes are then in the Stash tab.
 - If your open changes do not fit after the rebase, Git still reports success. The app compares the stash list, and tells you.
 
-If the rebase stops, the Commit tab shows the step, the total, and the commit. It has the buttons "Continue", "Skip Commit", and "Abort Rebase...". "Skip Commit" asks first. "Continue" is off while a file has a conflict. The message of the commit stays the same.
+If the rebase stops, the Commit tab shows the step, the total, and the commit. It has the buttons "Continue", "Skip Commit", and "Abort Rebase...". "Skip Commit" asks first. "Continue" is off while a file has a conflict. The message of the commit stays the same, also its lines that start with `#`. If the rebase stopped at a step without an open commit, such as `edit`, "Skip Commit" is off.
 
 "Continue" adds the current content of all changed files, but not of submodules. The Commit button is off during a rebase.
 
@@ -51,6 +53,10 @@ A rebase from a terminal has the same buttons. The old "apply" type of a rebase 
 ## Yours and Theirs
 
 During a rebase, Git calls the other branch "ours". The app swaps the sides: "Yours" is always the commit that you made. This was a decision for this app, because no page of IntelliJ describes its names here.
+
+## Changes during a question
+
+The user can work in a terminal while a question is open. Before each command, the app compares the branch and the commit with the ones from the question. If they are different, it stops with an error.
 
 ## Approaches
 

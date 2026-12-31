@@ -119,7 +119,7 @@ fn stops_at_each_conflict_and_continues() {
     let now = status(&repo.git);
     assert_eq!((now.operation, now.head.as_str()), (Operation::Rebase, "dev"));
     assert!(now.can_solve() && now.has_conflicts());
-    let step = |step, subject: &str| Some(status::Rebase { step, total: 3, subject: subject.into() });
+    let step = |step, subject: &str| Some(status::Rebase { step, total: 3, subject: subject.into(), can_skip: true });
     assert_eq!(now.rebase, step(1, "dev 1"));
     assert_eq!(resume(&repo.git).unwrap_err().output, "Solve all conflicts first.");
 
@@ -131,7 +131,8 @@ fn stops_at_each_conflict_and_continues() {
     assert_eq!(repo.sh(&["show", "HEAD:a", "HEAD:m"]), "solved\nalso");
     assert_eq!(status(&repo.git).rebase, step(2, "dev 2"));
 
-    assert_eq!(skip(&repo.git).unwrap(), Outcome::Done);
+    let rebase = status(&repo.git).rebase.unwrap();
+    assert_eq!(skip(&repo.git, &rebase).unwrap(), Outcome::Done);
     assert_eq!(subjects(&repo), "dev 3, dev 1, main 2, main 1, base");
     assert_eq!((repo.read("a"), repo.read("k")), ("solved\n".into(), "open\n".into()));
     let now = status(&repo.git);
@@ -304,4 +305,122 @@ fn a_rebase_follows_the_upstream_branch() {
     assert_eq!(check(&repo.git, "@{upstream}").unwrap().commits, 3);
     assert_eq!(start(&repo.git, "@{upstream}").unwrap(), Outcome::Done);
     assert_eq!(subjects(&repo), "dev 3, dev 2, dev 1, main 1, base");
+}
+
+#[test]
+fn a_locked_file_does_not_hide_the_open_changes() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let repo = clean();
+    let head = repo.sh(&["rev-parse", "HEAD"]);
+    repo.write("a", "open a\n");
+    repo.write("k", "open k\n");
+    // Another program reads the file, and does not let anybody delete it.
+    let lock = std::fs::OpenOptions::new().read(true).share_mode(1).open(repo.git.root().join("k")).unwrap();
+    let error = start(&repo.git, MAIN).unwrap_err();
+    drop(lock);
+    assert!(error.output.contains("Stash tab"), "{error}");
+    assert_eq!([repo.sh(&["show", "stash@{0}:a"]), repo.sh(&["show", "stash@{0}:k"])], ["open a", "open k"]);
+    assert_eq!((status(&repo.git).operation, repo.sh(&["rev-parse", "dev"])), (Operation::None, head));
+}
+
+#[test]
+fn a_file_that_left_git_but_not_the_disk_stops_the_rebase() {
+    for ignored in [false, true] {
+        let repo = clean();
+        if ignored {
+            repo.write(".git/info/exclude", "k\n");
+        }
+        repo.sh(&["rm", "-q", "--cached", "k"]);
+        let error = start(&repo.git, MAIN).unwrap_err();
+        assert!(error.output.contains("still on the disk") && error.output.ends_with("\nk"), "{error}");
+        assert_eq!((status(&repo.git).operation, repo.read("k")), (Operation::None, "k\n".into()));
+    }
+}
+
+#[test]
+fn a_step_that_fails_at_a_conflict_is_an_error() {
+    let repo = conflict();
+    start(&repo.git, MAIN).unwrap();
+    let rebase = status(&repo.git).rebase.unwrap();
+    repo.write(".git/index.lock", "");
+    assert!(abort(&repo.git).unwrap_err().output.contains("index.lock"));
+    assert!(skip(&repo.git, &rebase).unwrap_err().output.contains("index.lock"));
+}
+
+#[test]
+fn a_commit_keeps_all_lines_of_its_message() {
+    let text = "#42: fix\n\n# Heading\n\ntext";
+    for terminal in [false, true] {
+        let repo = conflict();
+        repo.sh(&["reset", "-q", "--hard", "HEAD~2"]);
+        repo.sh(&["commit", "-q", "--amend", "--cleanup=verbatim", "-m", text]);
+        if terminal {
+            assert!(repo.git.run(&["rebase", "main"]).is_err());
+        } else {
+            start(&repo.git, MAIN).unwrap();
+        }
+        accept(&repo.git, "a", Take::Yours).unwrap();
+        assert_eq!(resume(&repo.git).unwrap(), Outcome::Done);
+        assert_eq!(repo.sh(&["log", "-1", "--format=%B"]), text, "terminal: {terminal}");
+    }
+}
+
+/// Starts a rebase with a list of steps, as in an editor in a terminal.
+fn interactive(repo: &TestRepo, edit: &str) {
+    let editor = format!("sequence.editor=sed -i '{edit}'");
+    let _ = repo.git.run(&["-c", &editor, "rebase", "-i", MAIN]);
+}
+
+#[test]
+fn only_a_commit_with_a_conflict_can_be_skipped() {
+    let repo = conflict();
+    start(&repo.git, MAIN).unwrap();
+    assert!(status(&repo.git).rebase.unwrap().can_skip);
+    for edit in ["1s/^pick/edit/", "1i break"] {
+        let repo = clean();
+        interactive(&repo, edit);
+        let rebase = status(&repo.git).rebase.unwrap();
+        assert!(!rebase.can_skip, "{edit}");
+        repo.write("k", "edited\n");
+        assert!(skip(&repo.git, &rebase).is_err());
+        assert_eq!(repo.read("k"), "edited\n");
+    }
+}
+
+#[test]
+fn a_stop_without_a_conflict_is_no_end() {
+    let repo = clean();
+    interactive(&repo, "s/^pick/edit/");
+    assert_eq!(resume(&repo.git).unwrap(), Outcome::Stopped);
+    assert_eq!(resume(&repo.git).unwrap(), Outcome::Stopped);
+    assert_eq!(resume(&repo.git).unwrap(), Outcome::Done);
+}
+
+#[test]
+fn does_not_skip_a_commit_that_the_user_did_not_see() {
+    let repo = conflict();
+    start(&repo.git, MAIN).unwrap();
+    let seen = status(&repo.git).rebase.unwrap();
+    accept(&repo.git, "a", Take::Yours).unwrap();
+    repo.write("a", "solved\n");
+    resume(&repo.git).unwrap();
+    assert!(skip(&repo.git, &seen).unwrap_err().output.contains("in the meantime"));
+    assert_eq!(status(&repo.git).rebase.unwrap().step, 2);
+}
+
+#[test]
+fn an_old_result_does_not_fit_after_a_rebase() {
+    let repo = conflict();
+    repo.sh(&["reset", "-q", "--hard", "HEAD~2"]);
+    let id = |git| match load(git, "a").unwrap() {
+        Loaded::Merge(merge) => merge.id,
+        Loaded::Notice(text) => panic!("{text}"),
+    };
+    start(&repo.git, MAIN).unwrap();
+    let rebase = id(&repo.git);
+    abort(&repo.git).unwrap();
+    repo.sh(&["switch", "-q", "main"]);
+    assert!(repo.git.run(&["cherry-pick", "dev"]).is_err());
+    // Git has the same three versions, but now the other one is yours.
+    assert_ne!(id(&repo.git), rebase);
 }

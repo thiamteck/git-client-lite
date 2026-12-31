@@ -101,7 +101,7 @@ impl App {
     async fn pull(self: Rc<Self>) {
         match self.run_write("Pull", pull).await {
             Some(Err(error)) if error.output == DIVERGED => {
-                self.combine("Merge or rebase?", DIVERGED, "@{upstream}".into()).await;
+                self.combine("Merge or rebase?", DIVERGED, "@{upstream}".into(), None).await;
             }
             result => {
                 self.report("Pull", result).await;

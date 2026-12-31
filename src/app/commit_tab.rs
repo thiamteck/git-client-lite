@@ -301,7 +301,9 @@ fn banner(status: &Status) -> (String, bool) {
     let conflicts = status.has_conflicts();
     if let Some(rebase) = status.rebase.as_ref().filter(|_| status.can_solve()) {
         let next = if conflicts { "Select each file under Conflicts, and solve it." } else { "Select Continue." };
-        let text = format!("Rebase: commit {} of {}, {}\n{next}", rebase.step, rebase.total, rebase.subject);
+        // At some steps of a terminal, there is no commit.
+        let subject = if rebase.subject.is_empty() { String::new() } else { format!(", {}", rebase.subject) };
+        let text = format!("Rebase: commit {} of {}{subject}\n{next}", rebase.step, rebase.total);
         return (text, true);
     }
     let state = match status.operation {
@@ -370,6 +372,7 @@ impl App {
         let stash = format!(" Git stashed your other changes, and restores them after the {name}.");
         ui.set_banner(format!("{banner}{}", if fixed && status.stashed { &stash } else { "" }).into());
         ui.set_can_continue(rebase && !status.has_conflicts());
+        ui.set_can_skip(status.rebase.as_ref().is_some_and(|rebase| rebase.can_skip));
         ui.set_blocked(blocked);
         ui.set_can_stash(can_stash(&status));
         ui.set_operation(operation_name(&status).into());
@@ -856,7 +859,7 @@ mod tests {
         ];
         let rebase = |kinds: &[Kind]| {
             let entries = kinds.iter().map(|kind| entry("a", kind.clone())).collect();
-            let rebase = Some(status::Rebase { step: 1, total: 3, subject: "Add discounts".into() });
+            let rebase = Some(status::Rebase { step: 1, total: 3, subject: "Add discounts".into(), can_skip: true });
             banner(&Status { operation: Operation::Rebase, rebase, entries, ..Status::default() })
         };
         let step = "Rebase: commit 1 of 3, Add discounts\n";

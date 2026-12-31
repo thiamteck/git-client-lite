@@ -113,9 +113,11 @@ fn pushes_again_to_the_same_target() {
     merge_remote(&repo.git, &seen.tracking()).unwrap();
     repo.sh(&["branch", "-q", "copy"]);
     repo.sh(&["switch", "-q", "copy"]);
-    assert!(push_again(&repo.git, &seen, &Cancel::default()).is_err());
+    let now = repo.sh(&["rev-parse", "HEAD"]);
+    assert!(push_again(&repo.git, &seen, &now, &Cancel::default()).is_err());
     repo.sh(&["switch", "-q", "main"]);
-    push_again(&repo.git, &seen, &Cancel::default()).unwrap();
+    assert!(push_again(&repo.git, &seen, &seen.head, &Cancel::default()).is_err());
+    push_again(&repo.git, &seen, &now, &Cancel::default()).unwrap();
     assert_eq!(repo.sh(&["rev-parse", "origin/main"]), repo.sh(&["rev-parse", "HEAD"]));
     assert_eq!(repo.sh(&["log", "-1", "--format=%s"]), "Merge remote-tracking branch 'origin/main'");
 }
@@ -193,4 +195,34 @@ fn a_push_rule_names_the_target() {
     // A review server uses such a rule. A push to the normal branch goes around the review.
     repo.sh(&["config", "remote.origin.push", "HEAD:refs/for/main"]);
     assert!(outgoing(&repo.git).unwrap_err().output.contains("push rule"));
+}
+
+#[test]
+fn a_tag_with_the_name_of_the_branch_changes_nothing() {
+    let (_dir, _, repo) = remote();
+    repo.sh(&["tag", "main"]);
+    commit(&repo, "b", "two");
+    let target = outgoing(&repo.git).unwrap();
+    assert_eq!((target.label().as_str(), target.is_protected()), ("main → origin/main", true));
+    push_now(&repo.git, &Cancel::default()).unwrap();
+    assert_eq!(repo.sh(&["ls-remote", "origin", "refs/heads/heads/main"]), "");
+
+    // The first push of a branch looks for its remote by its name.
+    repo.sh(&["remote", "add", "fork", "nowhere"]);
+    create(&repo.git, "v1", None).unwrap();
+    repo.sh(&["tag", "v1"]);
+    repo.sh(&["config", "branch.v1.remote", "fork"]);
+    assert_eq!(git_client_lite::branches::push_remote(&repo.git).unwrap(), "fork");
+}
+
+#[test]
+fn lists_commits_that_only_another_remote_has() {
+    let (_dir, path, repo) = remote();
+    create(&repo.git, "work", None).unwrap();
+    commit(&repo, "b", "internal");
+    push_now(&repo.git, &Cancel::default()).unwrap();
+    repo.sh(&["remote", "add", "public", path.to_str().unwrap()]);
+    repo.sh(&["update-ref", "refs/remotes/public/main", "main"]);
+    repo.sh(&["config", "remote.pushDefault", "public"]);
+    assert_eq!(subjects(&outgoing(&repo.git).unwrap().commits), ["internal"]);
 }

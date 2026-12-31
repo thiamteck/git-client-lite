@@ -1,6 +1,6 @@
 //! Finds the commits and the target of a push, and does the push.
 
-use crate::branches::{push_remote, remotes, run_remote};
+use crate::branches::{CHANGED, push_remote, remotes, run_remote};
 use crate::git::{Cancel, Git, GitError};
 use crate::log::{self, Commit, Filter, Scope};
 
@@ -21,8 +21,6 @@ pub struct Outgoing {
     /// The commits that a force push removes from the target.
     pub removed: Vec<Commit>,
 }
-
-const CHANGED: &str = "The branch changed in the meantime. Try again.";
 
 fn error<T>(output: impl Into<String>) -> Result<T, GitError> {
     Err(GitError { command: "git push".into(), output: output.into() })
@@ -94,11 +92,12 @@ fn target(git: &Git, branch: &str) -> Result<(String, String), GitError> {
 }
 
 fn head(git: &Git) -> Result<(String, String), GitError> {
-    let Ok(branch) = git.text(&["symbolic-ref", "--quiet", "--short", "HEAD"]) else {
+    // The short name is different if a tag has the same name.
+    let Ok(branch) = git.text(&["symbolic-ref", "--quiet", "HEAD"]) else {
         return error("Switch to a branch before you push.");
     };
     match git.text(&["rev-parse", "--verify", "--quiet", "HEAD"]) {
-        Ok(head) => Ok((branch, head)),
+        Ok(head) => Ok((branch.trim_start_matches("refs/heads/").into(), head)),
         Err(_) => error("This branch has no commit yet."),
     }
 }
@@ -115,7 +114,7 @@ pub fn outgoing(git: &Git) -> Result<Outgoing, GitError> {
             outgoing.commits = load(Scope::Ref(format!("{known}..{}", outgoing.head)))?;
             outgoing.removed = load(Scope::Ref(format!("{}..{known}", outgoing.head)))?;
         }
-        None => outgoing.commits = load(Scope::Unpushed)?,
+        None => outgoing.commits = load(Scope::Unpushed(outgoing.remote.clone()))?,
     }
     Ok(outgoing)
 }
@@ -140,10 +139,10 @@ pub fn push(git: &Git, outgoing: &Outgoing, force: bool, cancel: &Cancel) -> Res
     run_remote(git, &args, cancel)
 }
 
-/// Pushes to the same target after the branch got the new commits of the remote.
-pub fn push_again(git: &Git, old: &Outgoing, cancel: &Cancel) -> Result<(), GitError> {
+/// Pushes to the same target after the branch got the new commits of the remote. `head` is the result of that update.
+pub fn push_again(git: &Git, old: &Outgoing, head: &str, cancel: &Cancel) -> Result<(), GitError> {
     let now = outgoing(git)?;
-    if (&now.branch, now.target_label()) != (&old.branch, old.target_label()) {
+    if (&now.branch, now.target_label(), now.head.as_str()) != (&old.branch, old.target_label(), head) {
         return error(CHANGED);
     }
     push(git, &now, false, cancel)

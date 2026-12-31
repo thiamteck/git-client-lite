@@ -53,6 +53,8 @@ pub struct Rebase {
     pub step: usize,
     pub total: usize,
     pub subject: String,
+    /// The rebase stopped because of a commit, and not at a step such as `edit`.
+    pub can_skip: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -115,9 +117,12 @@ pub fn load(git: &Git) -> Result<Status, GitError> {
 fn rebase(git: &Git) -> Option<Rebase> {
     let read = |name: &str| fs::read_to_string(git.git_path("rebase-merge").join(name)).ok();
     let number = |name: &str| read(name)?.trim().parse().ok();
-    let message = read("message").unwrap_or_default();
+    let message = read("message");
+    // At `edit`, the commit is already on the branch.
+    let can_skip = message.is_some() && read("amend").is_none();
+    let message = message.unwrap_or_default();
     let subject = message.lines().next().unwrap_or_default().into();
-    Some(Rebase { step: number("msgnum")?, total: number("end")?, subject })
+    Some(Rebase { step: number("msgnum")?, total: number("end")?, subject, can_skip })
 }
 
 fn operation(git: &Git) -> Operation {

@@ -12,7 +12,7 @@ use std::{fs, thread};
 /// The three versions of a file with conflicts, and the text of the result pane.
 #[derive(Clone, Debug)]
 pub struct Merge {
-    /// The three index entries. A saved result is valid only for the same entries.
+    /// The three index entries, and which one is yours. A saved result is valid only for the same ones.
     pub id: String,
     pub yours: String,
     pub theirs: String,
@@ -70,21 +70,21 @@ fn has_submodule(entries: &str) -> bool {
 }
 
 pub fn load(git: &Git, path: &str) -> Result<Loaded, GitError> {
-    let id = entries(git, path)?;
+    let entries = entries(git, path)?;
     let notice = |text: &str| Ok(Loaded::Notice(text.into()));
-    if has_submodule(&id) {
+    if has_submodule(&entries) {
         return notice(SUBMODULE);
     }
-    let (yours, theirs) = stages(git);
-    match (has_stage(&id, yours), has_stage(&id, theirs)) {
+    let (yours_stage, theirs_stage) = stages(git);
+    match (has_stage(&entries, yours_stage), has_stage(&entries, theirs_stage)) {
         (true, true) => {}
         // Without a base, no side deleted the file. The branches gave it different names.
-        (false, true) if !has_stage(&id, 1) => {
+        (false, true) if !has_stage(&entries, 1) => {
             return notice(
                 "Only the other branch uses this file name. Accept Theirs keeps the file, and Accept Yours removes it.",
             );
         }
-        (true, false) if !has_stage(&id, 1) => {
+        (true, false) if !has_stage(&entries, 1) => {
             return notice(
                 "Only your branch uses this file name. Accept Yours keeps the file, and Accept Theirs removes it.",
             );
@@ -97,18 +97,18 @@ pub fn load(git: &Git, path: &str) -> Result<Loaded, GitError> {
         }
         (false, false) => return notice("Both branches deleted or renamed this file. Accept one side."),
     }
-    if id.split('\0').any(|entry| !entry.is_empty() && !entry.starts_with("100")) {
+    if entries.split('\0').any(|entry| !entry.is_empty() && !entry.starts_with("100")) {
         return notice("This is not a normal file. Accept one side, or solve the conflict in a terminal.");
     }
 
     // This gives the content as Git writes it to disk, such as with other line ends.
-    let read = |stage: usize| match has_stage(&id, stage) {
+    let read = |stage: usize| match has_stage(&entries, stage) {
         true => git.run(&["cat-file", "--filters", &format!(":{stage}:{path}")]),
         false => Ok(vec![]),
     };
     let (base, yours, theirs) = thread::scope(|scope| {
-        let (base, yours) = (scope.spawn(|| read(1)), scope.spawn(|| read(yours)));
-        let theirs = read(theirs);
+        let (base, yours) = (scope.spawn(|| read(1)), scope.spawn(|| read(yours_stage)));
+        let theirs = read(theirs_stage);
         (base.join().unwrap(), yours.join().unwrap(), theirs)
     });
     let versions = (decode_exact(&base?), decode_exact(&yours?), decode_exact(&theirs?));
@@ -140,6 +140,7 @@ pub fn load(git: &Git, path: &str) -> Result<Loaded, GitError> {
         git.run_codes(&[&["merge-file", "-p", "--diff3", &size], &labels[..], files].concat(), 0..=127)
     })?;
     let result = String::from_utf8_lossy(&result).into_owned();
+    let id = format!("{yours_stage}{entries}");
     Ok(Loaded::Merge(Merge { id, yours: yours.0, theirs: theirs.0, result, encoding }))
 }
 

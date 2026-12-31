@@ -5,7 +5,7 @@ use super::view::View;
 use super::{App, PushChoice, PushRow, PushWindow, Reply, Slot, dialog_window, model, set_rows, spawn};
 use crate::branches::{self, Branch};
 use crate::files::Row;
-use crate::git::{Git, GitError};
+use crate::git::{Cancel, Git, GitError};
 use crate::log::{self, Details, PAGE};
 use crate::push::{self, Outgoing};
 use crate::rebase::{self, Check, Outcome};
@@ -96,13 +96,17 @@ impl App {
     async fn skip_commit(self: Rc<Self>) {
         let Some(rebase) = self.commit.borrow().status.rebase.clone() else { return };
         let root = self.root();
-        let text = format!("{}\n\nAfter the rebase, your branch does not have this commit.", rebase.subject);
+        let text = format!(
+            "{}\n\nAfter the rebase, your branch does not have this commit. This also discards your changes in its files.",
+            rebase.subject
+        );
         if self.ask("Skip this commit?", &text, "Skip Commit").await && self.root() == root {
-            self.run_rebase("Skip Commit", rebase::skip).await;
+            self.run_rebase("Skip Commit", move |git| rebase::skip(git, &rebase)).await;
         }
     }
 
-    /// Runs a step of a rebase, and explains its result. Returns true if the rebase is complete.
+    /// Runs a step of a rebase, and explains its result. Returns true if the rebase is complete, and all open
+    /// changes are back.
     pub async fn run_rebase(
         self: &Rc<Self>,
         title: &str,
@@ -116,9 +120,10 @@ impl App {
             }
             Some(Ok(Outcome::Stashed)) => {
                 let text = "Git could not restore all changes that you did not commit. The Stash tab has a copy of \
-                            them. If the Commit tab shows conflicts, solve them there.";
+                            them. If the Commit tab shows conflicts, solve them there. \
+                            \"Theirs\" is then your open change.";
                 self.error("Some open changes do not fit", text).await;
-                true
+                false
             }
             Some(Err(error)) => self.report(title, Some(Err(error))).await,
             None => false,
@@ -128,8 +133,9 @@ impl App {
     pub async fn rebase_onto(self: Rc<Self>, branch: Branch) {
         let root = self.root();
         let name = branch.full_ref();
-        let check = match self.read(Slot::Message, move |git| rebase::check(git, &name)).await {
-            Some(Ok(check)) => check,
+        let job = move |git: &Git| Ok::<_, GitError>((branches::place(git)?, rebase::check(git, &name)?));
+        let (place, check) = match self.read(Slot::Message, job).await {
+            Some(Ok(result)) => result,
             Some(Err(error)) => return self.error("Rebase failed", &error.to_string()).await,
             None => return,
         };
@@ -140,28 +146,44 @@ impl App {
             let text = format!("{} already contains all commits of {}.", self.ui.get_branch_name(), branch.label());
             return self.error("Nothing to rebase", &text).await;
         }
-        self.rebase(check, branch.full_ref()).await;
+        self.rebase(place, check, branch.full_ref()).await;
     }
 
     /// Asks if the rebase has a problem, and then starts it. Returns true if it is complete.
-    async fn rebase(self: &Rc<Self>, check: Check, onto: String) -> bool {
+    async fn rebase(self: &Rc<Self>, place: (String, String), check: Check, onto: String) -> bool {
         let root = self.root();
         if let Some(warning) = rebase_warning(&check)
             && (!self.ask("Rebase these commits?", &warning, "Rebase Anyway").await || self.root() != root)
         {
             return false;
         }
-        self.run_rebase("Rebase", move |git| rebase::start(git, &onto)).await
+        let job = move |git: &Git| {
+            branches::check_place(git, &place)?;
+            rebase::start(git, &onto)
+        };
+        self.run_rebase("Rebase", job).await
     }
 
-    /// Asks how to combine the current branch with a remote branch, and does it. Returns true if this is complete.
-    pub async fn combine(self: &Rc<Self>, heading: &str, text: &str, remote: String) -> bool {
+    /// Asks how to combine the current branch with a remote branch, and does it. Returns the new last commit if this is
+    /// complete. With `head`, the current commit must be this one.
+    pub async fn combine(
+        self: &Rc<Self>,
+        heading: &str,
+        text: &str,
+        remote: String,
+        head: Option<&str>,
+    ) -> Option<String> {
         #[derive(Clone, Copy)]
         enum Way {
             Merge,
             Rebase,
         }
         let root = self.root();
+        let Some(Ok(place)) = self.read(Slot::Message, branches::place).await else { return None };
+        if self.root() != root || head.is_some_and(|head| head != place.1) {
+            self.error("The update stopped", branches::CHANGED).await;
+            return None;
+        }
         let window = dialog_window(heading, text, "Merge");
         window.set_other("Rebase".into());
         let reply = Reply::new();
@@ -176,37 +198,59 @@ impl App {
         let size = (window.get_start_width(), window.get_start_height());
         let way = self.modal(&window, size, false, |window| window.invoke_start(), reply).await;
         if self.root() != root {
-            return false;
+            return None;
         }
         let done = match way {
             None => false,
-            Some(Way::Merge) => self.write("Merge", move |git, _| branches::merge_remote(git, &remote)).await,
+            Some(Way::Merge) => {
+                let job = move |git: &Git, _: &_| {
+                    branches::check_place(git, &place)?;
+                    branches::merge_remote(git, &remote)
+                };
+                self.write("Merge", job).await
+            }
             Some(Way::Rebase) => {
                 let name = remote.clone();
                 match self.read(Slot::Message, move |git| rebase::check(git, &name)).await {
-                    Some(Ok(check)) if self.root() == root => self.rebase(check, remote).await,
+                    Some(Ok(check)) if self.root() == root => self.rebase(place, check, remote).await,
                     Some(Err(error)) => self.report("Rebase", Some(Err(error))).await,
                     _ => false,
                 }
             }
         };
         // A merge with conflicts is no error, but it is not complete.
-        done && self.root() == root
-            && self.read(Slot::Message, |git| status::load(git).is_ok_and(|status| !status.is_open())).await
-                == Some(true)
+        if !done || self.root() != root {
+            return None;
+        }
+        let head = |git: &Git| {
+            let is_open = status::load(git).ok()?.is_open();
+            branches::place(git).ok().filter(|_| !is_open).map(|(_, head)| head)
+        };
+        self.read(Slot::Message, head).await.flatten()
     }
 
     /// Gets the new commits after the remote refused a push, combines them, and pushes again.
     async fn update_and_push(self: &Rc<Self>, old: Outgoing) {
         let (root, remote) = (self.root(), old.remote.clone());
-        if !self.write("Fetch", move |git, cancel| branches::run_remote(git, &["fetch", &remote], cancel)).await
-            || self.root() != root
-        {
+        let (tracking, label) = (old.tracking(), old.target_label());
+        let fetch = move |git: &Git, cancel: &Cancel| {
+            branches::run_remote(git, &["fetch", &remote], cancel)?;
+            git.run(&["rev-parse", "--verify", "--quiet", &tracking]).map(drop).map_err(|error| {
+                let output = format!(
+                    "{label} has new commits, but this repository does not fetch that branch. \
+                     Change the fetch rule of the remote."
+                );
+                GitError { output, ..error }
+            })
+        };
+        if !self.write("Fetch", fetch).await || self.root() != root {
             return;
         }
         let text = format!("{} has new commits, so the push did not work.", old.target_label());
-        if self.combine("Merge or rebase, and push again?", &text, old.tracking()).await && self.root() == root {
-            self.write("Push", move |git, cancel| push::push_again(git, &old, cancel)).await;
+        let heading = "Merge or rebase, and push again?";
+        let head = self.combine(heading, &text, old.tracking(), Some(&old.head)).await;
+        if let Some(head) = head.filter(|_| self.root() == root) {
+            self.write("Push", move |git, cancel| push::push_again(git, &old, &head, cancel)).await;
         }
     }
 

@@ -102,6 +102,7 @@ Use a merge with these conflicts: a normal text, a file with CRLF line ends and 
 - Rebase with an open change that does not fit. The app tells you, and the Stash tab has a copy.
 - Rebase commits that are on a remote. The app asks first.
 - Start a rebase with a conflict in a terminal, and finish it in the app.
+- Start a rebase while another program locks a file with an open change. The app shows the error, and the Stash tab has the change.
 
 ## Branches, tags, and commits in the log
 

@@ -230,6 +230,21 @@ fn cancel_does_not_stop_a_pull_that_writes_files() {
 }
 
 #[test]
+fn notices_another_branch_or_commit() {
+    let repo = two_branches();
+    let seen = place(&repo.git).unwrap();
+    check_place(&repo.git, &seen).unwrap();
+    // The new branch has the same commit.
+    create(&repo.git, "x", None).unwrap();
+    assert!(check_place(&repo.git, &seen).is_err());
+    repo.sh(&["switch", "-q", "main"]);
+    check_place(&repo.git, &seen).unwrap();
+    repo.write("new", "new");
+    repo.commit_all("new");
+    assert!(check_place(&repo.git, &seen).is_err());
+}
+
+#[test]
 fn knows_a_merged_branch() {
     let repo = two_branches();
     let side = branch("side", None, false);

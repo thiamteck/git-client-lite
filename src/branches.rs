@@ -2,6 +2,8 @@ use crate::git::{Cancel, Git, GitError};
 use std::fs;
 use std::path::Path;
 
+pub(crate) const CHANGED: &str = "The branch changed in the meantime. Try again.";
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Branch {
     /// The name without the remote, such as `feature/x`.
@@ -172,6 +174,20 @@ pub fn pull(git: &Git, cancel: &Cancel) -> Result<(), GitError> {
     git.run(&["merge", "--quiet", "--ff-only", "@{upstream}"]).map(drop)
 }
 
+/// Returns the current branch and commit, to find out later if they changed.
+pub fn place(git: &Git) -> Result<(String, String), GitError> {
+    let branch = fs::read_to_string(git.git_path("HEAD")).unwrap_or_default();
+    Ok((branch, git.text(&["rev-parse", "HEAD"])?))
+}
+
+/// Fails if the current branch or commit is not the one that the user saw.
+pub fn check_place(git: &Git, seen: &(String, String)) -> Result<(), GitError> {
+    if place(git)? == *seen {
+        return Ok(());
+    }
+    Err(GitError { command: "git rev-parse HEAD".into(), output: CHANGED.into() })
+}
+
 /// Returns the remote that a local branch belongs to.
 pub fn remote_of(git: &Git, branch: &str) -> Option<String> {
     let remote = git.text(&["config", "--get", &format!("branch.{branch}.remote")]).ok()?;
@@ -182,8 +198,9 @@ pub fn remote_of(git: &Git, branch: &str) -> Option<String> {
 /// Returns the remote for the first push of the current branch, or for a tag.
 pub fn push_remote(git: &Git) -> Result<String, GitError> {
     let error = |output: &str| Err(GitError { command: "git push".into(), output: output.into() });
-    let branch = git.text(&["symbolic-ref", "--quiet", "--short", "HEAD"]).unwrap_or_default();
-    if let Some(remote) = remote_of(git, &branch) {
+    // The short name is different if a tag has the same name.
+    let branch = git.text(&["symbolic-ref", "--quiet", "HEAD"]).unwrap_or_default();
+    if let Some(remote) = remote_of(git, branch.trim_start_matches("refs/heads/")) {
         return Ok(remote);
     }
     let remotes = remotes(git)?;
