@@ -1,6 +1,8 @@
 use crate::git::{Git, GitError};
 use crate::status::{Entry, Kind};
 use crate::text::{Content, MAX_SIZE, decode};
+use crate::words;
+use std::ops::Range;
 use std::{fs, thread};
 
 /// A changed block. Line numbers start at 1, as in the output of Git.
@@ -34,6 +36,8 @@ pub struct Side {
     pub marks: Vec<(usize, Mark)>,
     /// Empty space that keeps both sides at the same height: the number of lines above it, and its size.
     pub gaps: Vec<(usize, usize)>,
+    /// The changed words: the line, and the bytes in it.
+    pub words: Vec<(usize, Range<usize>)>,
 }
 
 #[derive(Clone, Debug)]
@@ -153,8 +157,30 @@ fn compare(
         return Ok(one_side(old, new));
     }
     let blocks = parse_blocks(&diff?);
-    let (left, right) = sides(&blocks.iter().map(|block| block.hunk).collect::<Vec<_>>());
+    let hunks: Vec<Hunk> = blocks.iter().map(|block| block.hunk).collect();
+    let (mut left, mut right) = sides(&hunks);
+    if let (Content::Text(old), Content::Text(new)) = (&old, &new) {
+        (left.words, right.words) = changed_words(&hunks, old, new);
+    }
     Ok(FileDiff { old, new, left, right, blocks })
+}
+
+type Words = Vec<(usize, Range<usize>)>;
+
+/// Compares the first old line of each block with its first new line, the second one with the second one, and so on.
+fn changed_words(hunks: &[Hunk], old: &str, new: &str) -> (Words, Words) {
+    let (old, new): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
+    let (mut left, mut right) = (vec![], vec![]);
+    for hunk in hunks {
+        for i in 0..hunk.old_lines.min(hunk.new_lines) {
+            let (a, b) = (hunk.old_start - 1 + i, hunk.new_start - 1 + i);
+            let (Some(old), Some(new)) = (old.get(a), new.get(b)) else { continue };
+            let words = words::changed(old, new);
+            left.extend(words.0.into_iter().map(|range| (a, range)));
+            right.extend(words.1.into_iter().map(|range| (b, range)));
+        }
+    }
+    (left, right)
 }
 
 pub fn worktree_file(git: &Git, path: &str) -> Content {

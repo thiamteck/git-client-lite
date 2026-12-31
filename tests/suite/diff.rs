@@ -33,14 +33,14 @@ fn hunk_headers() {
 #[test]
 fn one_changed_line_becomes_two() {
     let (left, right) = sides(&[hunk(7, 1, 7, 2)]);
-    assert_eq!(left, Side { marks: vec![(6, Mark::Changed)], gaps: vec![(7, 1)] });
-    assert_eq!(right, Side { marks: vec![(6, Mark::Changed), (7, Mark::Changed)], gaps: vec![] });
+    assert_eq!(left, Side { marks: vec![(6, Mark::Changed)], gaps: vec![(7, 1)], words: vec![] });
+    assert_eq!(right, Side { marks: vec![(6, Mark::Changed), (7, Mark::Changed)], gaps: vec![], words: vec![] });
 }
 
 #[test]
 fn lines_added_at_the_top() {
     let (left, right) = sides(&[hunk(0, 0, 1, 3)]);
-    assert_eq!(left, Side { marks: vec![], gaps: vec![(0, 3)] });
+    assert_eq!(left, Side { marks: vec![], gaps: vec![(0, 3)], words: vec![] });
     assert_eq!(right.marks, [(0, Mark::Added), (1, Mark::Added), (2, Mark::Added)]);
 }
 
@@ -157,4 +157,14 @@ fn folder_entry_is_missing() {
     repo.write("folder/a", "x");
     assert_eq!(worktree_file(&repo.git, "folder"), Content::Missing);
     assert_eq!(worktree_file(&repo.git, "folder/a"), text("x"));
+}
+
+#[test]
+fn pairs_the_lines_of_a_block() {
+    let repo = TestRepo::new();
+    repo.write("a", "top\r\nlet a = 1;\r\nend\r\n");
+    repo.commit_all("one");
+    repo.write("a", "top\r\nlet a = 2;\r\nlet b = 1;\r\nend\r\nlast line\r\n");
+    let diff = worktree_diff(&repo.git, &entry(&repo, "a")).unwrap();
+    assert_eq!((diff.left.words, diff.right.words), (vec![(1, 8..9)], vec![(1, 8..9)]));
 }

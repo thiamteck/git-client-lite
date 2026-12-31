@@ -44,6 +44,9 @@ const UNCHECKED: usize = 5;
 /// The margin with the arrow that reverts a block.
 const REVERT_MARGIN: usize = 3;
 const REVERT: usize = 6;
+/// The background of a changed word. The lexers use the numbers before 8.
+const WORD_INDICATOR: usize = 8;
+const WORD: u32 = 0x4f7ba3;
 
 type OnEvent = Rc<dyn Fn(EditorEvent)>;
 
@@ -473,6 +476,12 @@ fn prepare_pane(pane: HWND) {
     send(pane, SCI_MARKERDEFINE, REVERT, SC_MARK_CHARACTER as isize + '»' as isize);
     send(pane, SCI_MARKERSETFORE, REVERT, color(BUTTON));
     send(pane, SCI_MARKERSETBACK, REVERT, color(BACKGROUND));
+    send(pane, SCI_INDICSETSTYLE, WORD_INDICATOR, INDIC_FULLBOX as isize);
+    send(pane, SCI_INDICSETFORE, WORD_INDICATOR, color(WORD));
+    send(pane, SCI_INDICSETALPHA, WORD_INDICATOR, 255);
+    send(pane, SCI_INDICSETOUTLINEALPHA, WORD_INDICATOR, 255);
+    send(pane, SCI_INDICSETUNDER, WORD_INDICATOR, 1);
+    send(pane, SCI_SETINDICATORCURRENT, WORD_INDICATOR, 0);
     // The app does not need events for its own changes.
     send(pane, SCI_SETMODEVENTMASK, 0, 0);
     send(pane, SCI_SETMARGINLEFT, 0, 6);
@@ -566,6 +575,11 @@ fn mark_pane(window: HWND, side: &Side, shift: usize) {
         // The style must cover the text, and an empty text removes the gap.
         send_text(window, SCI_ANNOTATIONSETTEXT, line, &vec![" "; *size].join("\n"));
         send(window, SCI_ANNOTATIONSETSTYLE, line, GAP_STYLE as isize);
+    }
+    // A new text has no indicators, so there is nothing to clear.
+    for (line, words) in &side.words {
+        let start = send(window, SCI_POSITIONFROMLINE, line + shift, 0) as usize + words.start;
+        send(window, SCI_INDICATORFILLRANGE, start, words.len() as isize);
     }
 }
 

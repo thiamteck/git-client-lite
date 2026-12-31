@@ -259,7 +259,7 @@ fn align(yours: &[Hunk], theirs: &[Hunk]) -> [Side; 3] {
     let ((yours, first), (theirs, second)) = (diff::sides(yours), diff::sides(theirs));
     let marks = [yours.marks, [first.marks, second.marks].concat(), theirs.marks];
     let mut gaps = gaps.into_iter();
-    marks.map(|marks| Side { marks, gaps: gaps.next().unwrap().into_iter().collect() })
+    marks.map(|marks| Side { marks, gaps: gaps.next().unwrap().into_iter().collect(), words: vec![] })
 }
 
 /// Tells if the file on disk is not the one that the merge wrote. If Git does not know it, this returns true.

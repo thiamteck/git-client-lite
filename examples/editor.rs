@@ -77,6 +77,7 @@ fn main() {
             }
             EditorEvent::Changed => realign(),
             EditorEvent::Key(key) => println!("{key:?}"),
+            EditorEvent::Check(_) | EditorEvent::Revert(_) => {}
         }
     });
     let show = {
