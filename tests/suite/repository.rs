@@ -53,7 +53,7 @@ fn a_clone_does_not_touch_other_files() {
     fs::create_dir(&full).unwrap();
     fs::write(full.join("mine"), "x").unwrap();
     fs::write(parent.path().join("file"), "x").unwrap();
-    for name in ["full", "file", "", "..", ".", "a/b", r"a\b", "full/", "C:"] {
+    for name in ["full", "file", "", "..", ".", "a/b", r"a\b", "full/", "C:", "...", ". .", "new."] {
         assert!(clone(&url(&source), parent.path(), name, &Cancel::default()).is_err(), "{name}");
     }
     assert!(clone(&url(&source), &parent.path().join("missing"), "a", &Cancel::default()).is_err());
@@ -76,7 +76,7 @@ fn a_link_is_not_an_empty_folder() {
 #[test]
 fn a_failed_clone_leaves_no_folder() {
     let parent = tempfile::tempdir().unwrap();
-    let missing = "https://sam:secret@localhost:1/missing";
+    let missing = "https://sam:secret@127.0.0.1:1/missing";
     let error = clone(missing, parent.path(), "a", &Cancel::default()).unwrap_err();
     assert!(!error.to_string().contains("secret"), "{error}");
     assert!(is_empty(parent.path()));
@@ -127,4 +127,15 @@ fn creates_a_repository_and_keeps_the_files() {
     assert_eq!(root.canonicalize().unwrap(), path.canonicalize().unwrap());
     create(&path.join("in")).unwrap();
     assert_eq!(check(&path.join("in")).unwrap(), Place::Repository);
+}
+
+#[test]
+fn a_name_of_dots_is_not_the_parent_folder() {
+    let source = source();
+    for name in ["...", ". .", "new."] {
+        // Windows removes dots at the end of a name.
+        let parent = tempfile::tempdir().unwrap();
+        assert!(clone(&url(&source), parent.path(), name, &Cancel::default()).is_err());
+        assert!(parent.path().exists() && is_empty(parent.path()), "{name}");
+    }
 }

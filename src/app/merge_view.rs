@@ -1,5 +1,6 @@
 //! The three panes of a file with conflicts, and the commands that solve it.
 
+use super::repositories::CLONE;
 use super::view::View;
 use super::{App, Slot, spawn};
 use crate::commit;
@@ -38,13 +39,18 @@ impl App {
         ui.on_apply_merge(self.handler(|app| spawn(app.clone().apply_merge())));
         let app = self.clone();
         ui.window().on_close_requested(move || {
-            if !app.merges.borrow().values().any(|draft| draft.edited) {
+            let edited = app.merges.borrow().values().any(|draft| draft.edited);
+            let cloning = app.ui.get_busy() == CLONE;
+            if !edited && !cloning {
                 return slint::CloseRequestResponse::HideWindow;
             }
             let app = app.clone();
             spawn(async move {
+                if cloning && !app.stop_clone().await {
+                    return;
+                }
                 let text = "A file has a merge result that you did not apply. The app does not save it.";
-                if app.ask("Close without Apply?", text, "Close").await {
+                if !edited || app.ask("Close without Apply?", text, "Close").await {
                     app.ui.hide().unwrap();
                 }
             });

@@ -55,36 +55,57 @@ pub fn add(git: &Git, name: &str, url: &str) -> Result<(), GitError> {
 pub fn change(git: &Git, old: &Remote, name: &str, url: &str) -> Result<(), GitError> {
     let (name, url) = checked(git, name, url)?;
     if name != old.name {
-        git.run(&["remote", "rename", "--", &old.name, name])?;
+        // Git 2.34 does not accept `--` here.
+        git.run(&["remote", "rename", &old.name, name])?;
     }
     if url != old.url {
-        hidden(url, git.run(&["remote", "set-url", "--", name, url]))?;
+        // A remote can have more URLs, and `git remote set-url` then fails. This changes only the first one.
+        let key = format!("remote.{name}.url");
+        let result = git.run(&["config", "--fixed-value", &key, url, &old.url]);
+        hidden(url, hidden(&old.url, result))?;
     }
     Ok(())
 }
 
 /// Removes the entry and its remote branches from this repository.
 pub fn remove(git: &Git, name: &str) -> Result<(), GitError> {
-    git.run(&["remote", "remove", "--", name]).map(drop)
+    git.run(&["remote", "remove", name]).map(drop)
 }
 
 pub fn fetch(git: &Git, name: &str, cancel: &Cancel) -> Result<(), GitError> {
-    run_remote(git, &["fetch", "--prune", "--", name], cancel)
+    let url = git.text(&["config", "--get", &format!("remote.{name}.url")]).unwrap_or_default();
+    hidden(&url, run_remote(git, &["fetch", "--prune", "--", name], cancel))
 }
 
-fn hidden(url: &str, result: Result<Vec<u8>, GitError>) -> Result<(), GitError> {
-    let hide = |text: String| text.replace(url, &hide_password(url));
+fn hidden<T>(url: &str, result: Result<T, GitError>) -> Result<(), GitError> {
+    let hide = |text: String| hide_password_in(&text, url);
     result.map(drop).map_err(|error| GitError { command: hide(error.command), output: hide(error.output) })
 }
 
-/// Replaces the password in a URL such as `https://name:password@host/path`.
-pub fn hide_password(url: &str) -> String {
-    let hide = || {
-        let start = url.find("://")? + 3;
-        let host = url[start..].split('/').next()?;
-        let user = &host[..host.rfind('@')?];
-        let colon = start + user.find(':')?;
-        Some(format!("{}:***{}", &url[..colon], &url[start + user.len()..]))
+/// Finds the user name and the password in a URL such as `https://name:password@host/path`, and returns the start of
+/// the password and its end.
+fn password(url: &str) -> Option<(usize, usize)> {
+    let start = url.find("://")? + 3;
+    let rest = &url[start..];
+    let host = rest.split('/').next()?;
+    let end = match host.rfind('@') {
+        Some(end) => end,
+        // Without an `@`, this is a port, or a password with a slash that has no escape.
+        None if host.rsplit(':').next()?.bytes().all(|byte| byte.is_ascii_digit()) => return None,
+        None => rest.rfind('@')?,
     };
-    hide().unwrap_or_else(|| url.into())
+    let colon = rest[..end].find(':')?;
+    Some((start + colon + 1, start + end))
+}
+
+/// Replaces the password in a URL.
+pub fn hide_password(url: &str) -> String {
+    password(url).map_or(url.into(), |(start, end)| format!("{}***{}", &url[..start], &url[end..]))
+}
+
+/// Replaces the password of a URL in an output of Git, also in other URLs with the same user.
+pub fn hide_password_in(text: &str, url: &str) -> String {
+    let Some((start, end)) = password(url) else { return text.into() };
+    let user = url.find("://").map_or(0, |i| i + 3);
+    text.replace(&url[user..=end], &format!("{}***@", &url[user..start]))
 }

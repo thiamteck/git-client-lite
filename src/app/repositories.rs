@@ -2,14 +2,17 @@
 
 use super::{App, CloneWindow, RemoteAction, RemoteRow, RemoteWindow, RemotesWindow, Reply, Slot};
 use super::{background, display, model, spawn};
-use crate::git::{CANCELED, Git};
+use crate::git::{CANCELED, Cancel, Git};
 use crate::remotes::{self, Remote, hide_password};
 use crate::repository::{self, Place};
 use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Duration;
 
+/// The title of the running command.
+pub const CLONE: &str = "Clone";
 const BUSY: &str = "A Git command still runs. Try again after it ends.";
 
 /// What the list shows for a remote.
@@ -71,7 +74,7 @@ impl App {
             (url, folder, name) = (window.get_url().into(), window.get_folder().into(), window.get_name().into());
             let (parent, values) = (PathBuf::from(folder.trim()), (url.clone(), name.clone()));
             let job = move |git: &Git, cancel: &_| repository::clone(&values.0, git.root(), &values.1, cancel);
-            match self.run_in(Git::outside(&parent), "Clone", job).await {
+            match self.run_in(Git::outside(&parent), CLONE, job).await {
                 Some(Ok((folder, failure))) => {
                     self.open(&folder).await;
                     if let Some(failure) = failure {
@@ -84,6 +87,20 @@ impl App {
                 None => self.error("Clone failed", BUSY).await,
             }
         }
+    }
+
+    /// Asks before the app closes during a clone. Returns true after the clone ended and its folder is gone.
+    pub async fn stop_clone(self: &Rc<Self>) -> bool {
+        let text = "A clone still runs. If you close the app, it deletes the new folder.";
+        if !self.ask("Stop the clone?", text, "Stop").await {
+            return false;
+        }
+        let cancel = self.writing.borrow().clone();
+        background(move || cancel.iter().for_each(Cancel::cancel)).await;
+        while self.writing.borrow().is_some() {
+            background(|| std::thread::sleep(Duration::from_millis(50))).await;
+        }
+        true
     }
 
     pub async fn create_repository(self: Rc<Self>) {
@@ -133,6 +150,10 @@ impl App {
             });
             let size = (window.get_start_width(), window.get_start_height());
             let action = self.modal(&window, size, false, |window| window.invoke_start(), reply).await;
+            // Another repository can finish its start while the list is open.
+            if self.root() != root {
+                return;
+            }
             current = window.get_current();
             let remote = list.get(current as usize).cloned();
             match (action, remote) {
@@ -189,7 +210,8 @@ impl App {
 
     async fn remove_remote(self: &Rc<Self>, name: String) {
         let (heading, root) = (format!("Remove the remote {name}?"), self.root());
-        let text = "This removes the entry and its remote branches from this computer. The server does not change.";
+        let text = "This removes the entry and its remote branches from this computer. The server does not change.\n\n\
+                    Local branches that follow this remote lose this connection. Their commits stay.";
         if self.ask(&heading, text, "Remove").await && self.root() == root {
             self.write("Remove Remote", move |git, _| remotes::remove(git, &name)).await;
         }

@@ -2,7 +2,7 @@
 
 use crate::branches::run_remote;
 use crate::git::{CANCELED, Cancel, Git, GitError, OpenError};
-use crate::remotes::hide_password;
+use crate::remotes::hide_password_in;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 use std::{fs, io, thread};
@@ -27,17 +27,17 @@ pub fn clone(url: &str, parent: &Path, name: &str, cancel: &Cancel) -> Result<(P
         return Err(error(format!("The folder {} does not exist.", parent.display())));
     }
     let mut parts = Path::new(name).components();
-    if !matches!((parts.next(), parts.next()), (Some(Component::Normal(part)), None) if part == name) {
+    let is_one_part = matches!((parts.next(), parts.next()), (Some(Component::Normal(part)), None) if part == name);
+    // Windows removes the dots at the end, so `...` is the parent folder.
+    if !is_one_part || name.ends_with('.') {
         return Err(error("The name of the new folder is not valid.".into()));
     }
     let folder = parent.join(name);
     make_folder(&folder).map_err(|e| error(format!("The app cannot create {}: {e}", folder.display())))?;
     let args = ["clone", "--quiet", "--recurse-submodules", "--", url, &folder.to_string_lossy()];
     let Err(failure) = run_remote(&Git::outside(parent), &args, cancel) else { return Ok((folder, None)) };
-    let mut failure = GitError {
-        command: failure.command.replace(url, &hide_password(url)),
-        output: failure.output.replace(url, &hide_password(url)),
-    };
+    let mut failure =
+        GitError { command: hide_password_in(&failure.command, url), output: hide_password_in(&failure.output, url) };
     // Git removes its files after an error, but keeps a repository in which only some files are missing.
     if failure.output != CANCELED && folder.join(".git").exists() {
         return Ok((folder, Some(failure)));

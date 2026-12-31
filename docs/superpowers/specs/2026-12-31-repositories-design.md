@@ -14,6 +14,7 @@ The user can start with a repository, and connect it to servers, without a termi
 - The app also gets submodules. If Git got the repository but reports an error, the app opens the repository and shows the error. Examples are a missing submodule and a file name that Windows does not allow.
 - The user can cancel a clone. The app creates the new folder itself, so it can delete the folder after a cancel or an error.
 - A link to another folder does not count as an empty folder, because a delete can then reach other files.
+- If the user closes the app during a clone, the app asks first. Then it stops the clone and deletes the folder.
 - After an error, the dialog opens again with the same values.
 - The windows of Git ask for a password, as for a fetch.
 
@@ -29,6 +30,7 @@ The user can start with a repository, and connect it to servers, without a termi
 - "Add..." and "Edit..." open a dialog with the name and the URL. "Remove..." asks first.
 - After a new remote or a new URL, the app fetches from it. If the fetch fails, the remote stays.
 - "Edit..." changes the name before the URL, because Git can refuse the name. Local branches stay connected after a new name.
+- A remote can have several URLs. The app shows and changes only the first one.
 - "Remove..." deletes the entry and its remote branches on this computer. The server does not change.
 - The list and the errors show `***` in place of a password in a URL.
 - A name cannot start with `-`, because Git reads it as an option.
