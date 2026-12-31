@@ -7,6 +7,8 @@ pub enum Scope {
     All,
     /// A full name, such as `refs/remotes/origin/main`.
     Ref(String),
+    /// The commits of `HEAD` that no remote branch has.
+    Unpushed,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -79,6 +81,7 @@ pub fn load(git: &Git, scope: &Scope, filter: &Filter, skip: usize) -> Result<Ve
     args.extend(options.iter().map(String::as_str));
     match scope {
         Scope::Ref(name) => args.push(name),
+        Scope::Unpushed => args.extend(["HEAD", "--not", "--remotes"]),
         Scope::All => {
             args.extend(["--branches", "--remotes"]);
             if git.base() != EMPTY_TREE {

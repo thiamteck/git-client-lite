@@ -7,6 +7,7 @@ mod log_panel;
 mod merge_view;
 mod ref_actions;
 mod stash_tab;
+mod sync;
 mod view;
 
 use crate::blame;
@@ -118,6 +119,7 @@ pub enum Slot {
     Blame,
     Stashes,
     StashFiles,
+    Push,
 }
 
 pub struct App {
@@ -125,7 +127,7 @@ pub struct App {
     editor: RefCell<Option<Editor>>,
     state: RefCell<State>,
     git: RefCell<Option<Git>>,
-    reads: [Cell<u64>; 11],
+    reads: [Cell<u64>; 12],
     /// Set while a command that changes the repository runs.
     writing: RefCell<Option<Cancel>>,
     menu: RefCell<Option<MenuWindow>>,
@@ -720,7 +722,7 @@ impl App {
             move |accepted| reply.send(accepted)
         });
         let size = (window.get_start_width(), window.get_start_height());
-        self.modal(window, size, |window| window.invoke_start(), reply).await
+        self.modal(window, size, false, |window| window.invoke_start(), reply).await
     }
 
     async fn about(self: Rc<Self>) {
@@ -733,30 +735,33 @@ impl App {
             move || reply.send(true)
         });
         let size = (window.get_start_width(), window.get_start_height());
-        self.modal(&window, size, |window| window.invoke_start(), reply).await;
+        self.modal(&window, size, false, |window| window.invoke_start(), reply).await;
     }
 
-    /// Shows a window over the main window, and blocks the main window until the reply.
-    async fn modal<W: ComponentHandle>(
+    /// Shows a window over the main window, and blocks the main window until the reply. A `low` window leaves the view
+    /// area visible. If the user closes the window, the reply is the default value.
+    async fn modal<W: ComponentHandle, T: Default + 'static>(
         &self,
         window: &W,
         (width, height): (f32, f32),
+        low: bool,
         start: impl Fn(&W),
-        reply: Reply<bool>,
-    ) -> bool {
+        reply: Reply<T>,
+    ) -> T {
         window.window().on_close_requested({
             let reply = reply.clone();
             move || {
-                reply.send(false);
+                reply.send(T::default());
                 slint::CloseRequestResponse::HideWindow
             }
         });
         let main = self.ui.window();
         let scale = main.scale_factor();
         let (position, outer) = (main.position(), main.size());
+        let space = outer.height as i32 - (height * scale) as i32;
         window.window().set_position(PhysicalPosition::new(
             position.x + (outer.width as i32 - (width * scale) as i32) / 2,
-            position.y + (outer.height as i32 - (height * scale) as i32) / 2,
+            position.y + if low { space } else { space / 2 },
         ));
         window.show().unwrap();
         start(window);
@@ -764,13 +769,13 @@ impl App {
         if let Some(owner) = owner {
             win::enable(owner, false);
         }
-        let accepted = reply.receive().await;
+        let answer = reply.receive().await;
         // Enable the main window first. Otherwise Windows activates another program.
         if let Some(owner) = owner {
             win::enable(owner, true);
         }
         window.hide().unwrap();
-        accepted
+        answer
     }
 }
 

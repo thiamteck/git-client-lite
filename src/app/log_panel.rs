@@ -152,8 +152,8 @@ impl Target {
     /// The full name, as the start of a new branch.
     pub fn start(&self) -> Option<String> {
         match self.scope() {
-            Scope::All => None,
             Scope::Ref(name) => Some(name),
+            _ => None,
         }
     }
 }
@@ -229,6 +229,24 @@ pub fn status_color(status: char) -> i32 {
         'D' => 2,
         _ => 0,
     }
+}
+
+/// Builds the visible rows of the changed files of a commit, for the code and for the window.
+pub fn file_rows(changes: &[Change], tree: bool, closed: &HashSet<String>) -> (Vec<Row>, Vec<FileRow>) {
+    let kinds: HashMap<&str, i32> =
+        changes.iter().map(|change| (change.path.as_str(), status_color(change.status))).collect();
+    let paths: Vec<&str> = changes.iter().map(|change| change.path.as_str()).collect();
+    let rows = files::change_rows(&paths, tree, &|folder| closed.contains(folder));
+    let shown = rows.iter().map(|row| FileRow {
+        depth: row.depth as i32,
+        name: row.name.as_str().into(),
+        detail: if tree { "".into() } else { folder_of(&row.path).into() },
+        folder: row.folder,
+        open: row.open,
+        kind: kinds.get(row.path.as_str()).copied().unwrap_or(0),
+    });
+    let shown = shown.collect();
+    (rows, shown)
 }
 
 impl LogPanel {
@@ -560,24 +578,12 @@ impl App {
     pub fn update_commit_files(&self) {
         let mut log = self.log.borrow_mut();
         let changes = log.details.as_ref().map_or(&[][..], |(_, details)| &details.changes);
-        let kinds: HashMap<&str, i32> =
-            changes.iter().map(|change| (change.path.as_str(), status_color(change.status))).collect();
-        let paths: Vec<&str> = changes.iter().map(|change| change.path.as_str()).collect();
-        let tree = self.ui.get_folder_tree();
-        let rows = files::change_rows(&paths, tree, &|folder| log.closed.contains(folder));
-        let shown = rows.iter().map(|row| FileRow {
-            depth: row.depth as i32,
-            name: row.name.as_str().into(),
-            detail: if tree { "".into() } else { folder_of(&row.path).into() },
-            folder: row.folder,
-            open: row.open,
-            kind: kinds.get(row.path.as_str()).copied().unwrap_or(0),
-        });
+        let (rows, shown) = file_rows(changes, self.ui.get_folder_tree(), &log.closed);
         // Keep the selection on the same file.
         let current = log.files.get(self.ui.get_current_commit_file() as usize);
         let current = current.and_then(|old| rows.iter().position(|row| row.path == old.path));
         self.ui.set_current_commit_file(current.map_or(-1, |row| row as i32));
-        set_rows(&self.ui.get_commit_files(), shown.collect());
+        set_rows(&self.ui.get_commit_files(), shown);
         log.files = rows;
     }
 

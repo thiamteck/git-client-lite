@@ -11,6 +11,7 @@ mod log;
 mod merge;
 mod part;
 mod pick;
+mod push;
 mod stash;
 mod state;
 mod status;

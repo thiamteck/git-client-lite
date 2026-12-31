@@ -2,7 +2,6 @@
 
 use super::view::View;
 use super::{App, Check, CommitRow, MenuItem, Slot, item, spawn};
-use crate::branches;
 use crate::commit;
 use crate::diff::Block;
 use crate::editor::Editor;
@@ -519,7 +518,7 @@ impl App {
         }
         self.commit.borrow_mut().typed.clear();
         if push {
-            self.write("Push", branches::push).await;
+            self.push().await;
         }
     }
 

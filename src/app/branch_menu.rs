@@ -41,7 +41,7 @@ impl App {
         let ui = &self.ui;
         ui.on_fetch(self.handler(|app| app.run_remote("Fetch", branches::fetch)));
         ui.on_pull(self.handler(|app| spawn(app.clone().pull())));
-        ui.on_push(self.handler(|app| app.run_remote("Push", branches::push)));
+        ui.on_push(self.handler(|app| spawn(app.clone().push())));
         let app = self.clone();
         ui.on_branch_menu(move |x, y| {
             let branches = app.log.borrow().branches.clone();

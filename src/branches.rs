@@ -46,7 +46,7 @@ pub fn list(git: &Git) -> Result<Vec<Branch>, GitError> {
     Ok(text.lines().filter_map(branch).collect())
 }
 
-fn remotes(git: &Git) -> Result<Vec<String>, GitError> {
+pub(crate) fn remotes(git: &Git) -> Result<Vec<String>, GitError> {
     Ok(git.text(&["remote"])?.lines().map(String::from).collect())
 }
 
@@ -165,17 +165,6 @@ pub fn pull(git: &Git, cancel: &Cancel) -> Result<(), GitError> {
         .map_err(|_| GitError { command: "git pull".into(), output: "This branch has no upstream branch.".into() })?;
     run_remote(git, &["fetch"], cancel)?;
     git.run(&["merge", "--quiet", "--ff-only", "@{upstream}"]).map(drop)
-}
-
-pub fn push(git: &Git, cancel: &Cancel) -> Result<(), GitError> {
-    if git.run(&["symbolic-ref", "--quiet", "HEAD"]).is_err() {
-        let output = "Switch to a branch before you push.".into();
-        return Err(GitError { command: "git push".into(), output });
-    }
-    if git.run(&["rev-parse", "--verify", "--quiet", "@{upstream}"]).is_ok() {
-        return run_remote(git, &["push"], cancel);
-    }
-    run_remote(git, &["push", "--set-upstream", &push_remote(git)?, "HEAD"], cancel)
 }
 
 /// Returns the remote that a local branch belongs to.

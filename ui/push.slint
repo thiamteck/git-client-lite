@@ -1,0 +1,104 @@
+import { ListView } from "std-widgets.slint";
+import { Theme, Label, Push } from "theme.slint";
+import { FileList, FileRow } from "files.slint";
+
+export struct PushRow { subject: string, author: string, date: string }
+export enum PushChoice { cancel, push, force }
+
+/// Shows the commits of a push before it starts.
+export component PushWindow inherits Window {
+    /// The branch and its target.
+    in property <string> target;
+    in property <string> note;
+    in property <bool> warning;
+    in property <[PushRow]> commits;
+    in-out property <int> current: -1;
+    in property <[FileRow]> files <=> file-list.rows;
+    in-out property <int> current-file <=> file-list.current;
+    in property <bool> can-push;
+    in property <bool> can-force;
+    callback select(int);
+    callback select-file <=> file-list.select;
+    callback fold-file <=> file-list.fold;
+    callback done(PushChoice);
+    title: "Push Commits";
+    background: Theme.background;
+    default-font-family: Theme.font;
+    default-font-size: 13px;
+    out property <length> start-width: 820px;
+    out property <length> start-height: 330px;
+    preferred-width: root.start-width;
+    preferred-height: root.start-height;
+    min-width: 480px;
+    min-height: 220px;
+    public function start() { list-keys.focus(); root.go(0); }
+    function go(row: int) {
+        if (row >= 0 && row < root.commits.length) {
+            root.current = row;
+            root.select(row);
+            list.content-y = Theme.reveal(row, list.content-y, list.visible-height);
+        }
+    }
+    FocusScope {
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) { root.done(PushChoice.cancel); return accept; }
+            if (event.text == Key.Return) { if (root.can-push) { root.done(PushChoice.push); } return accept; }
+            reject
+        }
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            Label { text: root.target; font-weight: 700; }
+            HorizontalLayout {
+                vertical-stretch: 1;
+                spacing: 8px;
+                Rectangle {
+                    horizontal-stretch: 3;
+                    preferred-width: 0px;
+                    background: Theme.editor;
+                    clip: true;
+                    list-keys := FocusScope {
+                        key-pressed(event) => {
+                            if (event.text == Key.DownArrow) { root.go(root.current + 1); return accept; }
+                            if (event.text == Key.UpArrow) { root.go(root.current - 1); return accept; }
+                            reject
+                        }
+                        list := ListView {
+                            for row[i] in root.commits: Rectangle {
+                                height: Theme.row;
+                                background: i == root.current ? Theme.selection : touch.has-hover ? Theme.hover : transparent;
+                                accessible-role: list-item;
+                                accessible-label: row.subject;
+                                accessible-action-default => { root.go(i); }
+                                touch := TouchArea { clicked => { list-keys.focus(); root.go(i); } }
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    spacing: 8px;
+                                    Label { text: row.subject; horizontal-stretch: 1; min-width: 60px; preferred-width: 0px; }
+                                    Label { text: row.author; width: 90px; color: Theme.dim; }
+                                    Label { text: row.date; width: 115px; color: Theme.dim; }
+                                }
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 2;
+                    preferred-width: 0px;
+                    background: Theme.editor;
+                    clip: true;
+                    file-list := FileList { }
+                }
+            }
+            Label { text: root.note; color: root.warning ? Theme.error : Theme.dim; wrap: word-wrap; overflow: clip; }
+            HorizontalLayout {
+                spacing: 8px;
+                Push { text: "Force Push..."; selected: self.enabled; enabled: root.can-force; clicked => { root.done(PushChoice.force); } }
+                Rectangle { horizontal-stretch: 1; }
+                Push { text: "Push"; primary: true; enabled: root.can-push; clicked => { root.done(PushChoice.push); } }
+                Push { text: "Cancel"; clicked => { root.done(PushChoice.cancel); } }
+            }
+        }
+    }
+}

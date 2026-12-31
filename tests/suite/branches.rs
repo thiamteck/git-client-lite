@@ -1,4 +1,5 @@
 use crate::common::TestRepo;
+use crate::push::push_now as push;
 use git_client_lite::branches::*;
 use git_client_lite::commit::merge_message;
 use git_client_lite::git::Cancel;
@@ -7,7 +8,7 @@ use git_client_lite::status::{self, Operation};
 use std::path::PathBuf;
 
 /// A bare remote with the branches `main` and `feature/x`, and one clone of it.
-fn remote() -> (tempfile::TempDir, PathBuf, TestRepo) {
+pub fn remote() -> (tempfile::TempDir, PathBuf, TestRepo) {
     let source = TestRepo::new();
     source.write("a", "one\n");
     source.commit_all("one");
