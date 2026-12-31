@@ -1,6 +1,7 @@
 use crate::git::{Git, GitError};
 use crate::log::Change;
 use std::collections::{HashMap, HashSet};
+use std::fs;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
@@ -46,9 +47,17 @@ pub enum Operation {
     Revert,
 }
 
+/// The commit at which a rebase stopped.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rebase {
+    pub step: usize,
+    pub total: usize,
+    pub subject: String,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Status {
-    /// The branch name, or the short hash for a detached HEAD.
+    /// The branch name, or the short hash for a detached HEAD. During a rebase, it is the name of the moving branch.
     pub head: String,
     pub detached: bool,
     pub upstream: Option<String>,
@@ -56,6 +65,8 @@ pub struct Status {
     pub behind: u32,
     pub has_commits: bool,
     pub operation: Operation,
+    /// Set during a rebase that the app can finish.
+    pub rebase: Option<Rebase>,
     /// The operation has several commits. Only a terminal can start it, and the app does not touch it.
     pub sequence: bool,
     pub staged: Vec<String>,
@@ -73,6 +84,13 @@ pub fn load(git: &Git) -> Result<Status, GitError> {
     let mut status = parse(&String::from_utf8_lossy(&out));
     status.operation = operation(git);
     status.sequence = git.git_path("sequencer").exists();
+    if status.operation == Operation::Rebase {
+        status.rebase = rebase(git);
+        let name = fs::read_to_string(git.git_path("rebase-merge/head-name")).unwrap_or_default();
+        if let Some(name) = name.trim().strip_prefix("refs/heads/") {
+            status.head = name.into();
+        }
+    }
     let selected = match status.operation {
         Operation::CherryPick => Some("CHERRY_PICK_HEAD"),
         Operation::Revert => Some("REVERT_HEAD"),
@@ -91,6 +109,15 @@ pub fn load(git: &Git) -> Result<Status, GitError> {
         entry.on_disk = entry.kind != Kind::Deleted || git.is_on_disk(&entry.path);
     }
     Ok(status)
+}
+
+/// The old type of a rebase has its files in another folder.
+fn rebase(git: &Git) -> Option<Rebase> {
+    let read = |name: &str| fs::read_to_string(git.git_path("rebase-merge").join(name)).ok();
+    let number = |name: &str| read(name)?.trim().parse().ok();
+    let message = read("message").unwrap_or_default();
+    let subject = message.lines().next().unwrap_or_default().into();
+    Some(Rebase { step: number("msgnum")?, total: number("end")?, subject })
 }
 
 fn operation(git: &Git) -> Operation {
@@ -177,7 +204,7 @@ impl Status {
 
     /// Tells if the app can solve the conflicts, and finish the operation.
     pub fn can_solve(&self) -> bool {
-        self.operation != Operation::Rebase && !self.sequence
+        (self.operation != Operation::Rebase || self.rebase.is_some()) && !self.sequence
     }
 
     /// Returns the files that are new or have a new name. Git can know them without their content.

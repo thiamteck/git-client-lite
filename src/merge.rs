@@ -54,7 +54,13 @@ fn entries(git: &Git, path: &str) -> Result<String, GitError> {
     git.text(&["ls-files", "-u", "-z", "--", path])
 }
 
-/// Tells if the entries have a stage: 1 is the base, 2 is yours, and 3 is theirs.
+/// Returns the stages of your version and of their version. A rebase starts at the other branch and puts your commits on
+/// it, so Git swaps the two.
+fn stages(git: &Git) -> (usize, usize) {
+    if git.git_path("rebase-merge").exists() { (3, 2) } else { (2, 3) }
+}
+
+/// Tells if the entries have a stage. Stage 1 is the base.
 fn has_stage(entries: &str, stage: usize) -> bool {
     entries.split('\0').any(|entry| entry.split(['\t', ' ']).nth(2) == Some(&stage.to_string()))
 }
@@ -69,7 +75,8 @@ pub fn load(git: &Git, path: &str) -> Result<Loaded, GitError> {
     if has_submodule(&id) {
         return notice(SUBMODULE);
     }
-    match (has_stage(&id, 2), has_stage(&id, 3)) {
+    let (yours, theirs) = stages(git);
+    match (has_stage(&id, yours), has_stage(&id, theirs)) {
         (true, true) => {}
         // Without a base, no side deleted the file. The branches gave it different names.
         (false, true) if !has_stage(&id, 1) => {
@@ -100,8 +107,8 @@ pub fn load(git: &Git, path: &str) -> Result<Loaded, GitError> {
         false => Ok(vec![]),
     };
     let (base, yours, theirs) = thread::scope(|scope| {
-        let (base, yours) = (scope.spawn(|| read(1)), scope.spawn(|| read(2)));
-        let theirs = read(3);
+        let (base, yours) = (scope.spawn(|| read(1)), scope.spawn(|| read(yours)));
+        let theirs = read(theirs);
         (base.join().unwrap(), yours.join().unwrap(), theirs)
     });
     let versions = (decode_exact(&base?), decode_exact(&yours?), decode_exact(&theirs?));
@@ -269,17 +276,20 @@ pub fn edited_outside(git: &Git, path: &str) -> bool {
 
 /// Tells if one side already has conflict markers. Git writes them there if both branches renamed the file.
 pub fn side_has_markers(git: &Git, path: &str, take: Take) -> bool {
-    let stage = if take == Take::Yours { 2 } else { 3 };
+    let (yours, theirs) = stages(git);
+    let stage = if take == Take::Yours { yours } else { theirs };
     git.run(&["cat-file", "blob", &format!(":{stage}:{path}")]).is_ok_and(|content| has_conflict_markers(&content))
 }
 
 /// Replaces the file with your version or their version, and marks it as resolved.
 pub fn accept(git: &Git, path: &str, take: Take) -> Result<(), GitError> {
-    let (stage, option) = match take {
-        Take::Yours => (2, "--ours"),
-        Take::Theirs => (3, "--theirs"),
+    let (yours, theirs) = stages(git);
+    let stage = match take {
+        Take::Yours => yours,
+        Take::Theirs => theirs,
         Take::Both => unreachable!("A file has only two sides"),
     };
+    let option = if stage == 2 { "--ours" } else { "--theirs" };
     let entries = entries(git, path)?;
     let error = |output: &str| Err(GitError { command: format!("accept {path}"), output: output.into() });
     if entries.is_empty() {

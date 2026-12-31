@@ -40,7 +40,7 @@ fn note(outgoing: &Outgoing) -> (String, bool) {
     }
     let advice = match outgoing.is_protected() {
         true => "Pull first.",
-        false => "Pull first, or replace them with a force push.",
+        false => "Pull first, or use a force push.",
     };
     let removed = count(outgoing.removed.len());
     (format!("{} has {removed} that your branch does not have. {advice}", outgoing.target_label()), true)
@@ -218,7 +218,7 @@ mod tests {
         let new = Outgoing { known: None, ..outgoing(0, 0, "f") };
         assert_eq!(text(new), ("This creates the branch without new commits.".into(), false));
         let has = "has 1 commit that your branch does not have. Pull first";
-        let force = format!("origin/f {has}, or replace them with a force push.");
+        let force = format!("origin/f {has}, or use a force push.");
         assert_eq!(text(outgoing(1, 1, "f")), (force, true));
         assert_eq!(text(outgoing(1, 1, "main")), (format!("origin/main {has}."), true));
     }

@@ -12,6 +12,7 @@ pub mod merge;
 pub mod part;
 pub mod pick;
 pub mod push;
+pub mod rebase;
 pub mod startup;
 pub mod stash;
 pub mod state;
