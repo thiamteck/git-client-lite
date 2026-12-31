@@ -85,9 +85,23 @@ Use a merge with these conflicts: a normal text, a file with CRLF line ends and 
 - Create a branch with a bad name. The window stays open and shows the error.
 - Fetch, pull, and push. The numbers beside Pull and Push are correct.
 - Push a new branch.
-- Pull a branch that has new commits on both sides. The app asks before it merges.
-- Push to a remote that has new commits. The Git output appears.
+- Pull a branch that has new commits on both sides. The app asks "Merge" or "Rebase". Try both.
+- Push to a remote that has new commits. The app asks the same question, and then pushes again.
+- Click a file in the push window. Its diff is visible in the main window.
+- Amend a commit that is on the remote, and use "Force Push...". The app lists the commit that it removes.
+- Open the push window, push to the same branch from another folder, and then use "Force Push...". Git refuses.
+- Open the push window on `main`. "Force Push..." is off.
 - Fetch from an address that does not answer, and cancel. No `git` process stays.
+
+## Rebase
+
+- Rebase a branch with a conflict in its first and its last commit. The banner shows the correct step and commit.
+- Compare the panes with the commit. "Yours" has the text of your commit.
+- Use "Skip Commit..." and "Abort Rebase...". Both ask first.
+- Rebase with an open change in another file. The change is there again after the rebase, and after an abort.
+- Rebase with an open change that does not fit. The app tells you, and the Stash tab has a copy.
+- Rebase commits that are on a remote. The app asks first.
+- Start a rebase with a conflict in a terminal, and finish it in the app.
 
 ## Branches, tags, and commits in the log
 

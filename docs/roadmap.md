@@ -32,21 +32,17 @@ These features only read the repository.
    - [x] Revert a commit
    - [x] Undo the last commit
 
-## 0.4.0: Parts of a file
+## 0.4.0: Parts of a file, push, and rebase
 
 - [x] Commit single blocks
 - [x] Revert one block
 - [x] Highlight the changed words in a line
+- [x] Preview the commits before a push
+- [x] Safe force push with `--force-with-lease`
+- [x] Rebase, and solve its conflicts in the app
+- [x] Select merge or rebase for a pull
 
 ## Not in a release yet
-
-### Commit messages from a coding agent
-
-The user already has the agent on the computer. See the [research](ai-commit-message.md).
-
-- [ ] Generate a message with Claude Code
-- [ ] Generate a message with a custom command
-- [ ] Add ready choices for Codex, Copilot, OpenCode, and Antigravity CLI
 
 ### Commit
 
@@ -71,11 +67,9 @@ The user already has the agent on the computer. See the [research](ai-commit-mes
 
 ### Branches, pull, and push
 
-- [ ] Preview the commits before a push
-- [ ] Safe force push with `--force-with-lease`
-- [ ] Rebase, and solve its conflicts in the app
-- [ ] Select merge or rebase for a pull
 - [ ] Favorite branches
+- [ ] Change the list of branches that do not allow a force push
+- [ ] Remember merge or rebase for a pull
 
 ### Repositories
 
@@ -90,6 +84,14 @@ The user already has the agent on the computer. See the [research](ai-commit-mes
 - [ ] Add a file to `.gitignore`
 - [ ] Show the Git commands that the app runs
 - [ ] Light theme
+
+### Commit messages from a coding agent
+
+This comes after all other features. The user already has the agent on the computer. See the [research](ai-commit-message.md).
+
+- [ ] Generate a message with Claude Code
+- [ ] Generate a message with a custom command
+- [ ] Add ready choices for Codex, Copilot, OpenCode, and Antigravity CLI
 
 ## Not planned
 

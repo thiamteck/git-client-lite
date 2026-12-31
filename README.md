@@ -9,7 +9,8 @@
 - The log shows the history of local and remote branches. You can filter it by text, author, path, and date.
 - You can see the history of one file, and who changed each line.
 - Fetch, pull, push, and branch switches are in the top bar.
-- You can merge a branch, and solve conflicts in three panes: yours, result, and theirs.
+- You see the commits before a push, and you can do a safe force push.
+- You can merge or rebase a branch, and solve conflicts in three panes: yours, result, and theirs.
 - You can create, rename, and delete branches, and create, push, and delete tags.
 - You can cherry-pick a commit, revert a commit, and undo the last commit.
 - The Stash tab puts your open changes away, and brings them back later.
@@ -55,7 +56,37 @@ During a merge, a rebase, a cherry-pick, or a revert, you can commit only comple
 
 "Accept Yours" and "Accept Theirs" take one version of the whole file. "Abort Merge..." stops the merge.
 
-The app does not start a rebase. If a rebase has conflicts, finish it in a terminal.
+## Rebase a branch
+
+A rebase moves the commits of the current branch onto another branch.
+
+1. Open the branch menu, and select "Rebase Current onto...". Then select the branch.
+2. If a commit has conflicts, solve its files as in a merge.
+3. Click "Continue". The app then goes to the next commit.
+
+![A rebase that stopped at the first commit, with a conflict in three panes](docs/images/rebase.png)
+
+"Skip Commit..." leaves the current commit out of the branch. "Abort Rebase..." goes back to the state before the rebase.
+
+"Yours" is always your own commit. Git uses the opposite names during a rebase.
+
+The app puts your open changes away during the rebase, and restores them after it. If they do not fit, a copy stays in the Stash tab.
+
+You can also finish a rebase that you started in a terminal. Only the old type `git rebase --apply` still needs the terminal.
+
+## Push and pull
+
+![The push window with two commits and the files of one of them](docs/images/push.png)
+
+### Push
+
+"Push" shows the commits before they go out. Click a file to see its diff in the main window. Then click "Push" again.
+
+If the remote branch has commits that your branch does not have, you can select "Force Push...". It replaces those commits, for example after a rebase. If another person pushed in the meantime, Git refuses. The branches `main` and `master` do not allow a force push.
+
+### Pull
+
+If both sides have new commits, "Pull" asks you to merge or to rebase. If the remote refuses a push because of new commits, the app asks the same question.
 
 ## Branches, commits, and stash
 
