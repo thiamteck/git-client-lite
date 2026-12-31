@@ -2,6 +2,13 @@
 
 This file lists the changes that you can see in each version of Git Client Lite. The newest version is first.
 
+## Not released yet
+
+- Edit the message of an older commit, squash commits, and drop commits.
+- Reset the current branch to a commit, and keep or discard the changes.
+- Compare two commits, or a branch with the current branch.
+- Select several commits in the log with Ctrl or Shift.
+
 ## 0.4.0 (2026-12-31)
 
 You can commit parts of a file, see the commits before a push, and rebase a branch in the app.

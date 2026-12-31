@@ -13,6 +13,8 @@
 - You can merge or rebase a branch, and solve conflicts in three panes: yours, result, and theirs.
 - You can create, rename, and delete branches, and create, push, and delete tags.
 - You can cherry-pick a commit, revert a commit, and undo the last commit.
+- You can edit an older commit message, squash or drop commits, and reset the branch.
+- You can compare two commits or two branches.
 - The Stash tab puts your open changes away, and brings them back later.
 
 ![The Commit tab with checked files, a diff, and the log](docs/images/commit.png)
@@ -100,6 +102,31 @@ If both sides have new commits, "Pull" asks you to merge or to rebase. If the re
 "Cherry-Pick" copies one commit to the current branch. "Revert Commit" makes a new commit that takes back an old one. "Undo Commit" removes the last commit and keeps its changes. If a remote branch already has the commit, the app refuses.
 
 If one of these actions has conflicts, solve them in the Commit tab, as after a merge. A stash stays in the list until you drop it.
+
+## Change the history
+
+These actions are in the right-click menu of the log. They work on the commits of the current branch.
+
+- "Edit Commit Message..." changes the message of a commit, also of an older one.
+- "Squash Commits..." makes one commit from several commits that are next to each other.
+- "Drop Commit..." removes a commit and its changes.
+- "Reset Current Branch to Here..." moves the branch to a commit. You can keep or discard the changes.
+
+To select several commits, hold Ctrl or Shift, and click them.
+
+![Three selected commits in the log](docs/images/several-commits.png)
+
+![The squash dialog with three messages](docs/images/squash.png)
+
+Before a squash, you can edit the text of all messages.
+
+If a commit is already on a remote branch, the app warns you, because you then need a force push. The app does not change commits that `main` or `master` on the remote has. It also does not change the commits before a merge commit.
+
+If a drop has conflicts, solve them as in a rebase.
+
+### Compare
+
+To compare two commits, select both, and then select "Compare" in the right-click menu. To compare a branch or a tag with the current branch, right-click it and select "Compare with Current". The details beside the log show the different files.
 
 ## Requirements
 

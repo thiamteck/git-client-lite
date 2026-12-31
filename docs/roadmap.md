@@ -42,6 +42,12 @@ These features only read the repository.
 - [x] Rebase, and solve its conflicts in the app
 - [x] Select merge or rebase for a pull
 
+## 0.5.0: Change the history
+
+- [x] Compare two commits or two branches
+- [x] Reset the branch to a commit
+- [x] Edit an older message, squash, and drop
+
 ## Not in a release yet
 
 ### Commit
@@ -61,9 +67,6 @@ These features only read the repository.
 ### Log
 
 - [ ] History of selected lines
-- [ ] Compare two commits or two branches
-- [ ] Reset the branch to a commit
-- [ ] Edit an older message, squash, and drop
 
 ### Branches, pull, and push
 

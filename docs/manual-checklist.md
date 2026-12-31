@@ -145,6 +145,14 @@ Use a merge with these conflicts: a normal text, a file with CRLF line ends and 
 - Abort a cherry-pick and a revert. Other open changes stay.
 - Restart the app during a cherry-pick. The menu entries for a second operation are off.
 
+## Change the history
+
+- Click in a diff, and then hold Ctrl and click a commit in the log. Both commits are selected.
+- Edit an older message, squash two commits, and drop a commit. The open changes stay.
+- Drop a commit that causes a conflict. The Commit tab shows the rebase, and "Abort Rebase..." brings all commits back.
+- Reset the branch in each of the three ways.
+- Compare two commits, and a branch with the current branch.
+
 ## Right-click menu
 
 - Import the install file as the README shows.

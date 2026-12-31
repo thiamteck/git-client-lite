@@ -1,6 +1,6 @@
 # Edit the history, reset, and compare: design
 
-This is the first part of 0.5.0. The user selected the approach on 2026-12-31. This document waits for approval.
+This is the first part of 0.5.0. The user selected the approach on 2026-12-31. The user approved this design on the same day.
 
 ## Goal
 
@@ -59,7 +59,7 @@ The hook `commit-msg` does not run for a new message. If `commit.gpgsign` is on,
 
 IntelliJ also has "Soft". It is different only in the staging area, which this app does not show.
 
-The dialog says how many commits leave the branch, and how many of them no other branch or tag has. If "Discard the commits, keep open changes" touches a file with an open change, Git refuses, and nothing changes. After "Keep all changes", a file that is new in the removed commits is a new file in "Changes". Files that Git does not track stay in all three cases.
+The dialog says how many commits leave the branch, and how many of them no other branch or tag has. If "Discard the commits, keep open changes" touches a file with an open change, Git refuses, and nothing changes. After "Keep all changes", a file that is new in the removed commits is a new file in "Changes". Files that Git does not track stay in all three cases. If the reset needs the place of such a file, the app stops, because `git reset --hard` overwrites the file without a warning.
 
 A reset can also move the branch to a commit that is not in it, as in IntelliJ. The dialog then says so.
 
