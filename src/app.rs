@@ -7,6 +7,7 @@ mod history;
 mod log_panel;
 mod merge_view;
 mod ref_actions;
+mod repositories;
 mod stash_tab;
 mod sync;
 mod view;
@@ -113,6 +114,7 @@ pub enum Slot {
     View,
     Message,
     MessageHistory,
+    Remotes,
     Files,
     Log,
     Details,
@@ -129,7 +131,7 @@ pub struct App {
     editor: RefCell<Option<Editor>>,
     state: RefCell<State>,
     git: RefCell<Option<Git>>,
-    reads: [Cell<u64>; 13],
+    reads: [Cell<u64>; 14],
     /// Set while a command that changes the repository runs.
     writing: RefCell<Option<Cancel>>,
     menu: RefCell<Option<MenuWindow>>,
@@ -177,7 +179,7 @@ pub fn run(folder: Option<PathBuf>) {
             }
             match folder {
                 Some(folder) => app.open(&folder).await,
-                None => app.ui.set_notice("Open a folder that is in a Git repository.".into()),
+                None => app.ui.set_notice("Open a folder that is in a Git repository, or clone one.".into()),
             }
         }
     });
@@ -257,12 +259,17 @@ impl App {
             }
         }));
         ui.on_open_folder(app.handler(App::pick_folder));
+        ui.on_clone_repository(app.handler(|app| spawn(app.clone().clone_repository())));
+        ui.on_create_repository(app.handler(|app| spawn(app.clone().create_repository())));
         let this = app.clone();
         ui.on_open_recent(move |i| this.open_recent(i as usize));
         let this = app.clone();
         ui.on_repo_menu(move |x, y| {
-            let mut items = vec![item("Open...", "")];
+            let mut items = vec![item("Open...", ""), item("Clone...", ""), item("Create Repository...", "")];
+            let enabled = this.root().is_some() && this.writing.borrow().is_none();
+            items.push(MenuItem { enabled, ..item("Manage Remotes...", "") });
             items.push(MenuItem { header: true, ..item("Recent", "") });
+            let recent = items.len();
             items.extend(this.state.borrow().recent.iter().map(|folder| {
                 let name = folder.file_name().unwrap_or(folder.as_os_str());
                 item(&name.to_string_lossy(), &display(folder))
@@ -271,8 +278,11 @@ impl App {
             items.extend([MenuItem { header: true, ..item("Help", "") }, item("About Git Client Lite", "")]);
             this.menu(x, y, items, false, move |app, i| match i {
                 0 => app.pick_folder(),
+                1 => spawn(app.clone().clone_repository()),
+                2 => spawn(app.clone().create_repository()),
+                3 => spawn(app.clone().manage_remotes()),
                 i if i == about => spawn(app.clone().about()),
-                i => app.open_recent(i - 2),
+                i => app.open_recent(i - recent),
             });
         });
         app
@@ -398,6 +408,16 @@ impl App {
         job: impl FnOnce(&Git, &Cancel) -> Result<T, GitError> + Send + 'static,
     ) -> Option<Result<T, GitError>> {
         let git = self.git.borrow().clone()?;
+        self.run_in(git, title, job).await
+    }
+
+    /// Does the same as `run_write` for another folder, such as the one of a clone.
+    async fn run_in<T: Send + 'static>(
+        self: &Rc<Self>,
+        git: Git,
+        title: &str,
+        job: impl FnOnce(&Git, &Cancel) -> Result<T, GitError> + Send + 'static,
+    ) -> Option<Result<T, GitError>> {
         // The buttons are off during a command, but a menu can still be open.
         if self.writing.borrow().is_some() {
             return None;
@@ -408,7 +428,7 @@ impl App {
         let status = &self.reads[Slot::Status as usize];
         status.set(status.get() + 1);
         self.ui.set_busy(title.into());
-        self.ui.set_can_cancel(matches!(title, "Fetch" | "Pull" | "Push" | "Push Tag"));
+        self.ui.set_can_cancel(matches!(title, "Fetch" | "Pull" | "Push" | "Push Tag" | "Clone" | "Fetch Remote"));
         let result = background(move || job(&git, &cancel)).await;
         *self.writing.borrow_mut() = None;
         self.ui.set_busy("".into());

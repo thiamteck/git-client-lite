@@ -11,6 +11,8 @@ This file lists the changes that you can see in each version of Git Client Lite.
 - Select an earlier commit message with "History" above the message box.
 - Hide changes of spaces and empty lines in the diff with "Ignore Spaces".
 - Add an unversioned file or folder to `.gitignore` or `.git/info/exclude` with the right-click menu.
+- Clone a repository, or create one in a folder.
+- Add, edit, and remove remotes with "Manage Remotes...".
 
 ### Fixed
 

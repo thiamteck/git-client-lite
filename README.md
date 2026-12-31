@@ -15,6 +15,7 @@
 - You can cherry-pick a commit, revert a commit, and undo the last commit.
 - You can edit an older commit message, squash or drop commits, and reset the branch.
 - You can compare two commits or two branches.
+- You can clone and create repositories, and manage remotes.
 - The Stash tab puts your open changes away, and brings them back later.
 
 ![The Commit tab with checked files, a diff, and the log](docs/images/commit.png)
@@ -133,6 +134,16 @@ If a drop has conflicts, solve them as in a rebase.
 ### Compare
 
 To compare two commits, select both, and then select "Compare" in the right-click menu. To compare a branch or a tag with the current branch, right-click it and select "Compare with Current". The details beside the log show the different files.
+
+## Repositories and remotes
+
+These commands are in the menu with the name of the repository, at the top left.
+
+- "Clone..." gets a repository from a URL, with its submodules. You select the parent folder. The app takes the name of the new folder from the URL, and you can change it.
+- "Create Repository..." starts a repository in a folder. Your files in it do not change.
+- "Manage Remotes..." shows the remotes. You can add, edit, and remove them. The app fetches from each new URL.
+
+If you cancel a clone, the app deletes the new folder.
 
 ## Requirements
 

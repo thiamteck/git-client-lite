@@ -159,6 +159,13 @@ Use a merge with these conflicts: a normal text, a file with CRLF line ends and 
 - With Amend on, select a message from "History". Turn Amend off. The text from before Amend is back.
 - Add a file with `[` in its name, and a folder, to `.gitignore`. Both leave the list.
 
+## Repositories and remotes
+
+- Clone a private repository. The sign-in window appears, and the clone opens.
+- Clone a large repository, and cancel. The new folder is gone.
+- Create a repository in a folder with files, and in a folder inside another repository.
+- Add a remote, change its name, and remove it.
+
 ## Right-click menu
 
 - Import the install file as the README shows.

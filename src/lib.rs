@@ -15,6 +15,8 @@ pub mod part;
 pub mod pick;
 pub mod push;
 pub mod rebase;
+pub mod remotes;
+pub mod repository;
 pub mod reset;
 pub mod startup;
 pub mod stash;

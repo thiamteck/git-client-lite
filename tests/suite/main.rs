@@ -15,6 +15,8 @@ mod part;
 mod pick;
 mod push;
 mod rebase;
+mod remotes;
+mod repository;
 mod reset;
 mod stash;
 mod state;

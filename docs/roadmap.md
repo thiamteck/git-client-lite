@@ -50,6 +50,8 @@ These features only read the repository.
 - [x] Message history
 - [x] Ignore spaces in the diff
 - [x] Add a file or a folder to `.gitignore`
+- [x] Clone and create a repository
+- [x] Manage remotes
 
 ## Not in a release yet
 
@@ -77,9 +79,6 @@ These features only read the repository.
 
 ### Repositories
 
-- [ ] Clone a repository
-- [ ] Create a repository
-- [ ] Manage remotes
 - [ ] Worktrees
 - [ ] Solve a conflict in a submodule
 

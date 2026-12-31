@@ -79,7 +79,7 @@ impl Git {
         let version = Command::new("git").arg("--version").creation_flags(CREATE_NO_WINDOW).output();
         let version = version.map_err(|_| OpenError::GitMissing)?;
         check_version(&String::from_utf8_lossy(&version.stdout))?;
-        let git = Git { root: folder.to_path_buf(), folder: PathBuf::new(), env: vec![] };
+        let git = Git::outside(folder);
         match git.text(&["rev-parse", "--show-toplevel", "--absolute-git-dir"]) {
             Ok(paths) => {
                 let (root, folder) = paths.split_once('\n').unwrap_or((&paths, ""));
@@ -90,6 +90,11 @@ impl Git {
             }
             Err(_) => Err(OpenError::NotARepository(folder.to_path_buf())),
         }
+    }
+
+    /// Runs commands in a folder that is not a repository, such as a clone.
+    pub fn outside(folder: &Path) -> Git {
+        Git { root: folder.to_path_buf(), folder: PathBuf::new(), env: vec![] }
     }
 
     pub fn root(&self) -> &Path {

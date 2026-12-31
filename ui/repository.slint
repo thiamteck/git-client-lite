@@ -1,0 +1,181 @@
+import { ListView, LineEdit } from "std-widgets.slint";
+import { Theme, Label, Push } from "theme.slint";
+
+component Field inherits HorizontalLayout {
+    in property <string> label;
+    in-out property <string> value <=> box.text;
+    callback edited(string);
+    public function start() { box.focus(); box.select-all(); }
+    spacing: 8px;
+    height: 32px;
+    Label { text: root.label; width: 90px; }
+    box := LineEdit {
+        horizontal-stretch: 1;
+        accessible-label: root.label;
+        edited(text) => { root.edited(text); }
+    }
+    @children
+}
+
+/// Asks for the values of a clone.
+export component CloneWindow inherits Window {
+    in-out property <string> url;
+    in-out property <string> folder;
+    in-out property <string> name;
+    callback url-edited(string);
+    callback browse();
+    callback done(bool);
+    property <bool> complete: root.url != "" && root.folder != "" && root.name != "";
+    title: "Clone Repository";
+    background: Theme.background;
+    default-font-family: Theme.font;
+    default-font-size: 13px;
+    out property <length> start-width: 620px;
+    out property <length> start-height: 200px;
+    preferred-width: root.start-width;
+    preferred-height: root.start-height;
+    min-width: 420px;
+    min-height: 200px;
+    public function start() { url-field.start(); }
+    FocusScope {
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) { root.done(false); return accept; }
+            if (event.text == Key.Return) { if (root.complete) { root.done(true); } return accept; }
+            reject
+        }
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            url-field := Field { label: "URL"; value <=> root.url; edited(text) => { root.url-edited(text); } }
+            Field {
+                label: "Parent folder";
+                value <=> root.folder;
+                VerticalLayout { alignment: center; Push { text: "Browse..."; selected: true; clicked => { root.browse(); } } }
+            }
+            Field { label: "New folder"; value <=> root.name; }
+            Rectangle { vertical-stretch: 1; }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                Push { text: "Clone"; primary: true; enabled: root.complete; clicked => { root.done(true); } }
+                Push { text: "Cancel"; clicked => { root.done(false); } }
+            }
+        }
+    }
+}
+
+/// Asks for the name and the URL of a remote.
+export component RemoteWindow inherits Window {
+    in property <string> heading;
+    in-out property <string> name;
+    in-out property <string> url;
+    callback done(bool);
+    property <bool> complete: root.url != "" && root.name != "";
+    title: root.heading;
+    background: Theme.background;
+    default-font-family: Theme.font;
+    default-font-size: 13px;
+    out property <length> start-width: 560px;
+    out property <length> start-height: 160px;
+    preferred-width: root.start-width;
+    preferred-height: root.start-height;
+    min-width: 360px;
+    min-height: 160px;
+    public function start() { if (root.name == "" || root.url != "") { name-field.start(); } else { url-field.start(); } }
+    FocusScope {
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) { root.done(false); return accept; }
+            if (event.text == Key.Return) { if (root.complete) { root.done(true); } return accept; }
+            reject
+        }
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            name-field := Field { label: "Name"; value <=> root.name; }
+            url-field := Field { label: "URL"; value <=> root.url; }
+            Rectangle { vertical-stretch: 1; }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 8px;
+                Push { text: "Save"; primary: true; enabled: root.complete; clicked => { root.done(true); } }
+                Push { text: "Cancel"; clicked => { root.done(false); } }
+            }
+        }
+    }
+}
+
+export struct RemoteRow { name: string, url: string }
+export enum RemoteAction { close, add, edit, remove }
+
+/// The list of remotes. Each action closes this window, and the list then opens again.
+export component RemotesWindow inherits Window {
+    in property <[RemoteRow]> rows;
+    in-out property <int> current: -1;
+    callback done(RemoteAction);
+    title: "Git Remotes";
+    background: Theme.background;
+    default-font-family: Theme.font;
+    default-font-size: 13px;
+    out property <length> start-width: 640px;
+    out property <length> start-height: 280px;
+    preferred-width: root.start-width;
+    preferred-height: root.start-height;
+    min-width: 420px;
+    min-height: 200px;
+    public function start() { keys.focus(); }
+    function go(row: int) {
+        if (row >= 0 && row < root.rows.length) {
+            root.current = row;
+            list.content-y = Theme.reveal(row, list.content-y, list.visible-height);
+        }
+    }
+    keys := FocusScope {
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) { root.done(RemoteAction.close); return accept; }
+            if (event.text == Key.Return && root.current >= 0) { root.done(RemoteAction.edit); return accept; }
+            if (event.text == Key.Delete && root.current >= 0) { root.done(RemoteAction.remove); return accept; }
+            if (event.text == Key.DownArrow) { root.go(root.current + 1); return accept; }
+            if (event.text == Key.UpArrow) { root.go(root.current - 1); return accept; }
+            reject
+        }
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            Rectangle {
+                vertical-stretch: 1;
+                background: Theme.editor;
+                clip: true;
+                if root.rows.length == 0: Label { text: "This repository has no remotes."; color: Theme.dim; horizontal-alignment: center; }
+                list := ListView {
+                    for row[i] in root.rows: Rectangle {
+                        height: Theme.row;
+                        background: i == root.current ? Theme.selection : touch.has-hover ? Theme.hover : transparent;
+                        accessible-role: list-item;
+                        accessible-label: row.name;
+                        accessible-description: row.url;
+                        accessible-action-default => { root.go(i); }
+                        touch := TouchArea {
+                            clicked => { root.go(i); }
+                            double-clicked => { root.go(i); root.done(RemoteAction.edit); }
+                        }
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            spacing: 8px;
+                            Label { text: row.name; width: 120px; }
+                            Label { text: row.url; color: Theme.dim; horizontal-stretch: 1; min-width: 0px; }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Push { text: "Add..."; selected: true; clicked => { root.done(RemoteAction.add); } }
+                Push { text: "Edit..."; selected: self.enabled; enabled: root.current >= 0; clicked => { root.done(RemoteAction.edit); } }
+                Push { text: "Remove..."; selected: self.enabled; enabled: root.current >= 0; clicked => { root.done(RemoteAction.remove); } }
+                Rectangle { horizontal-stretch: 1; }
+                Push { text: "Close"; clicked => { root.done(RemoteAction.close); } }
+            }
+        }
+    }
+}
