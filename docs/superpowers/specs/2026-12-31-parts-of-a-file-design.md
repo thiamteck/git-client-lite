@@ -57,6 +57,7 @@ The app keeps the choice in memory, as it does for files. It is gone after the a
 The app knows a block by its removed and added lines, and not by its line number. If two blocks are equal, their order decides.
 
 - A block that did not change keeps its choice.
+- If the number of equal blocks changes and one of them was checked, all of them become unchecked (call). The app does not guess.
 - In a file with a dash, a new or changed block starts unchecked. In a file with a check, all blocks stay checked.
 - If no checked block is left, the file is not checked.
 
@@ -68,7 +69,7 @@ The help of IntelliJ does not describe this case. These rules are a call.
 - If a file has a dash, the app uses the temporary index that it already has for special cases. For such a file, it reads the diff again, keeps the checked blocks, and runs `git apply --cached --unidiff-zero`.
 - The app counts the line numbers of the checked blocks again, because Git trusts them.
 - If a checked block does not exist anymore, the app does not commit. It names the file and loads the changes again.
-- If only some of several equal blocks are checked, and their number changed, the app also stops (call). Their order can then point to the wrong block. An edit that only moves the lines does not stop the commit.
+- If one of several equal blocks is checked, and their number changed, the app also stops (call). Their order can then point to the wrong block. An edit that only moves the lines does not stop the commit.
 - After the commit, the other blocks are still open changes. They start unchecked, because the file had a dash.
 - Amend works in the same way.
 - If the commit fails, for example because of a hook, the index and all choices stay as they were.
