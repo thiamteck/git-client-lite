@@ -12,6 +12,13 @@ pub struct Hunk {
     pub new_lines: usize,
 }
 
+/// A changed block with its text: the lines after the `@@` line, as Git writes them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Block {
+    pub hunk: Hunk,
+    pub lines: Vec<u8>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mark {
     Added,
@@ -35,21 +42,39 @@ pub struct FileDiff {
     pub new: Content,
     pub left: Side,
     pub right: Side,
+    /// Empty if one side is missing.
+    pub blocks: Vec<Block>,
 }
 
 pub fn parse_hunks(diff: &[u8]) -> Vec<Hunk> {
-    diff.split(|byte| *byte == b'\n')
-        .filter(|line| line.starts_with(b"@@ -"))
-        .filter_map(|line| {
-            let line = String::from_utf8_lossy(line);
-            let mut ranges = line.split(' ').skip(1).map(|range| {
-                let (start, count) = range[1..].split_once(',').unwrap_or((&range[1..], "1"));
-                Some((start.parse().ok()?, count.parse().ok()?))
-            });
-            let ((old_start, old_lines), (new_start, new_lines)) = (ranges.next()??, ranges.next()??);
-            Some(Hunk { old_start, old_lines, new_start, new_lines })
-        })
-        .collect()
+    diff.split(|byte| *byte == b'\n').filter_map(parse_hunk).collect()
+}
+
+fn parse_hunk(line: &[u8]) -> Option<Hunk> {
+    if !line.starts_with(b"@@ -") {
+        return None;
+    }
+    let line = String::from_utf8_lossy(line);
+    let mut ranges = line.split(' ').skip(1).map(|range| {
+        let (start, count) = range[1..].split_once(',').unwrap_or((&range[1..], "1"));
+        Some((start.parse().ok()?, count.parse().ok()?))
+    });
+    let ((old_start, old_lines), (new_start, new_lines)) = (ranges.next()??, ranges.next()??);
+    Some(Hunk { old_start, old_lines, new_start, new_lines })
+}
+
+/// Splits the diff of one file into its blocks.
+pub fn parse_blocks(diff: &[u8]) -> Vec<Block> {
+    let mut blocks: Vec<Block> = vec![];
+    for line in diff.split_inclusive(|byte| *byte == b'\n') {
+        // Each line of a block has a sign before its text, so no text looks like the start of a block.
+        if let Some(hunk) = parse_hunk(line) {
+            blocks.push(Block { hunk, lines: vec![] });
+        } else if let Some(block) = blocks.last_mut() {
+            block.lines.extend(line);
+        }
+    }
+    blocks
 }
 
 pub fn sides(hunks: &[Hunk]) -> (Side, Side) {
@@ -76,14 +101,20 @@ pub fn sides(hunks: &[Hunk]) -> (Side, Side) {
 
 /// Compares a changed file on disk with the last commit.
 pub fn worktree_diff(git: &Git, entry: &Entry) -> Result<FileDiff, GitError> {
-    let old_path = match &entry.kind {
+    match &entry.kind {
         Kind::Added | Kind::Unversioned => return Ok(one_side(Content::Missing, worktree_file(git, &entry.path))),
         Kind::Deleted => return Ok(one_side(file_at(git, "HEAD", &entry.path), Content::Missing)),
-        Kind::Renamed { from } => from,
-        _ => &entry.path,
-    };
+        _ => {}
+    }
+    let old_path = entry.committed_path();
     let blob = format!("HEAD:{old_path}");
     compare(git, &[&blob, "--", &entry.path], || file_at(git, "HEAD", old_path), || worktree_file(git, &entry.path))
+}
+
+/// Returns only the blocks of `worktree_diff`, for a file that is on both sides.
+pub fn worktree_blocks(git: &Git, entry: &Entry) -> Result<Vec<Block>, GitError> {
+    let blob = format!("HEAD:{}", entry.committed_path());
+    Ok(parse_blocks(&git.run(&[&OPTIONS[..], &[&blob, "--", &entry.path]].concat())?))
 }
 
 /// Compares a file in two commits. Without a parent, the file is new.
@@ -100,8 +131,12 @@ pub fn commit_diff(
 }
 
 fn one_side(old: Content, new: Content) -> FileDiff {
-    FileDiff { old, new, left: Side::default(), right: Side::default() }
+    FileDiff { old, new, left: Side::default(), right: Side::default(), blocks: vec![] }
 }
+
+/// The user can set `diff.interHunkContext`, which joins blocks.
+const OPTIONS: [&str; 7] =
+    ["diff", "-U0", "--inter-hunk-context=0", "--text", "--no-color", "--no-ext-diff", "--no-textconv"];
 
 /// Runs the diff and both reads at the same time, because each `git` start takes about 0.1 seconds.
 fn compare(
@@ -110,16 +145,16 @@ fn compare(
     old: impl FnOnce() -> Content + Send,
     new: impl FnOnce() -> Content + Send,
 ) -> Result<FileDiff, GitError> {
-    let options = ["diff", "-U0", "--text", "--no-color", "--no-ext-diff", "--no-textconv"];
     let (diff, old, new) = thread::scope(|scope| {
         let (old, new) = (scope.spawn(old), scope.spawn(new));
-        (git.run(&[&options, what].concat()), old.join().unwrap(), new.join().unwrap())
+        (git.run(&[&OPTIONS, what].concat()), old.join().unwrap(), new.join().unwrap())
     });
     if old == Content::Missing || new == Content::Missing {
         return Ok(one_side(old, new));
     }
-    let (left, right) = sides(&parse_hunks(&diff?));
-    Ok(FileDiff { old, new, left, right })
+    let blocks = parse_blocks(&diff?);
+    let (left, right) = sides(&blocks.iter().map(|block| block.hunk).collect::<Vec<_>>());
+    Ok(FileDiff { old, new, left, right, blocks })
 }
 
 pub fn worktree_file(git: &Git, path: &str) -> Content {

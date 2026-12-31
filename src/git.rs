@@ -120,10 +120,15 @@ impl Git {
         Ok(String::from_utf8_lossy(&self.run(args)?).trim_end().to_string())
     }
 
+    /// Runs a command that reads its data from the input.
+    pub fn run_input(&self, args: &[&str], input: Vec<u8>) -> Result<Vec<u8>, GitError> {
+        Ok(self.execute(args, input, &Cancel::default(), 0..=0)?.stdout)
+    }
+
     /// Runs a command for a list of paths. Each path is taken literally.
     pub fn run_paths(&self, args: &[&str], paths: &[&str]) -> Result<Vec<u8>, GitError> {
         let args = [args, &["--pathspec-from-file=-", "--pathspec-file-nul"]].concat();
-        Ok(self.execute(&args, paths.join("\0").into_bytes(), &Cancel::default(), 0..=0)?.stdout)
+        self.run_input(&args, paths.join("\0").into_bytes())
     }
 
     pub fn run_cancellable(&self, args: &[&str], cancel: &Cancel) -> Result<Vec<u8>, GitError> {
