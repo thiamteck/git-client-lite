@@ -1,5 +1,5 @@
 {
-    "version": "0.2.0",
+    "version": "0.4.0",
     "description": "A small Git client, inspired by the Git client of IntelliJ IDEA.",
     "homepage": "https://github.com/thiamteck/git-client-lite",
     "license": "MIT",
@@ -12,8 +12,8 @@
     },
     "architecture": {
         "64bit": {
-            "url": "https://github.com/thiamteck/git-client-lite/releases/download/v0.2.0/git-client-lite-0.2.0-x64.zip",
-            "hash": "fd4a19b2c001d58ccaf40b73ddd58e519640467c934c4a1bce77af7fea235ba2"
+            "url": "https://github.com/thiamteck/git-client-lite/releases/download/v0.4.0/git-client-lite-0.4.0-x64.zip",
+            "hash": "25edf0012799a00eecfead66ea578442517d833241bceeb1891da4ff7c524252"
         }
     },
     "post_install": [
