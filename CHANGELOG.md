@@ -1,0 +1,74 @@
+# Changelog
+
+This file lists the changes that you can see in each version of Git Client Lite. The newest version is first.
+
+## 0.4.0 (2026-12-31)
+
+You can commit parts of a file, see the commits before a push, and rebase a branch in the app.
+
+### Parts of a file
+
+- Commit only some blocks of a file. Each block in the diff has a checkbox.
+- Revert one block with the arrow beside it.
+- See the changed words in a line in a stronger color.
+
+### Push and pull
+
+- "Push" shows the commits and their files before they go out.
+- "Force Push..." replaces commits on the remote. If another person pushed in the meantime, Git refuses. The branches `main` and `master` do not allow it.
+- If both sides have new commits, "Pull" asks you to merge or to rebase. A refused push asks the same question.
+- If the remote is only an address, or if the target of a push is not clear, the app shows an error. Push in a terminal then.
+
+### Rebase
+
+- Rebase the current branch onto another branch.
+- Solve the conflicts of a rebase in the same three panes as a merge. "Yours" is always your own commit.
+- Continue a rebase, skip a commit, or go back to the state before the rebase.
+- Finish a rebase that you started in a terminal.
+
+### Fixed
+
+- If a tag has the same name as the branch, a push still uses the correct branch.
+
+## 0.3.0 (2026-12-31)
+
+You can search the history, and work with branches, tags, stashes, and single commits.
+
+### Find things
+
+- Search the log by text or hash, and filter it by author, path, and date.
+- See the history of one file, also from before a rename.
+- See who changed each line of a file with "Annotate".
+
+### Branches, commits, and stash
+
+- Rename or delete a branch, and start a new branch from a branch or a commit.
+- Create, push, and delete tags.
+- Cherry-pick or revert a commit, and undo the last commit.
+- Put your open changes away in the new Stash tab, and apply them later.
+- Solve the conflicts of a cherry-pick, a revert, and a stash in the app.
+
+### Changed
+
+- If there is nothing to merge, the app tells you.
+
+## 0.2.0 (2026-12-30)
+
+You can merge branches and solve conflicts in the app.
+
+- Start a merge with "Merge into Current..." in the branch menu.
+- If both sides have new commits, "Pull" asks before it merges.
+- Solve a conflict in three panes: your version, the result, and their version.
+- Accept one version of a whole file, also for deleted and binary files.
+- Stop a merge with "Abort Merge...". Your changes in other files stay.
+
+## 0.1.0 (2026-12-25)
+
+This is the first release.
+
+- Check the files that you want, and commit them. There is no staging step.
+- View changed files in a folder tree or in a flat list.
+- View side-by-side diffs, and open any file in the repository.
+- View the history of local and remote branches.
+- Fetch, pull, push, and switch branches.
+- Open a folder from the right-click menu of Windows.

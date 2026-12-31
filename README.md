@@ -179,6 +179,10 @@ mise exec -- cargo test
 
 The tests for the windows are in [docs/manual-checklist.md](docs/manual-checklist.md).
 
+## Changes
+
+The [changelog](CHANGELOG.md) lists the changes of each version.
+
 ## License
 
 The code of Git Client Lite has the [MIT license](LICENSE).
