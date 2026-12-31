@@ -20,13 +20,39 @@ const DELETE_TAG: &str = "Delete Tag...";
 const CHERRY_PICK: &str = "Cherry-Pick";
 const REVERT_COMMIT: &str = "Revert Commit";
 const UNDO: &str = "Undo Commit";
+const EDIT: &str = "Edit Commit Message...";
+const DROP: &str = "Drop Commit...";
+const RESET: &str = "Reset Current Branch to Here...";
+const COMPARE_BRANCH: &str = "Compare with Current";
+const COMPARE: &str = "Compare";
+const SQUASH: &str = "Squash Commits...";
+const DROP_ALL: &str = "Drop Commits...";
 
 /// Returns the menu entries of a commit, and tells which ones are on. `open` is true during another operation.
-fn commit_commands(commit: &Commit, open: bool) -> [(&'static str, bool); 5] {
+fn commit_commands(commit: &Commit, open: bool) -> [(&'static str, bool); 8] {
     let single = commit.parents.len() < 2 && !open;
     let last = commit.labels.iter().any(|label| label.kind == LabelKind::Head);
     let undo = single && last && !commit.parents.is_empty();
-    [(NEW_BRANCH, true), (NEW_TAG, true), (CHERRY_PICK, single), (REVERT_COMMIT, single), (UNDO, undo)]
+    [
+        (NEW_BRANCH, true),
+        (NEW_TAG, true),
+        (CHERRY_PICK, single),
+        (REVERT_COMMIT, single),
+        (UNDO, undo),
+        (EDIT, single),
+        (DROP, single && !commit.parents.is_empty()),
+        (RESET, !open),
+    ]
+}
+
+/// The same for several commits. The history of a file does not show all commits, so nobody can see which ones are next
+/// to each other.
+fn commits_commands(count: usize, history: bool, open: bool) -> Vec<(&'static str, bool)> {
+    let mut commands = vec![(COMPARE, count == 2)];
+    if !history {
+        commands.extend([(SQUASH, !open), (DROP_ALL, !open)]);
+    }
+    commands
 }
 
 impl App {
@@ -37,13 +63,15 @@ impl App {
             Target::Branch(branch) => {
                 let other = !branch.current;
                 let rebase = other && !self.commit.borrow().status.is_open();
-                let mut commands = vec![(SWITCH, other), (REBASE, rebase), (NEW_BRANCH, true)];
+                let mut commands = vec![(SWITCH, other), (REBASE, rebase), (COMPARE_BRANCH, other), (NEW_BRANCH, true)];
                 if branch.remote.is_none() {
                     commands.extend([(RENAME, true), (DELETE, other)]);
                 }
                 (branch.label(), commands)
             }
-            Target::Tag(name) => (name.clone(), vec![(NEW_BRANCH, true), (PUSH_TAG, true), (DELETE_TAG, true)]),
+            Target::Tag(name) => {
+                (name.clone(), vec![(COMPARE_BRANCH, true), (NEW_BRANCH, true), (PUSH_TAG, true), (DELETE_TAG, true)])
+            }
         };
         let idle = self.writing.borrow().is_none();
         let mut items = vec![MenuItem { header: true, ..item(&name, "") }];
@@ -60,6 +88,10 @@ impl App {
                 (Target::Branch(branch), DELETE) => spawn(app.delete_branch(branch.name)),
                 (Target::Tag(tag), PUSH_TAG) => spawn(app.push_tag(tag)),
                 (Target::Tag(tag), DELETE_TAG) => spawn(app.delete_tag(tag)),
+                (target, COMPARE_BRANCH) => {
+                    let current = (app.ui.get_branch_name().into(), "HEAD".into());
+                    spawn(app.compare(current, (name, target.start().unwrap_or_default())));
+                }
                 (target, _) => spawn(app.new_branch(target.start(), name)),
             }
         });
@@ -79,7 +111,29 @@ impl App {
                 NEW_BRANCH => spawn(app.new_branch(Some(commit.hash.clone()), commit.hash[..8].into())),
                 NEW_TAG => spawn(app.new_tag(commit)),
                 UNDO => spawn(app.undo_commit(commit.hash)),
+                EDIT => spawn(app.edit_commits(vec![commit])),
+                DROP => spawn(app.drop_commits(vec![commit])),
+                RESET => spawn(app.reset_to(commit)),
                 command => spawn(app.pick_commit(command, commit.hash)),
+            }
+        });
+    }
+
+    /// Shows the menu of several selected commits, in the order of the log.
+    pub fn commits_menu(self: &Rc<Self>, commits: Vec<Commit>, history: bool, x: f32, y: f32) {
+        let commands = commits_commands(commits.len(), history, self.commit.borrow().status.is_open());
+        let idle = self.writing.borrow().is_none();
+        let items = commands.iter().map(|(text, on)| MenuItem { enabled: *on && idle, ..item(text, "") }).collect();
+        self.menu(x, y, items, false, move |app, i| {
+            let (app, commits) = (app.clone(), commits.clone());
+            match commands[i].0 {
+                SQUASH => spawn(app.edit_commits(commits)),
+                DROP_ALL => spawn(app.drop_commits(commits)),
+                _ => {
+                    // The log has the newer commit first.
+                    let state = |i: usize| (String::new(), commits[i].hash.clone());
+                    spawn(app.compare(state(1), state(0)));
+                }
             }
         });
     }
@@ -214,18 +268,26 @@ mod tests {
 
     #[test]
     fn commands_of_a_commit() {
-        let on = |parents: usize, head: bool, open: bool| {
+        let off = |parents: usize, head: bool, open: bool| {
             let labels = if head { vec![Label { name: "main".into(), kind: LabelKind::Head }] } else { vec![] };
             let (hash, author, date, subject) = Default::default();
             let commit = Commit { hash, parents: vec![String::new(); parents], author, date, subject, labels };
             let commands = commit_commands(&commit, open);
-            assert_eq!(commands.map(|(text, _)| text), [NEW_BRANCH, NEW_TAG, CHERRY_PICK, REVERT_COMMIT, UNDO]);
-            commands.map(|(_, on)| on)
+            let off = commands.into_iter().filter(|(_, on)| !on);
+            off.map(|(text, _)| text).collect::<Vec<_>>()
         };
-        assert_eq!(on(1, true, false), [true; 5]);
-        assert_eq!(on(1, false, false), [true, true, true, true, false]);
-        assert_eq!(on(2, true, false), [true, true, false, false, false]);
-        assert_eq!(on(0, true, false), [true, true, true, true, false]);
-        assert_eq!(on(1, true, true), [true, true, false, false, false]);
+        let all = [CHERRY_PICK, REVERT_COMMIT, UNDO, EDIT, DROP];
+        assert!(off(1, true, false).is_empty());
+        assert_eq!(off(1, false, false), [UNDO]);
+        assert_eq!(off(2, true, false), all);
+        assert_eq!(off(0, true, false), [UNDO, DROP]);
+        assert_eq!(off(1, true, true), [&all[..], &[RESET]].concat());
+    }
+
+    #[test]
+    fn commands_of_several_commits() {
+        assert_eq!(commits_commands(2, false, false), [(COMPARE, true), (SQUASH, true), (DROP_ALL, true)]);
+        assert_eq!(commits_commands(3, false, true), [(COMPARE, false), (SQUASH, false), (DROP_ALL, false)]);
+        assert_eq!(commits_commands(2, true, false), [(COMPARE, true)]);
     }
 }

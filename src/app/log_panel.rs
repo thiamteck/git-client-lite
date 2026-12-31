@@ -8,11 +8,23 @@ use crate::files::{self, Row};
 use crate::git::{Git, GitError};
 use crate::log::{self, Change, Commit, Details, Filter, GraphRow, LabelKind, Lanes, PAGE, Scope};
 use crate::tags;
+use crate::win;
 use slint::{Model, ModelNotify, ModelRc, ModelTracker, Timer, TimerMode};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_SHIFT};
+
+/// How a click changes the selection.
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    One,
+    /// With Ctrl.
+    Toggle,
+    /// With Shift.
+    Range,
+}
 
 /// The rows of the log. It builds a row only when the list shows it, because a log can have many thousands.
 #[derive(Default)]
@@ -20,6 +32,10 @@ pub struct LogModel {
     rows: RefCell<Vec<(Commit, Option<GraphRow>)>>,
     /// A list with gaps has no graph.
     lanes: RefCell<Option<Lanes>>,
+    /// The hashes of the selected commits, if there are several. One selected commit is only the current row.
+    marks: RefCell<HashSet<String>>,
+    /// The commit where a selection with Shift starts.
+    anchor: RefCell<Option<String>>,
     notify: ModelNotify,
 }
 
@@ -39,8 +55,62 @@ impl LogModel {
     fn replace(&self, commits: Vec<Commit>, graph: bool) {
         self.rows.borrow_mut().clear();
         *self.lanes.borrow_mut() = graph.then(Lanes::default);
+        let mut marks = self.marks.take();
+        marks = commits.iter().filter_map(|commit| marks.take(&commit.hash)).collect();
+        if marks.len() > 1 {
+            *self.marks.borrow_mut() = marks;
+        }
         self.notify.reset();
         self.append(commits);
+    }
+
+    /// Changes the selection after a click on a row, and returns the new current row.
+    fn select(&self, current: Option<usize>, row: usize, mode: Mode) -> usize {
+        let Some(hash) = self.hash(row) else { return row };
+        let mut marks = self.marks.borrow().clone();
+        marks.extend(current.and_then(|row| self.hash(row)));
+        let mut new_current = row;
+        match mode {
+            Mode::One => marks.clear(),
+            Mode::Toggle => {
+                if !marks.insert(hash.clone()) && marks.len() > 1 {
+                    marks.remove(&hash);
+                    // The current row is always a selected one.
+                    let is_marked = |row: &usize| self.hash(*row).is_some_and(|hash| marks.contains(&hash));
+                    let old = current.filter(is_marked);
+                    new_current = old.or_else(|| (0..self.row_count()).find(is_marked)).unwrap_or(row);
+                }
+            }
+            Mode::Range => {
+                let start = self.anchor.borrow().clone();
+                let start =
+                    start.and_then(|hash| self.rows.borrow().iter().position(|(commit, _)| commit.hash == hash));
+                let start = start.or(current).unwrap_or(row);
+                marks = (start.min(row)..=start.max(row)).filter_map(|row| self.hash(row)).collect();
+                *self.anchor.borrow_mut() = self.hash(start);
+            }
+        }
+        if mode != Mode::Range {
+            *self.anchor.borrow_mut() = Some(hash);
+        }
+        if marks.len() < 2 {
+            marks.clear();
+        }
+        let old = self.marks.replace(marks);
+        for row in 0..self.row_count() {
+            let changed = self.hash(row).is_some_and(|hash| old.contains(&hash) != self.marks.borrow().contains(&hash));
+            if changed {
+                self.notify.row_changed(row);
+            }
+        }
+        new_current
+    }
+
+    /// Returns the selected commits in the order of the list, if there are several.
+    fn selected(&self) -> Vec<Commit> {
+        let marks = self.marks.borrow();
+        let rows = self.rows.borrow();
+        rows.iter().map(|(commit, _)| commit).filter(|commit| marks.contains(&commit.hash)).cloned().collect()
     }
 
     /// Tells if the log starts with these commits, with the same labels.
@@ -97,6 +167,7 @@ impl Model for LogModel {
             color: graph.as_ref().map_or(0, |graph| color(graph.color)),
             width: graph.as_ref().map_or(0, |graph| graph.width as i32),
             lines: model(lines.collect()),
+            marked: self.marks.borrow().contains(&commit.hash),
         })
     }
 
@@ -279,14 +350,30 @@ impl App {
         });
         let app = self.clone();
         ui.on_commit_menu(move |row, x, y| {
-            let commit = app.log.borrow().rows.commit(row as usize);
-            if let Some(commit) = commit {
+            let (commit, selected) = {
+                let log = app.log.borrow();
+                (log.rows.commit(row as usize), log.rows.selected())
+            };
+            if selected.len() > 1 {
+                app.commits_menu(selected, app.log.borrow().history.is_some(), x, y);
+            } else if let Some(commit) = commit {
                 app.commit_menu(commit, x, y);
             }
         });
+        // The editor can have the keyboard, and then the window does not get the keys.
+        ui.on_held_keys(|| match (win::is_held(VK_SHIFT), win::is_held(VK_CONTROL)) {
+            (true, _) => Mode::Range as i32,
+            (_, true) => Mode::Toggle as i32,
+            _ => Mode::One as i32,
+        });
         let app = self.clone();
-        ui.on_select_commit(move |row| {
-            let hash = app.log.borrow().rows.hash(row as usize);
+        ui.on_select_commit(move |row, mode| {
+            let rows = app.log.borrow().rows.clone();
+            let mode = [Mode::One, Mode::Toggle, Mode::Range][mode as usize];
+            let current = usize::try_from(app.ui.get_current_commit()).ok();
+            let row = rows.select(current, row as usize, mode);
+            app.ui.set_current_commit(row as i32);
+            let hash = rows.hash(row);
             if let Some(hash) = hash {
                 // With a held arrow key, load only the commit where the selection stops.
                 let this = app.clone();
@@ -377,6 +464,7 @@ impl App {
         self.ui.set_log_open(true);
         self.ui.set_current_commit(row.map_or(-1, |row| row as i32));
         if let Some(row) = row {
+            self.log.borrow().rows.select(None, row, Mode::One);
             self.ui.invoke_reveal_commit(row as i32);
         }
         spawn(self.clone().load_details(hash));
@@ -513,7 +601,8 @@ impl App {
         // Keep the selection on the same commit. The details can also belong to a commit that was not in the list.
         let selected = rows.hash(ui.get_current_commit() as usize);
         let was_in_list = selected.is_some();
-        let shown = self.log.borrow().details.as_ref().map(|(hash, _)| hash.clone());
+        let shown = self.log.borrow().details.clone().filter(|(_, details)| !details.is_comparison());
+        let shown = shown.map(|(hash, _)| hash);
         let current = selected.or(shown).and_then(|hash| commits.iter().position(|commit| commit.hash == hash));
         ui.set_current_commit(current.map_or(-1, |row| row as i32));
         rows.replace(commits, graph);
@@ -561,10 +650,11 @@ impl App {
         }
     }
 
-    fn show_details(&self, details: Option<(String, Details)>) {
-        let message = details
-            .as_ref()
-            .map(|(hash, details)| format!("{}\n\n{hash}\n{}\n{}", details.message, details.author, details.date));
+    pub fn show_details(&self, details: Option<(String, Details)>) {
+        let message = details.as_ref().map(|(hash, details)| match details.is_comparison() {
+            true => details.message.clone(),
+            false => format!("{}\n\n{hash}\n{}\n{}", details.message, details.author, details.date),
+        });
         self.ui.set_commit_message(message.unwrap_or_default().into());
         {
             let mut log = self.log.borrow_mut();
@@ -622,16 +712,42 @@ mod tests {
         assert_eq!(ref_rows(&main, &[]).len(), 3);
     }
 
-    #[test]
-    fn a_filtered_list_has_no_graph() {
-        let commit = |hash: &str| Commit {
+    fn commit(hash: &str) -> Commit {
+        Commit {
             hash: hash.into(),
             parents: vec!["base".into()],
             author: "Ann".into(),
             date: "2026-12-30 10:00".into(),
             subject: hash.into(),
             labels: vec![],
-        };
+        }
+    }
+
+    #[test]
+    fn selects_several_commits() {
+        let rows = LogModel::default();
+        let list = |hashes: &str| hashes.split(' ').map(commit).collect::<Vec<_>>();
+        let selected = || rows.selected().iter().map(|commit| commit.hash.clone()).collect::<String>();
+        rows.replace(list("a b c d e"), true);
+        assert_eq!((rows.select(None, 1, Mode::One), selected()), (1, String::new()));
+        assert_eq!((rows.select(Some(1), 3, Mode::Range), selected()), (3, "bcd".into()));
+        // Shift keeps its start.
+        assert_eq!((rows.select(Some(3), 0, Mode::Range), selected()), (0, "ab".into()));
+        assert_eq!((rows.select(Some(0), 4, Mode::Toggle), selected()), (4, "abe".into()));
+        assert!(rows.row_data(4).unwrap().marked && !rows.row_data(3).unwrap().marked);
+        // The list loads again with a new commit, and without an old one.
+        rows.replace(list("n a c d e"), true);
+        assert_eq!(selected(), "ae");
+        // A click with Ctrl on a selected commit removes it. The last one stays.
+        assert_eq!((rows.select(Some(4), 4, Mode::Toggle), selected()), (1, String::new()));
+        assert_eq!((rows.select(Some(1), 1, Mode::Toggle), selected()), (1, String::new()));
+        rows.select(Some(1), 2, Mode::Range);
+        rows.replace(list("a"), true);
+        assert_eq!(selected(), "");
+    }
+
+    #[test]
+    fn a_filtered_list_has_no_graph() {
         let rows = LogModel::default();
         let graph = |row| rows.row_data(row).map(|row| (row.width, row.lines.row_count())).unwrap();
         rows.replace(vec![commit("a")], false);

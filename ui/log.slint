@@ -10,6 +10,8 @@ export struct LogLabel { text: string, kind: int }
 export struct LogRow {
     subject: string, author: string, date: string, labels: [LogLabel],
     lane: int, color: int, width: int, lines: [GraphLine],
+    /// One of several selected commits.
+    marked: bool,
 }
 
 component Graph inherits Rectangle {
@@ -113,7 +115,10 @@ export component LogPanel inherits HorizontalLayout {
     callback select-branch(int);
     callback ref-menu(int, length, length);
     callback commit-menu(int, length, length);
-    callback select(int);
+    /// The mode is 0 for a click, 1 with Ctrl, and 2 with Shift.
+    callback select(int, int);
+    /// Returns the mode for the keys that the user holds now.
+    callback held-keys() -> int;
     callback near-end();
     callback select-file <=> files-list.select;
     callback file-menu <=> files-list.context;
@@ -126,8 +131,7 @@ export component LogPanel inherits HorizontalLayout {
     }
     function go(row: int) {
         if (row >= 0 && row < root.rows.length) {
-            root.current = row;
-            root.select(row);
+            root.select(row, root.held-keys() == 2 ? 2 : 0);
             root.reveal(row);
         }
     }
@@ -172,15 +176,18 @@ export component LogPanel inherits HorizontalLayout {
             }
             for row[i] in root.rows: Rectangle {
                 height: Theme.row;
-                background: i == root.current ? Theme.selection : touch.has-hover ? Theme.hover : transparent;
+                background: i == root.current || row.marked ? Theme.selection : touch.has-hover ? Theme.hover : transparent;
                 accessible-role: list-item;
                 accessible-label: row.subject;
-                accessible-action-default => { root.current = i; root.select(i); }
+                accessible-item-selected: i == root.current || row.marked;
+                accessible-action-default => { root.select(i, 0); }
                 touch := TouchArea {
-                    clicked => { keys.focus(); root.current = i; root.select(i); }
+                    property <int> mode;
+                    clicked => { keys.focus(); root.select(i, self.mode); }
                     pointer-event(event) => {
+                        if (event.kind == PointerEventKind.down) { self.mode = root.held-keys(); }
                         if (event.button == PointerEventButton.right) {
-                            if (event.kind == PointerEventKind.down) { keys.focus(); root.current = i; root.select(i); }
+                            if (event.kind == PointerEventKind.down) { keys.focus(); if (!row.marked) { root.select(i, 0); } }
                             if (event.kind == PointerEventKind.up) {
                                 root.commit-menu(i, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                             }

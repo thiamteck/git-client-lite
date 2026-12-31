@@ -4,7 +4,7 @@
 use crate::diff::{Hunk, Mark, Side};
 use crate::language::{Token, language};
 use crate::merge::{Block, Take};
-use crate::win::{later, listen};
+use crate::win::{is_held, later, listen};
 use scintilla_sys::*;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -15,9 +15,7 @@ use std::rc::Rc;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{CreateSolidBrush, InvalidateRect};
 use windows_sys::Win32::UI::Controls::SetWindowTheme;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, VK_CONTROL, VK_ESCAPE, VK_F5, VK_F7, VK_SHIFT, VK_SPACE,
-};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_ESCAPE, VK_F5, VK_F7, VK_SHIFT, VK_SPACE};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::w;
 
@@ -592,12 +590,11 @@ fn pane_listener(
 ) -> Box<dyn Fn(u32, usize) -> bool> {
     Box::new(move |message, w| {
         // SAFETY: Only reads the key state of this thread.
-        let down = |key: u16| unsafe { GetKeyState(key as i32) < 0 };
         match message {
             WM_KEYDOWN => {
                 let key = match w as u16 {
                     VK_F5 => EditorKey::Refresh,
-                    VK_F7 if down(VK_SHIFT) => EditorKey::PreviousChange,
+                    VK_F7 if is_held(VK_SHIFT) => EditorKey::PreviousChange,
                     VK_F7 => EditorKey::NextChange,
                     VK_ESCAPE => EditorKey::Escape,
                     VK_SPACE => {
@@ -605,7 +602,7 @@ fn pane_listener(
                         emit(EditorEvent::Key(EditorKey::Space));
                         return false;
                     }
-                    key if key == b'F' as u16 && down(VK_CONTROL) => EditorKey::Find,
+                    key if key == b'F' as u16 && is_held(VK_CONTROL) => EditorKey::Find,
                     _ => return false,
                 };
                 emit(EditorEvent::Key(key));

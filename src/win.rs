@@ -10,9 +10,15 @@ use windows_sys::Win32::Graphics::Dwm::{DWM_BB_ENABLE, DWM_BLURBEHIND, DwmEnable
 use windows_sys::Win32::Graphics::Gdi::{
     ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
 };
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetKeyState, SetFocus};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
+
+/// Tells if the user holds a key, also if another window of the app has the keyboard.
+pub fn is_held(key: u16) -> bool {
+    // SAFETY: The call has no conditions.
+    unsafe { GetKeyState(key as i32) < 0 }
+}
 
 /// Decodes text in the encoding of the Windows language, such as GBK.
 pub fn from_system_code_page(bytes: &[u8]) -> String {

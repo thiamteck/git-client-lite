@@ -3,6 +3,7 @@
 mod branch_menu;
 mod commit_tab;
 mod files_tab;
+mod history;
 mod log_panel;
 mod merge_view;
 mod ref_actions;

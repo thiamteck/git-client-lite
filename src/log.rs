@@ -302,6 +302,13 @@ pub struct Details {
     pub changes: Vec<Change>,
 }
 
+impl Details {
+    /// Tells if this is a comparison of two states, and not one commit.
+    pub fn is_comparison(&self) -> bool {
+        self.author.is_empty()
+    }
+}
+
 /// Returns the message and the changed files. A merge is compared with its first parent.
 pub fn details(git: &Git, hash: &str) -> Result<Details, GitError> {
     let text = git.text(&["show", "-s", DATE, "--format=%P%x1f%aN <%aE>%x1f%ad%x1f%B", hash, "--"])?;
@@ -319,7 +326,8 @@ pub fn compare(git: &Git, left: (&str, &str), right: (&str, &str)) -> Result<(St
         let text =
             git.text(&["show", "-s", DATE, "--format=%H%x1f%h  %ad  %aN%n%s", &format!("{rev}^{{commit}}"), "--"])?;
         let (hash, text) = text.split_once('\x1f').unwrap_or_default();
-        Ok((hash.to_string(), format!("{name}\n{text}")))
+        let text = if name.is_empty() { text.into() } else { format!("{name}\n{text}") };
+        Ok((hash.to_string(), text))
     };
     let ((old, left), (new, right)) = (read(left)?, read(right)?);
     let changes = changes(git, Some(&old), &new)?;

@@ -4,11 +4,12 @@ import { MenuWindow, MenuItem } from "menu.slint";
 import { DialogWindow } from "dialog.slint";
 import { AboutWindow } from "about.slint";
 import { PushWindow, PushRow, PushChoice } from "push.slint";
+import { MessageWindow, ResetWindow } from "history.slint";
 import { CommitTab, CommitRow, Check } from "commit.slint";
 import { FilesTab, StashTab, FileRow } from "files.slint";
 import { LogPanel, LogFilter, BranchRow, LogRow, LogLabel, GraphLine } from "log.slint";
 
-export { MenuWindow, MenuItem, AboutWindow, DialogWindow, PushWindow, PushRow, PushChoice, CommitRow, Check, FileRow, BranchRow, LogRow, LogLabel, GraphLine }
+export { MessageWindow, ResetWindow, MenuWindow, MenuItem, AboutWindow, DialogWindow, PushWindow, PushRow, PushChoice, CommitRow, Check, FileRow, BranchRow, LogRow, LogLabel, GraphLine }
 
 export component Main inherits Window {
     in property <string> repo-name;
@@ -99,6 +100,7 @@ export component Main inherits Window {
     callback stash-menu <=> stash-tab.context;
     callback select-branch <=> log-panel.select-branch;
     callback select-commit <=> log-panel.select;
+    callback held-keys <=> log-panel.held-keys;
     callback ref-menu <=> log-panel.ref-menu;
     callback commit-menu <=> log-panel.commit-menu;
     callback log-near-end <=> log-panel.near-end;
