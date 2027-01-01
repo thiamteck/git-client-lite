@@ -21,7 +21,7 @@ pub fn remote() -> (tempfile::TempDir, PathBuf, TestRepo) {
 }
 
 fn branch(name: &str, remote: Option<&str>, current: bool) -> Branch {
-    Branch { name: name.into(), remote: remote.map(String::from), current, favorite: false }
+    Branch { name: name.into(), remote: remote.map(String::from), current, favorite: false, worktree: None }
 }
 
 #[test]

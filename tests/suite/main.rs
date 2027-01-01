@@ -29,3 +29,4 @@ mod state;
 mod status;
 mod tags;
 mod text;
+mod worktrees;

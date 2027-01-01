@@ -125,7 +125,7 @@ fn rebase(git: &Git) -> Option<Rebase> {
     Some(Rebase { step: number("msgnum")?, total: number("end")?, subject, can_skip })
 }
 
-fn operation(git: &Git) -> Operation {
+pub(crate) fn operation(git: &Git) -> Operation {
     // A rebase stops with CHERRY_PICK_HEAD in some cases, so look for the rebase first.
     [
         ("rebase-merge", Operation::Rebase),

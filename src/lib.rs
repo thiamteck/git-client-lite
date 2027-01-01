@@ -32,3 +32,4 @@ pub mod text;
 pub mod theme;
 pub mod win;
 pub mod words;
+pub mod worktrees;

@@ -38,7 +38,7 @@ A worktree is a second folder of the same repository, with another branch in it.
 | Feature | Chosen | Not chosen |
 |---|---|---|
 | List of worktrees | A small window, as for the remotes | A tab beside the log, as in IntelliJ. Most repositories have one worktree, so the tab is empty. |
-| Delete | The app looks for losses first, and then runs `git worktree remove` without `--force` | Only `git worktree remove`. It deletes ignored files and commits without a branch, and asks nothing. With `status.showUntrackedFiles=no`, it also deletes new files. |
+| Delete | The app looks for losses first, and then renames the folder. Git removes its entry, and the app deletes the renamed folder. | Only `git worktree remove`. It deletes ignored files and commits without a branch, and asks nothing. With `status.showUntrackedFiles=no`, it also deletes new files. Before Git 2.56, it also deletes the files behind a link to another folder. |
 | One column | The right side of today's diff, with the old lines between its lines | One text with the old and the new lines. The user can select old lines there, but each line number, block, and Undo needs a translation. |
 
 ## Worktrees
@@ -91,7 +91,8 @@ The app reads the worktree before the question, and again before the delete.
 | Nothing of these | Asks with the path of the folder |
 
 - The branch stays.
-- If another program uses a file in the folder, Git forgets the worktree and leaves a part of the folder. The app then says so, and shows the path. Tests show this with Git 2.34.1 and 2.56.1.
+- If another program uses a file in the folder, Windows does not rename the folder. The app then says so, and nothing is deleted.
+- A worktree with a submodule stays, because the commits of the submodule can be only there. Git alone also refuses this.
 - The app never uses `--force`.
 
 ### What worktrees share

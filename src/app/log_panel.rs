@@ -737,7 +737,7 @@ mod tests {
 
     #[test]
     fn tags_are_the_last_group() {
-        let main = [Branch { name: "main".into(), remote: None, current: true, favorite: false }];
+        let main = [Branch { name: "main".into(), remote: None, current: true, favorite: false, worktree: None }];
         let rows = ref_rows(&main, &["v2".into(), "v1".into()]);
         let texts: Vec<_> =
             rows.iter().map(|(row, target)| (row.text.as_str(), row.header, target.is_some())).collect();

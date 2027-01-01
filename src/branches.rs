@@ -1,7 +1,7 @@
 use crate::git::{Cancel, Git, GitError};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub(crate) const CHANGED: &str = "The branch changed in the meantime. Try again.";
 
@@ -13,6 +13,8 @@ pub struct Branch {
     pub current: bool,
     /// The branch has a star. `mark_favorites` sets this.
     pub favorite: bool,
+    /// The folder of another worktree that uses this branch.
+    pub worktree: Option<PathBuf>,
 }
 
 impl Branch {
@@ -32,20 +34,23 @@ impl Branch {
 /// Returns the local branches, and then the remote branches.
 pub fn list(git: &Git) -> Result<Vec<Branch>, GitError> {
     let remotes = remotes(git)?;
-    let text = git.text(&["for-each-ref", "--format=%(HEAD)%(refname) %(symref)", "refs/heads", "refs/remotes"])?;
+    let text = git.text(&[
+        "for-each-ref",
+        "--format=%(HEAD)%(refname) %(symref)%00%(worktreepath)",
+        "refs/heads",
+        "refs/remotes",
+    ])?;
     // On Windows, a new branch goes into an existing folder with other upper or lower case letters. Git then marks no
     // branch as the current one.
     let head = fs::read_to_string(git.git_path("HEAD")).unwrap_or_default().trim().to_lowercase();
     let is_head = |name: &str| head.strip_prefix("ref: ").is_some_and(|head| head == name.to_lowercase());
     let branch = |line: &str| {
+        let (line, worktree) = line.split_once('\0')?;
         let (name, target) = line.get(1..)?.split_once(' ').unwrap_or((line.get(1..)?, ""));
         if let Some(short) = name.strip_prefix("refs/heads/") {
-            return Some(Branch {
-                name: short.into(),
-                remote: None,
-                current: line.starts_with('*') || is_head(name),
-                favorite: false,
-            });
+            let current = line.starts_with('*') || is_head(name);
+            let worktree = (!current && !worktree.is_empty()).then(|| PathBuf::from(worktree));
+            return Some(Branch { name: short.into(), remote: None, current, favorite: false, worktree });
         }
         // `origin/HEAD` only points to another branch.
         let name = name.strip_prefix("refs/remotes/").filter(|_| target.is_empty())?;
@@ -56,6 +61,7 @@ pub fn list(git: &Git) -> Result<Vec<Branch>, GitError> {
             remote: Some(remote.clone()),
             current: false,
             favorite: false,
+            worktree: None,
         })
     };
     Ok(text.lines().filter_map(branch).collect())
@@ -94,7 +100,7 @@ pub fn switch(git: &Git, branch: &Branch) -> Result<(), GitError> {
 
 /// Refuses a name such as `Feature/x` if a branch is in the folder `feature`. Windows has only one of these folders, so
 /// Git shows the wrong name, and can lose the branch when it packs the names.
-fn check_folder(git: &Git, name: &str) -> Result<(), GitError> {
+pub(crate) fn check_folder(git: &Git, name: &str) -> Result<(), GitError> {
     let branches = git.text(&["for-each-ref", "--format=%(refname)", "refs/heads"])?;
     for branch in branches.lines().filter_map(|branch| branch.strip_prefix("refs/heads/")) {
         for (end, _) in name.match_indices('/') {

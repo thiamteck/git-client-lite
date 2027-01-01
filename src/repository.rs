@@ -15,6 +15,20 @@ pub fn folder_name(url: &str) -> String {
     url.rsplit(['/', '\\', ':']).next().unwrap_or_default().into()
 }
 
+/// Returns the path for a new folder, or the reason why the app cannot create it.
+pub(crate) fn new_folder(parent: &Path, name: &str) -> Result<PathBuf, String> {
+    if !parent.is_absolute() || !parent.is_dir() {
+        return Err(format!("The folder {} does not exist.", parent.display()));
+    }
+    let mut parts = Path::new(name).components();
+    let is_one_part = matches!((parts.next(), parts.next()), (Some(Component::Normal(part)), None) if part == name);
+    // Windows removes the dots at the end, so `...` is the parent folder.
+    if !is_one_part || name.ends_with('.') {
+        return Err("The name of the new folder is not valid.".into());
+    }
+    Ok(parent.join(name))
+}
+
 /// Clones into a new or empty folder in `parent`, with the submodules. The result can have an error if Git got the
 /// repository, but not all of its files. After any other error or a cancel, the folder is gone.
 pub fn clone(url: &str, parent: &Path, name: &str, cancel: &Cancel) -> Result<(PathBuf, Option<GitError>), GitError> {
@@ -23,16 +37,7 @@ pub fn clone(url: &str, parent: &Path, name: &str, cancel: &Cancel) -> Result<(P
     if url.is_empty() {
         return Err(error("The URL is empty.".into()));
     }
-    if !parent.is_absolute() || !parent.is_dir() {
-        return Err(error(format!("The folder {} does not exist.", parent.display())));
-    }
-    let mut parts = Path::new(name).components();
-    let is_one_part = matches!((parts.next(), parts.next()), (Some(Component::Normal(part)), None) if part == name);
-    // Windows removes the dots at the end, so `...` is the parent folder.
-    if !is_one_part || name.ends_with('.') {
-        return Err(error("The name of the new folder is not valid.".into()));
-    }
-    let folder = parent.join(name);
+    let folder = new_folder(parent, name).map_err(error)?;
     make_folder(&folder).map_err(|e| error(format!("The app cannot create {}: {e}", folder.display())))?;
     let args = ["clone", "--quiet", "--recurse-submodules", "--", url, &folder.to_string_lossy()];
     let Err(failure) = run_remote(&Git::outside(parent), &args, cancel) else { return Ok((folder, None)) };
@@ -59,7 +64,7 @@ fn make_folder(folder: &Path) -> io::Result<()> {
 }
 
 /// Windows can keep a file open for a moment after its program ends.
-fn remove_folder(folder: &Path) -> io::Result<()> {
+pub(crate) fn remove_folder(folder: &Path) -> io::Result<()> {
     for _ in 0..20 {
         if fs::remove_dir_all(folder).is_ok() {
             return Ok(());

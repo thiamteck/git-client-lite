@@ -147,6 +147,7 @@ mod tests {
             remote: remote.map(String::from),
             current,
             favorite: false,
+            worktree: None,
         };
         let branches = [branch("dev", None, false), branch("main", None, true), branch("dev", Some("origin"), false)];
         let items = menu_items(&[NEW, MERGE, REBASE], &branches);
