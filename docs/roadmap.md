@@ -66,6 +66,13 @@ These features only read the repository.
 - [x] Set the author and the sign-off line
 - [x] Favorite branches
 
+## 0.8.0: History of lines, patch files, and a light theme
+
+- [ ] History of selected lines
+- [ ] Create and apply a patch file
+- [ ] Change the list of branches that do not allow a force push
+- [ ] Light theme
+
 ## Not in a release yet
 
 ### Commit
@@ -76,24 +83,11 @@ These features only read the repository.
 ### Diff
 
 - [ ] One-column view
-- [ ] Create and apply a patch file
-
-### Log
-
-- [ ] History of selected lines
-
-### Branches, pull, and push
-
-- [ ] Change the list of branches that do not allow a force push
 
 ### Repositories
 
 - [ ] Worktrees
 - [ ] Solve a conflict in a submodule
-
-### Other
-
-- [ ] Light theme
 
 ### Commit messages from a coding agent
 
