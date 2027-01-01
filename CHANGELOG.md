@@ -2,7 +2,7 @@
 
 This file lists the changes that you can see in each version of Git Client Lite. The newest version is first.
 
-## Not released yet
+## 0.7.0 (2027-01-01)
 
 You can put changes into changelists, edit a file in the diff, commit single lines, and see the Git commands that the app runs.
 
