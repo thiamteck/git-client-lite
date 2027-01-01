@@ -2,7 +2,7 @@ import { LineEdit } from "std-widgets.slint";
 import { Theme, Label, Push, Splitter } from "theme.slint";
 import { MenuWindow, MenuItem } from "menu.slint";
 import { CloneWindow, RemoteWindow, RemotesWindow, RemoteRow, RemoteAction } from "repository.slint";
-import { DialogWindow } from "dialog.slint";
+import { DialogWindow, CommitOptionsWindow } from "dialog.slint";
 import { AboutWindow } from "about.slint";
 import { PushWindow, PushRow, PushChoice } from "push.slint";
 import { MessageWindow, ResetWindow } from "history.slint";
@@ -11,7 +11,7 @@ import { FilesTab, StashTab, FileRow } from "files.slint";
 import { ConsolePanel, ConsoleRow } from "console.slint";
 import { LogPanel, LogFilter, BranchRow, LogRow, LogLabel, GraphLine } from "log.slint";
 
-export { CloneWindow, RemoteWindow, RemotesWindow, RemoteRow, RemoteAction, MessageWindow, ResetWindow, MenuWindow, MenuItem, AboutWindow, DialogWindow, PushWindow, PushRow, PushChoice, CommitRow, Check, FileRow, BranchRow, LogRow, LogLabel, GraphLine, ConsoleRow }
+export { CloneWindow, RemoteWindow, RemotesWindow, RemoteRow, RemoteAction, MessageWindow, ResetWindow, MenuWindow, MenuItem, AboutWindow, DialogWindow, CommitOptionsWindow, PushWindow, PushRow, PushChoice, CommitRow, Check, FileRow, BranchRow, LogRow, LogLabel, GraphLine, ConsoleRow }
 
 export component Main inherits Window {
     in property <string> repo-name;
@@ -31,6 +31,8 @@ export component Main inherits Window {
     in-out property <string> message <=> commit-tab.message;
     in property <string> banner <=> commit-tab.banner;
     in-out property <bool> amend <=> commit-tab.amend;
+    in-out property <string> author <=> commit-tab.author;
+    in-out property <bool> sign-off <=> commit-tab.sign-off;
     in property <bool> amend-enabled <=> commit-tab.amend-enabled;
     in property <bool> has-checked <=> commit-tab.has-checked;
     in property <string> operation <=> commit-tab.operation;
@@ -99,6 +101,7 @@ export component Main inherits Window {
     callback commit <=> commit-tab.commit;
     callback set-amend <=> commit-tab.set-amend;
     callback message-history <=> commit-tab.message-history;
+    callback commit-options <=> commit-tab.commit-options;
     callback abort <=> commit-tab.abort;
     callback continue-rebase <=> commit-tab.continue-rebase;
     callback skip-commit <=> commit-tab.skip-commit;

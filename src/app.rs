@@ -8,6 +8,7 @@ mod files_tab;
 mod history;
 mod log_panel;
 mod merge_view;
+mod options;
 mod ref_actions;
 mod repositories;
 mod stash_tab;
@@ -18,6 +19,7 @@ use crate::blame;
 use crate::diff::{Block, FileDiff, Side, worktree_blocks};
 use crate::editor::{Editor, EditorEvent, EditorKey, Pane};
 use crate::git::{CANCELED, Cancel, Git, GitError, OpenError};
+use crate::notes::{self, Notes};
 use crate::state::{self, State};
 use crate::status;
 use crate::text::Content;
@@ -68,7 +70,17 @@ macro_rules! modal {
         }
     )*};
 }
-modal!(AboutWindow, CloneWindow, DialogWindow, MessageWindow, PushWindow, RemoteWindow, RemotesWindow, ResetWindow);
+modal!(
+    AboutWindow,
+    CloneWindow,
+    CommitOptionsWindow,
+    DialogWindow,
+    MessageWindow,
+    PushWindow,
+    RemoteWindow,
+    RemotesWindow,
+    ResetWindow
+);
 
 /// A value that arrives later, also from another thread.
 struct Reply<T>(Arc<Mutex<(Option<T>, Option<Waker>)>>);
@@ -140,6 +152,7 @@ pub enum Slot {
     View,
     Message,
     MessageHistory,
+    Authors,
     Remotes,
     Files,
     Log,
@@ -157,7 +170,7 @@ pub struct App {
     editor: RefCell<Option<Editor>>,
     state: RefCell<State>,
     git: RefCell<Option<Git>>,
-    reads: [Cell<u64>; 14],
+    reads: [Cell<u64>; 15],
     /// Set while a command that changes the repository runs.
     writing: RefCell<Option<Cancel>>,
     menu: RefCell<Option<MenuWindow>>,
@@ -171,6 +184,7 @@ pub struct App {
     /// The path and the blocks of the diff in the editor, if the user can choose blocks.
     shown_blocks: RefCell<Option<(String, Vec<Block>)>>,
     commit: RefCell<CommitTab>,
+    notes: RefCell<Notes>,
     /// The typed commit message of each repository that was open before.
     drafts: RefCell<HashMap<PathBuf, String>>,
     files: RefCell<FilesTab>,
@@ -236,6 +250,7 @@ impl App {
             save_timer: slint::Timer::default(),
             shown_blocks: RefCell::default(),
             commit: RefCell::default(),
+            notes: RefCell::default(),
             drafts: RefCell::default(),
             files: RefCell::default(),
             log: RefCell::default(),
@@ -560,6 +575,7 @@ impl App {
         self.ui.set_current_stash(-1);
         self.clear_log();
         self.ui.set_message(draft.into());
+        self.ui.set_author("".into());
         self.ui.set_amend(false);
         self.clear_view("Select a file.");
         self.refresh();
@@ -620,10 +636,11 @@ impl App {
             // Another program can lock a file. The other files still need their new status.
             let blocks = entries.filter_map(|entry| Some((entry.path.clone(), worktree_blocks(git, entry).ok()?)));
             let blocks: Vec<_> = blocks.collect();
-            Ok::<_, GitError>((status, blocks))
+            Ok::<_, GitError>((status, blocks, notes::load(git)))
         };
         match self.read(Slot::Status, load).await {
-            Some(Ok((status, blocks))) => {
+            Some(Ok((status, blocks, notes))) => {
+                self.show_notes(notes);
                 self.ui.set_branch_name(status.head.as_str().into());
                 self.ui.set_ahead(status.ahead as i32);
                 self.ui.set_behind(status.behind as i32);
@@ -724,18 +741,42 @@ impl App {
         filter: bool,
         pick: impl Fn(&Rc<App>, usize) + 'static,
     ) {
+        self.open_menu(x, y, items, filter, |_, _, _| {}, pick);
+    }
+
+    /// Shows a menu with a filter, in which the user can change the stars. `star` gets the index and the new value.
+    fn menu_with_stars(
+        self: &Rc<Self>,
+        x: f32,
+        y: f32,
+        items: Vec<MenuItem>,
+        star: impl Fn(&Rc<App>, usize, bool) + 'static,
+        pick: impl Fn(&Rc<App>, usize) + 'static,
+    ) {
+        self.open_menu(x, y, items, true, star, pick);
+    }
+
+    fn open_menu(
+        self: &Rc<Self>,
+        x: f32,
+        y: f32,
+        items: Vec<MenuItem>,
+        filter: bool,
+        star: impl Fn(&Rc<App>, usize, bool) + 'static,
+        pick: impl Fn(&Rc<App>, usize) + 'static,
+    ) {
         self.close_menu();
         let window = MenuWindow::new().unwrap();
         window.set_filter(filter);
         window.set_items(model(items.clone()));
         // The position in `items` of each row that the filter shows.
         let rows = Rc::new(RefCell::new((0..items.len()).collect::<Vec<_>>()));
-        let items = Rc::new(items);
+        let items = Rc::new(RefCell::new(items));
 
         window.on_edited({
             let (window, items, rows) = (window.as_weak(), items.clone(), rows.clone());
             move |text| {
-                let text = text.to_lowercase();
+                let (text, items) = (text.to_lowercase(), items.borrow());
                 let fits =
                     |item: &MenuItem| text.is_empty() || !item.header && item.text.to_lowercase().contains(&text);
                 let found: Vec<usize> = (0..items.len()).filter(|i| fits(&items[*i])).collect();
@@ -748,7 +789,7 @@ impl App {
         window.on_step({
             let (window, items, rows) = (window.as_weak(), items.clone(), rows.clone());
             move |by| {
-                let (window, rows) = (window.unwrap(), rows.borrow());
+                let (window, rows, items) = (window.unwrap(), rows.borrow(), items.borrow());
                 let mut row = window.get_current() + by;
                 while let Some(i) = rows.get(row as usize) {
                     if items[*i].enabled && !items[*i].header {
@@ -759,10 +800,22 @@ impl App {
             }
         });
         window.on_dismiss(self.handler(|app| app.close_menu()));
+        window.on_change_star({
+            let (app, window, items, rows) = (self.clone(), window.as_weak(), items.clone(), rows.clone());
+            move |row| {
+                let Some(i) = rows.borrow().get(row as usize).copied() else { return };
+                // The order stays until the menu opens again.
+                let on = items.borrow()[i].star == 1;
+                items.borrow_mut()[i].star = if on { 2 } else { 1 };
+                window.unwrap().get_items().set_row_data(row as usize, items.borrow()[i].clone());
+                star(&app, i, on);
+            }
+        });
         let app = self.clone();
         window.on_pick(move |row| {
             let Some(i) = rows.borrow().get(row as usize).copied() else { return };
-            if items[i].enabled && !items[i].header {
+            let enabled = items.borrow()[i].enabled && !items.borrow()[i].header;
+            if enabled {
                 app.close_menu();
                 pick(&app, i);
             }
@@ -900,7 +953,7 @@ fn dialog_window(heading: &str, text: &str, action: &str) -> DialogWindow {
 }
 
 fn item(text: &str, detail: &str) -> MenuItem {
-    MenuItem { text: text.into(), detail: detail.into(), header: false, enabled: true }
+    MenuItem { text: text.into(), detail: detail.into(), header: false, enabled: true, star: 0 }
 }
 
 /// Git writes paths with slashes.

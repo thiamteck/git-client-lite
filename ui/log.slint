@@ -1,8 +1,8 @@
 import { LineEdit, ListView, ScrollView } from "std-widgets.slint";
-import { Theme, Label, Push, Splitter } from "theme.slint";
+import { Theme, Label, Push, Splitter, Star } from "theme.slint";
 import { FileList, FileRow } from "files.slint";
 
-export struct BranchRow { text: string, header: bool, current: bool }
+export struct BranchRow { text: string, header: bool, current: bool, favorite: bool }
 /// A line of the graph between two lanes. `half` is 0 for the upper and 1 for the lower half of the row.
 export struct GraphLine { from: int, to: int, half: int, color: int }
 /// `kind` is 0 for HEAD, 1 for a local branch, 2 for a remote branch, and 3 for a tag.
@@ -151,6 +151,7 @@ export component LogPanel inherits HorizontalLayout {
                 color: row.header ? Theme.dim : Theme.text;
                 font-weight: row.current ? 700 : 400;
             }
+            if row.favorite: Star { on: true; x: 5px; width: 10px; height: 10px; y: (parent.height - self.height) / 2; }
             branch-touch := TouchArea {
                 clicked => { if (!row.header) { root.select-branch(i); } }
                 pointer-event(event) => {

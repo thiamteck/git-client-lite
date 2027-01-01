@@ -21,7 +21,22 @@ pub fn remote() -> (tempfile::TempDir, PathBuf, TestRepo) {
 }
 
 fn branch(name: &str, remote: Option<&str>, current: bool) -> Branch {
-    Branch { name: name.into(), remote: remote.map(String::from), current }
+    Branch { name: name.into(), remote: remote.map(String::from), current, favorite: false }
+}
+
+#[test]
+fn favorites_come_first() {
+    let order = |stars: &[(&str, bool)]| {
+        let (local, origin) = (["a", "main", "z"], ["b", "master"]);
+        let mut branches: Vec<_> = local.map(|name| branch(name, None, false)).into();
+        branches.extend(origin.map(|name| branch(name, Some("origin"), false)));
+        let stars = stars.iter().map(|(name, on)| (name.to_string(), *on)).collect();
+        mark_favorites(&mut branches, &stars);
+        let text = |branch: Branch| format!("{}{}", branch.name, if branch.favorite { "*" } else { "" });
+        branches.into_iter().map(text).collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(order(&[]), "main* a z master* b");
+    assert_eq!(order(&[("refs/heads/z", true), ("refs/heads/main", false)]), "z* a main master* b");
 }
 
 #[test]

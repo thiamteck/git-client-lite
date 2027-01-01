@@ -1,5 +1,5 @@
 import { ListView, TextEdit } from "std-widgets.slint";
-import { Theme, Label, Push, Arrow } from "theme.slint";
+import { Theme, Label, Push, Arrow, Gear } from "theme.slint";
 
 export enum Check { on, off, mixed }
 /// `group` is true for the two top rows and for a folder.
@@ -59,6 +59,10 @@ export component CommitTab inherits Rectangle {
     callback commit(bool);
     callback set-amend(bool);
     callback message-history(length, length);
+    /// The author of the next commit, or an empty text for the user of Git.
+    in-out property <string> author;
+    in property <bool> sign-off;
+    callback commit-options();
     callback abort();
     callback continue-rebase();
     callback skip-commit();
@@ -161,6 +165,12 @@ export component CommitTab inherits Rectangle {
                 }
                 Label { text: "Amend"; color: root.amend-enabled ? Theme.text : Theme.dim; horizontal-stretch: 1; }
                 Push {
+                    description: "Commit Options";
+                    selected: root.sign-off;
+                    clicked => { root.commit-options(); }
+                    VerticalLayout { alignment: center; Gear { } }
+                }
+                Push {
                     text: "History";
                     description: "Commit Message History";
                     arrow: true;
@@ -183,6 +193,11 @@ export component CommitTab inherits Rectangle {
                     placeholder-text: "Commit message";
                     accessible-label: "Commit message";
                 }
+            }
+            if root.author != "" && !root.locked: HorizontalLayout {
+                height: 26px;
+                Label { text: "Author: " + root.author; horizontal-stretch: 1; accessible-role: text; accessible-label: self.text; }
+                Push { text: "×"; description: "Remove Author"; clicked => { root.author = ""; } }
             }
             HorizontalLayout {
                 spacing: 8px;

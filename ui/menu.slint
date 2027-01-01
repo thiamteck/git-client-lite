@@ -1,13 +1,15 @@
 import { ListView, LineEdit } from "std-widgets.slint";
-import { Theme, Label } from "theme.slint";
+import { Theme, Label, Star } from "theme.slint";
 
-export struct MenuItem { text: string, detail: string, header: bool, enabled: bool }
+/// `star` is 0 for no star, 1 for an empty one, and 2 for a full one.
+export struct MenuItem { text: string, detail: string, header: bool, enabled: bool, star: int }
 
 export component MenuWindow inherits Window {
     in property <[MenuItem]> items;
     in property <bool> filter;
     in-out property <int> current: -1;
     callback pick(int);
+    callback change-star(int);
     callback dismiss();
     callback edited(string);
     callback step(int);
@@ -30,6 +32,8 @@ export component MenuWindow inherits Window {
             if (event.text == Key.Escape) { root.dismiss(); return accept; }
             if (event.text == Key.DownArrow) { root.step(1); return accept; }
             if (event.text == Key.UpArrow) { root.step(-1); return accept; }
+            // The name of a branch has no space, so the filter does not need it here.
+            if (event.text == " " && root.current >= 0 && root.items[root.current].star > 0) { root.change-star(root.current); return accept; }
             if (event.text == Key.Return) { root.pick(root.current); return accept; }
             reject
         }
@@ -57,16 +61,26 @@ export component MenuWindow inherits Window {
                         accessible-label: item.text;
                         accessible-enabled: item.enabled;
                         accessible-action-default => { root.pick(i); }
+                        TouchArea {
+                            changed has-hover => { if (self.has-hover) { root.current = i; } }
+                            clicked => { root.pick(i); }
+                        }
                         HorizontalLayout {
                             padding-left: item.header ? 6px : 16px;
                             padding-right: 8px;
                             spacing: 8px;
+                            if item.star > 0: TouchArea {
+                                width: 14px;
+                                accessible-role: checkbox;
+                                accessible-label: "Favorite " + item.text;
+                                accessible-checkable: true;
+                                accessible-checked: item.star == 2;
+                                accessible-action-default => { root.change-star(i); }
+                                clicked => { root.change-star(i); }
+                                Star { on: item.star == 2; y: (parent.height - self.height) / 2; }
+                            }
                             Label { text: item.text; color: item.enabled && !item.header ? Theme.text : Theme.dim; overflow: item.detail == "" ? elide : clip; }
                             Label { text: item.detail; color: Theme.dim; horizontal-stretch: 1; min-width: 0px; horizontal-alignment: right; }
-                        }
-                        TouchArea {
-                            changed has-hover => { if (self.has-hover) { root.current = i; } }
-                            clicked => { root.pick(i); }
                         }
                     }
                 }

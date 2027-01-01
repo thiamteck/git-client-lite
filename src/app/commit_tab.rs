@@ -451,6 +451,7 @@ impl App {
         ui.on_set_amend(move |on| app.set_amend(on));
         let app = self.clone();
         ui.on_message_history(move |x, y| spawn(app.clone().message_history(x, y)));
+        ui.on_commit_options(self.handler(|app| spawn(app.clone().commit_options())));
         ui.on_abort(self.handler(|app| spawn(app.clone().abort())));
     }
 
@@ -660,6 +661,8 @@ impl App {
             (tab.checked(), tab.active_parts(), tab.status.operation)
         };
         let (message, amend) = (self.ui.get_message().to_string(), self.ui.get_amend());
+        let author = Some(self.ui.get_author().to_string()).filter(|author| !author.is_empty());
+        let options = commit::Options { amend, author, sign_off: self.ui.get_sign_off() };
         let root = self.root();
         if amend {
             // Without an answer, do not amend.
@@ -675,18 +678,22 @@ impl App {
         let sent = message.clone();
         let job = move |git: &_, _: &_| -> Result<(), GitError> {
             match operation {
-                Operation::Merge => commit::commit_merge(git, &message, false),
+                Operation::Merge => commit::commit_merge(git, &message, options.sign_off),
                 Operation::CherryPick | Operation::Revert => {
                     let paths: Vec<_> = entries.iter().map(|entry| entry.path.as_str()).collect();
-                    commit::commit_operation(git, &paths, &message, false)
+                    commit::commit_operation(git, &paths, &message, options.sign_off)
                 }
-                _ => commit::commit(git, &entries, &parts, &message, &commit::Options { amend, ..Default::default() }),
+                _ => commit::commit(git, &entries, &parts, &message, &options),
             }
         };
         if !self.write("Commit", job).await {
             return;
         }
         self.ui.set_amend(false);
+        // An operation does not use the author.
+        if operation == Operation::None {
+            self.ui.set_author("".into());
+        }
         // The user can type the next message during a slow commit.
         if self.ui.get_message() == sent {
             self.ui.set_message("".into());

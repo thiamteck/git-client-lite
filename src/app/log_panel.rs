@@ -7,6 +7,7 @@ use crate::branches::{self, Branch};
 use crate::files::{self, Row};
 use crate::git::{Git, GitError};
 use crate::log::{self, Change, Commit, Details, Filter, GraphRow, LabelKind, Lanes, PAGE, Scope};
+use crate::notes;
 use crate::tags;
 use crate::win;
 use slint::{Model, ModelNotify, ModelRc, ModelTracker, Timer, TimerMode};
@@ -238,7 +239,7 @@ impl Target {
 
 /// Builds the rows of the branch list. A header has no target.
 fn ref_rows(branches: &[Branch], tags: &[String]) -> Vec<(BranchRow, Option<Target>)> {
-    let row = |text: &str, current| BranchRow { text: text.into(), header: false, current };
+    let row = |text: &str, current| BranchRow { text: text.into(), header: false, current, favorite: false };
     let header = |text: &str| (BranchRow { header: true, ..row(text, false) }, None);
     let mut rows = vec![(row("All", false), Some(Target::All))];
     let mut group = None;
@@ -247,7 +248,8 @@ fn ref_rows(branches: &[Branch], tags: &[String]) -> Vec<(BranchRow, Option<Targ
             rows.push(header(branch.remote.as_deref().unwrap_or("Local")));
             group = Some(&branch.remote);
         }
-        rows.push((row(&branch.name, branch.current), Some(Target::Branch(branch.clone()))));
+        let row = BranchRow { favorite: branch.favorite, ..row(&branch.name, branch.current) };
+        rows.push((row, Some(Target::Branch(branch.clone()))));
     }
     if !tags.is_empty() {
         rows.push(header("Tags"));
@@ -541,10 +543,13 @@ impl App {
         let refs = self.read(Slot::Branches, |git| {
             std::thread::scope(|scope| {
                 let tags = scope.spawn(|| tags::list(git));
-                Ok::<_, GitError>((branches::list(git)?, tags.join().unwrap()?))
+                Ok::<_, GitError>((branches::list(git)?, tags.join().unwrap()?, notes::load(git).stars))
             })
         });
-        let Some(Ok((branches, tags))) = refs.await else { return };
+        let Some(Ok((mut branches, tags, stars))) = refs.await else { return };
+        branches::mark_favorites(&mut branches, &stars);
+        let names: HashSet<String> = branches.iter().map(Branch::full_ref).collect();
+
         let (rows, targets): (Vec<_>, Vec<_>) = ref_rows(&branches, &tags).into_iter().unzip();
         set_rows(&self.ui.get_branches(), rows);
         let scope = {
@@ -555,6 +560,9 @@ impl App {
             if found { log.scope.clone() } else { Scope::All }
         };
         self.set_scope(scope);
+        if stars.keys().any(|name| !names.contains(name)) {
+            self.change_notes(|notes| notes.stars.retain(|name, _| names.contains(name))).await;
+        }
     }
 
     /// The log keeps showing a branch after a rename.
@@ -700,7 +708,7 @@ mod tests {
 
     #[test]
     fn tags_are_the_last_group() {
-        let main = [Branch { name: "main".into(), remote: None, current: true }];
+        let main = [Branch { name: "main".into(), remote: None, current: true, favorite: false }];
         let rows = ref_rows(&main, &["v2".into(), "v1".into()]);
         let texts: Vec<_> =
             rows.iter().map(|(row, target)| (row.text.as_str(), row.header, target.is_some())).collect();

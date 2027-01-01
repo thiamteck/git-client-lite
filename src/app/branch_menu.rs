@@ -32,9 +32,20 @@ fn menu_items(commands: &[&str], branches: &[Branch]) -> Vec<(MenuItem, Option<u
             items.push((MenuItem { header: true, ..item(name, "") }, None));
             group = Some(&branch.remote);
         }
-        items.push((item(&branch.name, if branch.current { "✓" } else { "" }), Some(i)));
+        let star = if branch.favorite { 2 } else { 1 };
+        items.push((MenuItem { star, ..item(&branch.name, if branch.current { "✓" } else { "" }) }, Some(i)));
     }
     items
+}
+
+/// Returns what a click on a star in the menu does.
+fn star_of(branches: &[Branch], positions: &[Option<usize>]) -> impl Fn(&Rc<App>, usize, bool) + 'static {
+    let names: Vec<_> = positions.iter().map(|i| i.map(|i| branches[i].full_ref())).collect();
+    move |app, i, on| {
+        if let Some(name) = names[i].clone() {
+            spawn(app.clone().set_star(name, on));
+        }
+    }
 }
 
 impl App {
@@ -49,7 +60,8 @@ impl App {
         ui.on_branch_menu(move |x, y| {
             let branches = app.log.borrow().branches.clone();
             let (items, positions): (Vec<_>, Vec<_>) = menu_items(&[NEW, MERGE, REBASE], &branches).into_iter().unzip();
-            app.menu(x, y, items, true, move |app, i| {
+            let star = star_of(&branches, &positions);
+            app.menu_with_stars(x, y, items, star, move |app, i| {
                 let app = app.clone();
                 match positions[i].map(|i| branches[i].clone()) {
                     Some(branch) if branch.current => {}
@@ -80,7 +92,8 @@ impl App {
         branches.retain(|branch| !branch.current);
         let (mut items, positions): (Vec<_>, Vec<_>) = menu_items(&[&title], &branches).into_iter().unzip();
         items[0].header = true;
-        self.menu(x, y, items, true, move |app, i| {
+        let star = star_of(&branches, &positions);
+        self.menu_with_stars(x, y, items, star, move |app, i| {
             let Some(branch) = positions[i].map(|i| branches[i].clone()) else { return };
             run(app.clone(), branch);
         });
@@ -133,6 +146,7 @@ mod tests {
             name: name.into(),
             remote: remote.map(String::from),
             current,
+            favorite: false,
         };
         let branches = [branch("dev", None, false), branch("main", None, true), branch("dev", Some("origin"), false)];
         let items = menu_items(&[NEW, MERGE, REBASE], &branches);

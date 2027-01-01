@@ -5,6 +5,7 @@ use super::{App, MenuItem, Slot, item, spawn};
 use crate::branches;
 use crate::git::{Git, GitError};
 use crate::log::{Commit, LabelKind};
+use crate::notes;
 use crate::pick::{self, Outcome};
 use crate::tags;
 use std::rc::Rc;
@@ -15,6 +16,8 @@ const NEW_BRANCH: &str = "New Branch...";
 const NEW_TAG: &str = "New Tag...";
 const RENAME: &str = "Rename...";
 const DELETE: &str = "Delete...";
+const STAR: &str = "Mark as Favorite";
+const NO_STAR: &str = "Remove from Favorites";
 const PUSH_TAG: &str = "Push Tag...";
 const DELETE_TAG: &str = "Delete Tag...";
 const CHERRY_PICK: &str = "Cherry-Pick";
@@ -67,6 +70,7 @@ impl App {
                 if branch.remote.is_none() {
                     commands.extend([(RENAME, true), (DELETE, other)]);
                 }
+                commands.push((if branch.favorite { NO_STAR } else { STAR }, true));
                 (branch.label(), commands)
             }
             Target::Tag(name) => {
@@ -85,6 +89,7 @@ impl App {
                 }),
                 (Target::Branch(branch), REBASE) => spawn(app.rebase_onto(branch)),
                 (Target::Branch(branch), RENAME) => spawn(app.rename_branch(branch.name)),
+                (Target::Branch(branch), STAR | NO_STAR) => spawn(app.set_star(branch.full_ref(), command == STAR)),
                 (Target::Branch(branch), DELETE) => spawn(app.delete_branch(branch.name)),
                 (Target::Tag(tag), PUSH_TAG) => spawn(app.push_tag(tag)),
                 (Target::Tag(tag), DELETE_TAG) => spawn(app.delete_tag(tag)),
@@ -215,7 +220,18 @@ impl App {
             text += &format!(" The next push creates the new name on {remote}.");
         }
         let branch = old.clone();
-        let job = move |git: &Git, name: &str| branches::rename(git, &branch, name);
+        let job = move |git: &Git, name: &str| {
+            branches::rename(git, &branch, name)?;
+            // The next refresh removes the star of a branch that is gone, so move it now.
+            let mut notes = notes::load(git);
+            match notes.stars.remove(&format!("refs/heads/{branch}")) {
+                Some(on) => {
+                    notes.stars.insert(format!("refs/heads/{name}"), on);
+                    notes::save(git, &notes)
+                }
+                None => Ok(()),
+            }
+        };
         if let Some(new) = self.ask_name(("Rename Branch", &text, "Rename"), old.clone(), job).await {
             self.follow_rename(&old, &new);
         }

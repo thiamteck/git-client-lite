@@ -1,4 +1,5 @@
 use crate::git::{Cancel, Git, GitError};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -10,6 +11,8 @@ pub struct Branch {
     pub name: String,
     pub remote: Option<String>,
     pub current: bool,
+    /// The branch has a star. `mark_favorites` sets this.
+    pub favorite: bool,
 }
 
 impl Branch {
@@ -37,15 +40,36 @@ pub fn list(git: &Git) -> Result<Vec<Branch>, GitError> {
     let branch = |line: &str| {
         let (name, target) = line.get(1..)?.split_once(' ').unwrap_or((line.get(1..)?, ""));
         if let Some(short) = name.strip_prefix("refs/heads/") {
-            return Some(Branch { name: short.into(), remote: None, current: line.starts_with('*') || is_head(name) });
+            return Some(Branch {
+                name: short.into(),
+                remote: None,
+                current: line.starts_with('*') || is_head(name),
+                favorite: false,
+            });
         }
         // `origin/HEAD` only points to another branch.
         let name = name.strip_prefix("refs/remotes/").filter(|_| target.is_empty())?;
         // The name of a remote can contain a slash.
         let remote = remotes.iter().filter(|remote| name.starts_with(&format!("{remote}/"))).max_by_key(|r| r.len())?;
-        Some(Branch { name: name[remote.len() + 1..].into(), remote: Some(remote.clone()), current: false })
+        Some(Branch {
+            name: name[remote.len() + 1..].into(),
+            remote: Some(remote.clone()),
+            current: false,
+            favorite: false,
+        })
     };
     Ok(text.lines().filter_map(branch).collect())
+}
+
+/// Sets `favorite` from the choices of the user, and puts the favorites first in "Local" and in each remote.
+pub fn mark_favorites(branches: &mut [Branch], stars: &BTreeMap<String, bool>) {
+    for branch in &mut *branches {
+        let main = ["main", "master"].contains(&branch.name.as_str());
+        branch.favorite = stars.get(&branch.full_ref()).copied().unwrap_or(main);
+    }
+    for group in branches.chunk_by_mut(|a, b| a.remote == b.remote) {
+        group.sort_by_key(|branch| !branch.favorite);
+    }
 }
 
 pub(crate) fn remotes(git: &Git) -> Result<Vec<String>, GitError> {
