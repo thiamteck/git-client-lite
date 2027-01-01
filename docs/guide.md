@@ -122,7 +122,7 @@ Git allows a branch in only one worktree. If you switch to a branch that another
 
 To see all worktrees, click the name of the repository, and select "Worktrees...". There you can also delete one. The branch and its commits stay.
 
-- If a worktree has changes that are not in a commit, the app does not delete it. The same is true for commits that no branch has, for a merge or a rebase that is not complete, and for submodules.
+- If a worktree has changes that are not in a commit, the app does not delete it. The same is true for commits that no branch has, for a merge or a rebase that is not complete, and for submodules. It is also true if another repository or worktree is in the folder.
 - If the worktree has files that Git ignores, the app shows their names first. You cannot get them back.
 - If a folder is missing, the app removes only its entry. Perhaps the folder is on a drive that is not connected, so look at the path first.
 

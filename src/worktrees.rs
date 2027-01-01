@@ -15,6 +15,8 @@ pub struct Worktree {
     pub head: String,
     /// The folder with the repository itself. Git cannot delete it.
     pub main: bool,
+    /// The repository has no files of its own there.
+    pub bare: bool,
     pub current: bool,
     /// The folder is gone, or it is on a drive that is not connected.
     pub missing: bool,
@@ -23,7 +25,6 @@ pub struct Worktree {
 /// Returns all worktrees. The main one is the first.
 pub fn list(git: &Git) -> Result<Vec<Worktree>, GitError> {
     let text = git.text(&["worktree", "list", "--porcelain"])?;
-    let same = |a: &Path, b: &Path| a.canonicalize().is_ok_and(|a| b.canonicalize().is_ok_and(|b| a == b));
     let mut all: Vec<Worktree> = vec![];
     for line in text.lines() {
         let (key, value) = line.split_once(' ').unwrap_or((line, ""));
@@ -35,7 +36,8 @@ pub fn list(git: &Git) -> Result<Vec<Worktree>, GitError> {
         let Some(worktree) = all.last_mut() else { continue };
         match key {
             "HEAD" => worktree.head = value.into(),
-            "branch" => worktree.branch = Some(value.trim_start_matches("refs/heads/").into()),
+            "bare" => worktree.bare = true,
+            "branch" => worktree.branch = Some(value.strip_prefix("refs/heads/").unwrap_or(value).into()),
             _ => {}
         }
     }
@@ -83,16 +85,31 @@ pub fn names(names: &[String]) -> String {
     text
 }
 
-pub fn losses(worktree: &Worktree) -> Result<Losses, GitError> {
+pub fn losses(git: &Git, worktree: &Worktree) -> Result<Losses, GitError> {
     if !worktree.folder.join(".git").exists() {
         return Ok(Losses::default());
     }
     let error = |_| failed(format!("Git cannot open {}.", worktree.folder.display()));
     let there = Git::open(&worktree.folder).map_err(error)?;
+    // The user can move a worktree, and then put another repository there. The rename in `remove` hides this from Git.
+    let link = fs::read_to_string(there.git_path("gitdir")).unwrap_or_default();
+    if !same(&there.common_path(""), &git.common_path(""))
+        || !same(&there.git_path(link.trim()), &worktree.folder.join(".git"))
+    {
+        let text = format!("The folder {} now has another repository or worktree.", worktree.folder.display());
+        return Err(failed(text));
+    }
+    for other in list(git)? {
+        if other.folder != worktree.folder && is_inside(&other.folder, &worktree.folder) {
+            return Err(failed(format!("The worktree {} is in this folder.", other.folder.display())));
+        }
+    }
     let mut losses = Losses::default();
     // The settings of the user can hide files, and then `git worktree remove` deletes them without a word.
+    // Without long paths, Git before 2.53 leaves out the files in a very deep folder.
+    let long = ["-c", "core.longpaths=true", "status"];
     let options = ["--porcelain", "-z", "--untracked-files=normal", "--ignored=traditional", "--no-renames"];
-    let out = there.run(&[&["status"], &options[..], &["--ignore-submodules=none"]].concat())?;
+    let out = there.run(&[&long, &options[..], &["--ignore-submodules=none"]].concat())?;
     for record in String::from_utf8_lossy(&out).split('\0').filter(|record| record.len() > 3) {
         let list = if record.starts_with("!!") { &mut losses.ignored } else { &mut losses.changed };
         list.push(record[3..].into());
@@ -104,7 +121,13 @@ pub fn losses(worktree: &Worktree) -> Result<Losses, GitError> {
     let flagged = flagged.filter_map(|record| record.get(2..)).filter(|path| there.is_on_disk(path));
     losses.ignored.extend(flagged.map(String::from));
     losses.open = operation(&there) != Operation::None || there.git_path("BISECT_LOG").exists();
-    losses.submodules = there.git_path("modules").exists();
+    // A repository in the worktree can have its Git folder in it. In the index, its mode is 160000.
+    let out = there.run(&["ls-files", "--stage", "-z"])?;
+    let out = String::from_utf8_lossy(&out);
+    let mut nested = out.split('\0').filter(|record| record.starts_with("160000 "));
+    losses.submodules = there.git_path("modules").exists()
+        || nested
+            .any(|record| record.split_once('\t').is_some_and(|(_, path)| there.is_on_disk(&format!("{path}/.git"))));
     if there.has_commits() {
         let count = there.text(&["rev-list", "--count", "HEAD", "--not", "--branches", "--tags", "--remotes"])?;
         losses.commits = count.parse().unwrap_or(usize::MAX);
@@ -114,22 +137,25 @@ pub fn losses(worktree: &Worktree) -> Result<Losses, GitError> {
 
 /// Deletes a worktree, if it loses only what the user saw. Its branch stays.
 pub fn remove(git: &Git, worktree: &Worktree, seen: &Losses) -> Result<(), GitError> {
-    let now = losses(worktree)?;
+    let now = losses(git, worktree)?;
     if let Some(reason) = now.refusal() {
         return Err(failed(reason));
     }
-    if now != *seen {
+    let folder = &worktree.folder;
+    if now != *seen || worktree.missing == folder.join(".git").exists() {
         return Err(failed("The files in the worktree changed in the meantime. Try again.".into()));
     }
-    let folder = &worktree.folder;
     let forget = || git.run(&["worktree", "remove", "--", &folder.to_string_lossy()]).map(drop);
-    if worktree.missing || !folder.join(".git").exists() {
+    if worktree.missing {
         return forget();
     }
     // Before version 2.56, Git deletes the files behind a link, which can be outside of the worktree. With another name
     // for the folder, Git removes only its own entry. Windows does not rename a folder with a file that is in use.
     let mut old = folder.clone().into_os_string();
     old.push(".deleted");
+    if Path::new(&old).symlink_metadata().is_ok() {
+        return Err(failed(format!("{} exists already. Rename or delete it first.", Path::new(&old).display())));
+    }
     fs::rename(folder, &old).map_err(|error| {
         failed(format!("Another program uses the folder {}. Nothing was deleted.\n\n{error}", folder.display()))
     })?;
@@ -147,17 +173,19 @@ pub fn add(git: &Git, from: &Branch, new: &str, parent: &Path, folder: &str) -> 
     if fs::read_dir(&folder).is_ok_and(|mut files| files.next().is_some()) || folder.is_file() {
         return Err(failed(format!("The folder {} is not empty.", folder.display())));
     }
-    let real = parent.canonicalize().map_err(|error| failed(error.to_string()))?;
     for other in list(git)? {
-        if other.folder.canonicalize().is_ok_and(|other| real.starts_with(other)) {
+        // The folder of a bare repository can be the parent of all worktrees.
+        if !other.bare && is_inside(parent, &other.folder) {
             return Err(failed(format!("This folder is in the worktree {}.", other.folder.display())));
         }
     }
     let (path, start) = (folder.to_string_lossy(), from.full_ref());
+    // After an error of the hook `post-checkout`, Git keeps the complete worktree.
+    let exists_now = || folder.join(".git").exists();
     if new.is_empty() {
         // With the full name, Git uses only the commit of the branch.
-        git.run(&["worktree", "add", "--quiet", "--", &path, &from.name])?;
-        return Ok(folder);
+        let result = git.run(&["worktree", "add", "--quiet", "--", &path, &from.name]);
+        return if exists_now() { Ok(folder) } else { result.map(|_| folder) };
     }
     check_folder(git, new)?;
     let branch = format!("refs/heads/{new}");
@@ -167,6 +195,9 @@ pub fn add(git: &Git, from: &Branch, new: &str, parent: &Path, folder: &str) -> 
     }
     let track = if from.remote.is_some() { "--track" } else { "--no-track" };
     if let Err(error) = git.run(&["worktree", "add", "--quiet", track, "-b", new, "--", &path, &start]) {
+        if exists_now() {
+            return Ok(folder);
+        }
         // Git removes the folder after an error, but not always the branch. It refuses this if the worktree exists.
         if exists() {
             let _ = git.run(&["branch", "--quiet", "-D", "--", new]);
@@ -174,6 +205,15 @@ pub fn add(git: &Git, from: &Branch, new: &str, parent: &Path, folder: &str) -> 
         return Err(error);
     }
     Ok(folder)
+}
+
+fn same(a: &Path, b: &Path) -> bool {
+    a.canonicalize().is_ok_and(|a| b.canonicalize().is_ok_and(|b| a == b))
+}
+
+/// Tells if a folder is the other folder, or somewhere in it.
+fn is_inside(folder: &Path, other: &Path) -> bool {
+    folder.canonicalize().is_ok_and(|folder| other.canonicalize().is_ok_and(|other| folder.starts_with(other)))
 }
 
 /// Returns the name, or the first free one of `name-2`, `name-3`, and so on.

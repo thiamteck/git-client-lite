@@ -92,7 +92,9 @@ The app reads the worktree before the question, and again before the delete.
 
 - The branch stays.
 - If another program uses a file in the folder, Windows does not rename the folder. The app then says so, and nothing is deleted.
-- A worktree with a submodule stays, because the commits of the submodule can be only there. Git alone also refuses this.
+- A worktree with a submodule stays, because the commits of the submodule can be only there. Git alone also refuses this. The same is true for a repository inside the worktree that the index knows.
+- The app refuses if the folder now has another repository or another worktree, or if another worktree is inside it. Git makes the first check itself, but the rename hides the folder from Git.
+- The app refuses if `<folder>.deleted` exists. If a missing folder comes back during the question, it stays.
 - The app never uses `--force`.
 
 ### What worktrees share

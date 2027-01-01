@@ -18,7 +18,7 @@ try {
   [T]::Type((Get-Popup 'Menu'), 'mai'); Check 'filtered' { (Stars) -eq 'main=On' }; [T]::Key((Get-Popup 'Menu'), 0x20); Check 'Space removes the star' { (Stars) -eq 'main=Off' }; Check 'stored too' { (Stored) -eq 'no_star=refs/heads/main,star=refs/heads/z' }; Close-Menu
   Check 'the log has the order' { ((Rows) -match '^(main|a|c|z)$' -join ' ') -like 'z*a*c*main*' }; Shot 'c-log'
   Right-Ref 'z'; Pick 'Rename...'; Dialog 'Rename Branch' 'y' 'Rename'; Check 'renamed' { Has 'y' }; Check 'the star moved' { (Stored) -eq 'no_star=refs/heads/main,star=refs/heads/y' }
-  Right-Ref 'c'; Pick 'Mark as Favorite'; Check 'c has a star' { (Stored) -like '*star=refs/heads/c*' }; Right-Ref 'c'; Pick 'Remove from Favorites'; Check 'c has no star' { (Stored) -like '*no_star=refs/heads/c*' }
+  Right-Ref 'c'; Pick 'Mark as Favorite'; Check 'c has a star' { (Stored) -like '*star=refs/heads/c*' }; Check 'the log has the star' { ((Rows) -match '^(main|a|c|y)$' -join ' ') -like 'c*y*a*main*' }; Right-Ref 'c'; Pick 'Remove from Favorites'; Check 'c has no star' { (Stored) -like '*no_star=refs/heads/c*' }
   Open-Branches; Press 'Merge into Current...' $menu; $script:menu = Get-Root (Wait-Popup 'Menu'); Check 'the merge menu has the order' { (Stars) -eq 'y=On a=Off c=Off' }; Close-Menu
   G branch -D y; Send-Key $h 0x74; Check 'the star is gone' { (Stored) -eq 'no_star=refs/heads/c,no_star=refs/heads/main' }
 } catch { $script:bad++; "FAIL $_ $($_.ScriptStackTrace)" } finally { Finish }

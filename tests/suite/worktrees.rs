@@ -132,7 +132,7 @@ fn names_what_a_delete_loses() {
         let lost = |name: &str, change: &dyn Fn(&Git)| {
             let (git, worktree) = added(&repo, dir.path(), name);
             change(&git);
-            losses(&worktree).unwrap()
+            losses(&repo.git, &worktree).unwrap()
         };
         let none = Losses::default();
         assert_eq!(lost("clean", &|_| {}), none);
@@ -194,7 +194,7 @@ fn a_delete_loses_nothing_else() {
     let (dir, repo) = shop();
     let (git, worktree) = added(&repo, dir.path(), "other");
     write(&git, "my.env", "b\n");
-    let seen = losses(&worktree).unwrap();
+    let seen = losses(&repo.git, &worktree).unwrap();
     // A file that appears after the question
     for new in ["new", "second.env"] {
         write(&git, new, "b\n");
@@ -203,7 +203,7 @@ fn a_delete_loses_nothing_else() {
         fs::remove_file(git.root().join(new)).unwrap();
     }
     write(&git, "a", "edit\n");
-    let edited = losses(&worktree).unwrap();
+    let edited = losses(&repo.git, &worktree).unwrap();
     assert!(remove(&repo.git, &worktree, &edited).is_err());
     assert_eq!(fs::read(git.root().join("a")).unwrap(), b"edit\n");
     write(&git, "a", "a\n");
@@ -220,16 +220,16 @@ fn a_file_in_use_keeps_the_whole_worktree() {
     let (dir, repo) = shop();
     let (git, worktree) = added(&repo, dir.path(), "other");
     write(&git, "my.env", "b\n");
-    let seen = losses(&worktree).unwrap();
+    let seen = losses(&repo.git, &worktree).unwrap();
     let lock = fs::OpenOptions::new().read(true).share_mode(7).open(git.root().join("a")).unwrap();
     let error = remove(&repo.git, &worktree, &seen).unwrap_err();
     drop(lock);
     assert!(error.output.contains("Another program uses"), "{}", error.output);
-    assert_eq!(losses(&worktree).unwrap(), seen);
+    assert_eq!(losses(&repo.git, &worktree).unwrap(), seen);
     // The user can also lock a worktree in Git.
     repo.sh(&["worktree", "lock", git.root().to_str().unwrap()]);
     assert!(remove(&repo.git, &worktree, &seen).unwrap_err().output.contains("lock"));
-    assert_eq!(losses(&worktree).unwrap(), seen);
+    assert_eq!(losses(&repo.git, &worktree).unwrap(), seen);
     repo.sh(&["worktree", "unlock", git.root().to_str().unwrap()]);
     remove(&repo.git, &worktree, &seen).unwrap();
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
@@ -244,7 +244,7 @@ fn a_submodule_stops_the_delete() {
     git.run(&["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", source, "lib"]).unwrap();
     git.run(&["commit", "-qm", "lib"]).unwrap();
     // Only the worktree has the commits of its submodule.
-    let losses = losses(&worktree).unwrap();
+    let losses = losses(&repo.git, &worktree).unwrap();
     assert!(losses.refusal().unwrap().contains("submodule"));
     assert!(remove(&repo.git, &worktree, &losses).is_err() && git.root().join("lib/a").exists());
 }
@@ -260,7 +260,7 @@ fn a_delete_does_not_follow_a_link() {
     let out =
         std::process::Command::new("cmd").args(["/c", "mklink", "/J", &link]).arg(outside.path()).output().unwrap();
     assert!(out.status.success() && git.root().join("out/link/x").exists());
-    remove(&repo.git, &worktree, &losses(&worktree).unwrap()).unwrap();
+    remove(&repo.git, &worktree, &losses(&repo.git, &worktree).unwrap()).unwrap();
     assert!(outside.path().join("x").exists() && !git.root().exists());
 }
 
@@ -272,7 +272,7 @@ fn a_missing_folder_loses_only_its_entry() {
     fs::rename(git.root(), &moved).unwrap();
     let worktree = find(&repo, git.root()).unwrap();
     assert!(worktree.missing);
-    assert_eq!(losses(&worktree).unwrap(), Losses::default());
+    assert_eq!(losses(&repo.git, &worktree).unwrap(), Losses::default());
     remove(&repo.git, &worktree, &Losses::default()).unwrap();
     assert!(find(&repo, git.root()).is_none() && moved.join("a").exists());
     // Another folder with this name is not the worktree.
@@ -281,4 +281,123 @@ fn a_missing_folder_loses_only_its_entry() {
     let worktree = find(&repo, git.root()).unwrap();
     assert!(worktree.missing && remove(&repo.git, &worktree, &Losses::default()).is_err());
     assert!(git.root().join("a").exists());
+}
+
+/// Moves the worktree by hand, and another repository takes its folder.
+#[test]
+fn another_repository_in_the_folder_stays() {
+    let (dir, repo) = shop();
+    for (name, is_worktree) in [("first", false), ("second", true)] {
+        let (git, worktree) = added(&repo, dir.path(), name);
+        fs::rename(git.root(), dir.path().join(format!("{name} moved"))).unwrap();
+        let other = if is_worktree {
+            added(&repo, dir.path(), "other").0
+        } else {
+            fs::create_dir(dir.path().join("new")).unwrap();
+            Git::outside(&dir.path().join("new")).run(&["init", "-q"]).unwrap();
+            Git::open(&dir.path().join("new")).unwrap()
+        };
+        fs::rename(other.root(), git.root()).unwrap();
+        let error = losses(&repo.git, &worktree).unwrap_err();
+        assert!(error.output.contains("another repository or worktree"), "{}", error.output);
+        assert!(remove(&repo.git, &worktree, &Losses::default()).is_err());
+        assert!(git.root().join(".git").exists() && find(&repo, git.root()).is_some());
+    }
+}
+
+#[test]
+fn a_nested_repository_stops_the_delete() {
+    let (dir, repo) = shop();
+    let (git, worktree) = added(&repo, dir.path(), "other");
+    write(&git, "nested/n", "n");
+    let nested = Git::outside(&git.root().join("nested"));
+    nested.run(&["init", "-q"]).unwrap();
+    nested.run(&["add", "."]).unwrap();
+    nested.run(&["-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-qm", "n"]).unwrap();
+    git.run(&["add", "nested"]).unwrap();
+    git.run(&["commit", "-qm", "nested"]).unwrap();
+    let seen = losses(&repo.git, &worktree).unwrap();
+    assert!(seen.refusal().unwrap().contains("submodule"));
+    assert!(remove(&repo.git, &worktree, &seen).is_err() && git.root().join("nested/n").exists());
+    // In a new worktree, the folder is empty, so a delete loses nothing.
+    let second = add(&repo.git, &local("other"), "second", dir.path(), "second").unwrap();
+    let worktree = find(&repo, &second).unwrap();
+    remove(&repo.git, &worktree, &losses(&repo.git, &worktree).unwrap()).unwrap();
+    assert!(!second.exists());
+}
+
+#[test]
+fn a_worktree_inside_stops_the_delete() {
+    let (dir, repo) = shop();
+    let (git, worktree) = added(&repo, dir.path(), "other");
+    let inner = git.root().join("out/inner");
+    repo.sh(&["worktree", "add", "-q", "-b", "inner", inner.to_str().unwrap()]);
+    fs::write(inner.join("a"), "edit").unwrap();
+    let error = losses(&repo.git, &worktree).unwrap_err();
+    assert!(error.output.contains("out/inner"), "{}", error.output);
+    assert!(remove(&repo.git, &worktree, &Losses::default()).is_err());
+    assert_eq!(fs::read(inner.join("a")).unwrap(), b"edit");
+}
+
+#[test]
+fn finds_a_new_file_with_a_long_path() {
+    let (dir, repo) = shop();
+    repo.sh(&["config", "core.longpaths", "false"]);
+    let (git, worktree) = added(&repo, dir.path(), "other");
+    let deep = git.root().canonicalize().unwrap().join(["d".repeat(60).as_str(); 5].join("\\"));
+    fs::create_dir_all(&deep).unwrap();
+    fs::write(deep.join("new"), "x").unwrap();
+    assert_eq!(losses(&repo.git, &worktree).unwrap().changed.len(), 1);
+}
+
+#[test]
+fn a_delete_keeps_an_older_folder() {
+    let (dir, repo) = shop();
+    for (name, is_folder) in [("first", true), ("second", false)] {
+        let (git, worktree) = added(&repo, dir.path(), name);
+        let old = dir.path().join(format!("{name}.deleted"));
+        if is_folder {
+            fs::create_dir(&old).unwrap();
+        } else {
+            fs::write(&old, "x").unwrap();
+        }
+        let error = remove(&repo.git, &worktree, &Losses::default()).unwrap_err();
+        assert!(error.output.contains(".deleted exists"), "{}", error.output);
+        assert!(old.exists() && git.root().join("a").exists());
+    }
+    assert_eq!(fs::read(dir.path().join("second.deleted")).unwrap(), b"x");
+}
+
+#[test]
+fn a_folder_that_comes_back_stays() {
+    let (dir, repo) = shop();
+    let (git, _) = added(&repo, dir.path(), "other");
+    let away = dir.path().join("away");
+    fs::rename(git.root(), &away).unwrap();
+    let worktree = find(&repo, git.root()).unwrap();
+    fs::rename(&away, git.root()).unwrap();
+    assert!(worktree.missing && remove(&repo.git, &worktree, &Losses::default()).is_err());
+    assert!(git.root().join("a").exists());
+}
+
+#[test]
+fn adds_a_worktree_beside_a_bare_repository() {
+    let (dir, repo) = shop();
+    let folder = dir.path().join("shop");
+    let bare = folder.join(".git");
+    repo.sh(&["clone", "-q", "--bare", repo.git.root().to_str().unwrap(), bare.to_str().unwrap()]);
+    let main = folder.join("main");
+    Git::outside(&folder).run(&["worktree", "add", "-q", main.to_str().unwrap(), "main"]).unwrap();
+    let git = Git::open(&main).unwrap();
+    assert_eq!(list(&git).unwrap().iter().map(|worktree| worktree.bare).collect::<Vec<_>>(), [true, false]);
+    assert!(add(&git, &local("main"), "new", &folder, "new").unwrap().join("a").exists());
+    assert!(add(&git, &local("main"), "third", &main, "third").is_err());
+}
+
+#[test]
+fn a_failed_hook_keeps_the_new_worktree() {
+    let (dir, repo) = shop();
+    fs::write(repo.git.git_path("hooks/post-checkout"), "#!/bin/sh\nexit 1\n").unwrap();
+    let folder = add(&repo.git, &local("main"), "new", dir.path(), "new").unwrap();
+    assert!(folder.join("a").exists() && find(&repo, &folder).is_some());
 }

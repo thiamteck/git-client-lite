@@ -1,7 +1,7 @@
 //! The dialogs for worktrees, and the switch to a branch that another worktree can use.
 
 use super::{App, NewWorktreeWindow, Slot, WorktreeAction, WorktreeRow, WorktreesWindow};
-use super::{background, display, model, spawn};
+use super::{display, model, spawn};
 use crate::branches::{self, Branch};
 use crate::worktrees::{self, Losses, Worktree, names};
 use slint::ComponentHandle;
@@ -16,14 +16,19 @@ const ADD: &str = "New Worktree";
 const DELETE: &str = "Delete Worktree";
 
 fn row(worktree: &Worktree) -> WorktreeRow {
-    let marks = [(worktree.main, "main"), (worktree.current, "current"), (worktree.missing, "missing")];
+    let marks = [
+        (worktree.main, "main"),
+        (worktree.bare, "bare"),
+        (worktree.current, "current"),
+        (worktree.missing, "missing"),
+    ];
     let marks: Vec<_> = marks.iter().filter(|(on, _)| *on).map(|(_, mark)| *mark).collect();
     WorktreeRow {
         name: worktree.folder.file_name().unwrap_or(worktree.folder.as_os_str()).to_string_lossy().as_ref().into(),
         parent: worktree.folder.parent().map(display).unwrap_or_default().into(),
         branch: worktree.branch.as_deref().unwrap_or(worktree.head.get(..8).unwrap_or_default()).into(),
         mark: marks.join(", ").into(),
-        can_open: !worktree.current && !worktree.missing,
+        can_open: !worktree.current && !worktree.missing && !worktree.bare,
         can_delete: !worktree.current && !worktree.main,
     }
 }
@@ -165,9 +170,10 @@ impl App {
 
     async fn delete_worktree(self: &Rc<Self>, worktree: Worktree) {
         let (root, there) = (self.root(), worktree.clone());
-        let losses = match background(move || worktrees::losses(&there)).await {
-            Ok(losses) => losses,
-            Err(error) => return self.error(&format!("{DELETE} failed"), &error.to_string()).await,
+        let losses = match self.read(Slot::Worktrees, move |git| worktrees::losses(git, &there)).await {
+            Some(Ok(losses)) => losses,
+            None => return,
+            Some(Err(error)) => return self.error(&format!("{DELETE} failed"), &error.to_string()).await,
         };
         if let Some(reason) = losses.refusal() {
             return self.error("The worktree stays", &reason).await;
