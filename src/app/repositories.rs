@@ -78,8 +78,15 @@ impl App {
                 }
                 Some(Err(error)) if error.output == CANCELED => return,
                 Some(Err(error)) => self.error("Clone failed", &error.to_string()).await,
-                None => self.error("Clone failed", BUSY).await,
+                None => self.not_started(CLONE).await,
             }
+        }
+    }
+
+    /// Explains why an action did not run. After "Cancel" in the question about an edit, the user knows why.
+    async fn not_started(&self, title: &str) {
+        if !self.is_edited() {
+            self.error(&format!("{title} failed"), BUSY).await;
         }
     }
 
@@ -119,7 +126,7 @@ impl App {
         }
         let job = |git: &Git, _: &_| repository::create(git.root());
         let Some(result) = self.run_in(Git::outside(&folder), "Create Repository", job).await else {
-            return self.error("Create Repository failed", BUSY).await;
+            return self.not_started("Create Repository").await;
         };
         if self.report("Create Repository", Some(result)).await {
             self.open(&folder).await;
@@ -181,7 +188,7 @@ impl App {
             };
             let result = self.run_write(heading, job).await;
             if result.is_none() {
-                return self.error(&format!("{heading} failed"), BUSY).await;
+                return self.not_started(heading).await;
             }
             if self.report(heading, result).await {
                 if is_new_url {

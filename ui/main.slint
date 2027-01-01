@@ -132,7 +132,8 @@ export component Main inherits Window {
     callback push();
     callback next-change();
     callback previous-change();
-    callback view-changed();
+    /// The new values of `view-as-file` and `ignore-spaces`.
+    callback change-view(bool, bool);
     callback annotate-changed();
     /// Solves the conflict with your file (true) or their file (false).
     callback accept-side(bool);
@@ -296,11 +297,11 @@ export component Main inherits Window {
                                     padding-top: 3px;
                                     padding-bottom: 3px;
                                     spacing: 2px;
-                                    if !root.view-as-file: Push { text: "Ignore Spaces"; selected: root.ignore-spaces; clicked => { root.ignore-spaces = !root.ignore-spaces; root.view-changed(); } }
+                                    if !root.view-as-file: Push { text: "Ignore Spaces"; selected: root.ignore-spaces; clicked => { root.change-view(false, !root.ignore-spaces); } }
                                     Push { text: "↑"; description: "Previous Change"; clicked => { root.previous-change(); } }
                                     Push { text: "↓"; description: "Next Change"; clicked => { root.next-change(); } }
-                                    Push { text: "Diff"; selected: !root.view-as-file; clicked => { root.view-as-file = false; root.view-changed(); } }
-                                    Push { text: "File"; selected: root.view-as-file; clicked => { root.view-as-file = true; root.view-changed(); } }
+                                    Push { text: "Diff"; selected: !root.view-as-file; clicked => { root.change-view(false, root.ignore-spaces); } }
+                                    Push { text: "File"; selected: root.view-as-file; clicked => { root.change-view(true, root.ignore-spaces); } }
                                 }
                                 if root.merge-view > 0: HorizontalLayout {
                                     padding-top: 3px;

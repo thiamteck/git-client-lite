@@ -273,15 +273,17 @@ impl App {
         app.connect_rebase();
         ui.on_next_change(app.handler(|app| app.editor_key(EditorKey::NextChange)));
         ui.on_previous_change(app.handler(|app| app.editor_key(EditorKey::PreviousChange)));
-        ui.on_view_changed(app.handler(|app| {
-            let app = app.clone();
+        let this = app.clone();
+        ui.on_change_view(move |as_file, ignore_spaces| {
+            let app = this.clone();
             spawn(async move {
-                match app.settle_edit().await {
-                    true => app.load_view(),
-                    false => app.ui.set_view_as_file(false),
+                if app.settle_edit().await {
+                    app.ui.set_view_as_file(as_file);
+                    app.ui.set_ignore_spaces(ignore_spaces);
+                    app.load_view();
                 }
             });
-        }));
+        });
         ui.on_annotate_changed(app.handler(|app| {
             app.blame_asked.set(true);
             spawn(app.clone().load_blame());
@@ -496,8 +498,8 @@ impl App {
         let result = background(move || job(&git, &cancel)).await;
         self.end_action(running, &result);
         *self.writing.borrow_mut() = None;
-        self.lock_edit(false);
         self.ui.set_busy("".into());
+        // The command can change the file in the editor, so the editor stays locked until the view loads again.
         self.refresh();
         Some(result)
     }

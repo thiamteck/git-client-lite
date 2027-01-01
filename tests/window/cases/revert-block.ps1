@@ -26,4 +26,8 @@ try {
   Arrow-Click 1; [void](Until { (Get-Popup 'Revert this block?') -ne $z }); Put 'a.txt' (@('top') + $now); $moved = Disk; Ends 'Revert this block?' 'Revert'
   Check 'error' { (Get-Popup 'Revert failed') -ne $z }; Ends 'Revert failed' 'Close'; "said: $said"; Check 'changed file is the same' { (Disk) -eq $moved }
   Put 'a.txt' $now; Send-Key $h 0x74; Start-Sleep 1; "boxes: $(Boxes)"; Arrow-Click 1; Ends 'Revert this block?' 'Revert'; Check 'only the middle block' { (Disk) -eq $back }; Check 'two boxes' { @((Boxes) -split ' ').Count -eq 2 }; Shot 'c-reverted'
+  # The user types while the app loads the reverted text. Invoke can take 2 s, so this is a mouse click.
+  Arrow-Click 0; $d = Wait-Popup 'Revert this block?'; $at = Point-Of (Find 'Revert' (Get-Root $d)) 20 $d; $old = Disk; 0x200, 0x201, 0x202 | % { [void][S]::PostMessage($d, $_, [IntPtr][int]($_ -eq 0x201), $at) }
+  while ((Disk) -eq $old) { Start-Sleep -Milliseconds 2 }; $new = Disk; 1..150 | % { [void][S]::PostMessage($b[1], 0x102, [IntPtr]120, [IntPtr]1); Start-Sleep -Milliseconds 10 }; Start-Sleep 2
+  if ((Get-Popup 'Replace the file on disk?') -ne $z) { Fail 'a question about another program' }; Check 'the keys after the load are saved' { (Disk) -match 'x' -and (Disk).Replace('x', '') -eq $new }
 } catch { $script:bad++; "FAIL $_ $($_.ScriptStackTrace)" } finally { Finish }
