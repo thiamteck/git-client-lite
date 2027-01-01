@@ -28,5 +28,6 @@ pub mod state;
 pub mod status;
 pub mod tags;
 pub mod text;
+pub mod theme;
 pub mod win;
 pub mod words;

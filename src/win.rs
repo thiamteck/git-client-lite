@@ -11,10 +11,12 @@ use windows_sys::Win32::Graphics::Gdi::{
     ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
     ScreenToClient,
 };
+use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetKeyState, IsWindowEnabled, SetFocus};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
+use windows_sys::core::w;
 
 /// Tells if the user holds a key, also if another window of the app has the keyboard.
 pub fn is_held(key: u16) -> bool {
@@ -54,6 +56,24 @@ pub fn handle(window: &slint::Window) -> Option<isize> {
         RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
         _ => None,
     }
+}
+
+/// Tells if Windows uses the light theme for apps.
+pub fn apps_are_light() -> bool {
+    let (mut value, mut size) = (1u32, 4);
+    // SAFETY: The names are constants, and `size` is the size of `value`. Without the value, Windows uses light.
+    unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            w!("AppsUseLightTheme"),
+            RRF_RT_REG_DWORD,
+            null_mut(),
+            (&raw mut value).cast(),
+            &mut size,
+        );
+    }
+    value != 0
 }
 
 /// Runs a callback after the current event. Slint can be busy while a window message arrives.
@@ -100,6 +120,8 @@ pub struct WindowEvents {
     /// The user switched to another program.
     pub deactivated: Rc<dyn Fn()>,
     pub resized: Rc<dyn Fn()>,
+    /// The user changed something in Windows, such as the theme.
+    pub settings_changed: Rc<dyn Fn()>,
 }
 
 /// Prepares the main window for a native child window.
@@ -119,6 +141,7 @@ pub fn prepare_main_window(hwnd: isize, events: WindowEvents) {
                 WM_ACTIVATEAPP if w != 0 => later(&events.activated),
                 WM_ACTIVATEAPP => later(&events.deactivated),
                 WM_SIZE | WM_DPICHANGED => later(&events.resized),
+                WM_SETTINGCHANGE => later(&events.settings_changed),
                 _ => {}
             }
             false

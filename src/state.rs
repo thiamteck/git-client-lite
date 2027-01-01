@@ -10,6 +10,15 @@ pub enum Combine {
     Rebase,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Theme {
+    #[default]
+    Dark,
+    Light,
+    /// The same as Windows uses for apps.
+    Windows,
+}
+
 /// What the app remembers between two starts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct State {
@@ -22,6 +31,7 @@ pub struct State {
     pub folder_tree: bool,
     pub ignore_spaces: bool,
     pub combine: Combine,
+    pub theme: Theme,
 }
 
 impl Default for State {
@@ -36,6 +46,7 @@ impl Default for State {
             folder_tree: true,
             ignore_spaces: false,
             combine: Combine::Ask,
+            theme: Theme::Dark,
         }
     }
 }
@@ -66,6 +77,13 @@ pub fn parse(text: &str) -> State {
                     _ => Combine::Ask,
                 }
             }
+            ("theme", _) => {
+                state.theme = match value {
+                    "light" => Theme::Light,
+                    "windows" => Theme::Windows,
+                    _ => Theme::Dark,
+                }
+            }
             ("width", Some(number)) => state.width = number,
             ("height", Some(number)) => state.height = number,
             ("left_width", Some(number)) => state.left_width = number,
@@ -77,11 +95,14 @@ pub fn parse(text: &str) -> State {
 }
 
 pub fn format(state: &State) -> String {
-    let State { recent, width, height, left_width, log_height, log_open, folder_tree, ignore_spaces, combine } = state;
+    let State { recent, width, height, left_width, log_height, log_open, folder_tree, ignore_spaces, combine, theme } =
+        state;
     let combine = format!("{combine:?}").to_lowercase();
+    let theme = format!("{theme:?}").to_lowercase();
     let mut text = format!(
         "width={width}\nheight={height}\nleft_width={left_width}\nlog_height={log_height}\nlog_open={log_open}\n\
-         folder_tree={folder_tree}\nignore_spaces={ignore_spaces}\ncombine={combine}\n"
+         folder_tree={folder_tree}\nignore_spaces={ignore_spaces}\ncombine={combine}\n\
+         theme={theme}\n"
     );
     for folder in recent {
         text += &format!("recent={}\n", folder.display());

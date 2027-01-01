@@ -1,18 +1,25 @@
 export global Theme {
-    out property <color> background: #2b2d30;
-    out property <color> editor: #1e1f22;
-    out property <color> border: #1e1f22;
-    out property <color> line: #43454a;
-    out property <color> text: #dfe1e5;
-    out property <color> dim: #868a91;
-    out property <color> hover: #393b40;
-    out property <color> selection: #2e436e;
-    out property <color> primary: #3574f0;
-    out property <color> banner: #3d3223;
-    out property <color> error: #de6a66;
-    out property <color> star: #f2c55c;
+    /// The app sets this in each window, because each window has its own copy of the theme.
+    in property <bool> light;
+    out property <color> background: light ? #f7f8fa : #2b2d30;
+    out property <color> editor: light ? #ffffff : #1e1f22;
+    out property <color> border: light ? #dfe1e5 : #1e1f22;
+    out property <color> line: light ? #c9ccd6 : #43454a;
+    out property <color> text: light ? #000000 : #dfe1e5;
+    out property <color> dim: light ? #5a5d6b : #868a91;
+    out property <color> hover: light ? #e6e8ee : #393b40;
+    out property <color> selection: light ? #d4e2ff : #2e436e;
+    out property <color> primary: light ? #2b66dd : #3574f0;
+    /// A text on `primary`.
+    out property <color> on-primary: light ? #ffffff : #dfe1e5;
+    out property <color> banner: light ? #fff1d6 : #3d3223;
+    out property <color> error: light ? #b3261e : #de6a66;
+    out property <color> star: light ? #e0a100 : #f2c55c;
     // The order is the order of `Kind` in status.rs. The last color is for unchanged files.
-    out property <[color]> kinds: [#70aeff, #73bd79, #868a91, #70aeff, #de6a66, #d1675a, #dfe1e5];
+    out property <[color]> kinds: light ? [#0f4bb0, #116329, #5a5d6b, #0f4bb0, #b3261e, #8f3d10, #000000] : [#70aeff, #73bd79, #868a91, #70aeff, #de6a66, #d1675a, #dfe1e5];
+    /// The labels in the log, in the order of `LogLabel.kind`.
+    out property <[color]> labels: light ? [#f5e3a3, #bfe3c6, #dccff2, #dfe1e5] : [#6b5a1e, #2f5a38, #4b3f66, #45484d];
+    out property <[color]> graph: light ? [#2b66dd, #3b8a2e, #b5800f, #b8403c, #8a4fd6, #1f8793, #b9527f, #71803f] : [#4f8cf7, #57a64a, #d9a343, #c75450, #a571e6, #35a7b3, #d3719c, #8f9d5d];
     out property <string> font: "Microsoft YaHei UI";
     out property <length> row: 24px;
 
@@ -96,7 +103,7 @@ export component Push inherits Rectangle {
         padding-right: 9px;
         alignment: center;
         spacing: 6px;
-        if root.text != "": Label { text: root.text; color: root.enabled ? Theme.text : Theme.dim; overflow: clip; }
+        if root.text != "": Label { text: root.text; color: !root.enabled ? Theme.dim : root.primary ? Theme.on-primary : Theme.text; overflow: clip; }
         @children
         if root.arrow: Arrow { }
     }

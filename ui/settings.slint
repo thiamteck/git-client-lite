@@ -1,8 +1,10 @@
-import { LineEdit } from "std-widgets.slint";
+import { ComboBox, LineEdit } from "std-widgets.slint";
 import { Theme, Label, Push } from "theme.slint";
 
 /// The theme of the app, and the protected branches of the open repository.
 export component SettingsWindow inherits Window {
+    /// The position in the list of themes.
+    in-out property <int> theme;
     /// The name of the open repository, or an empty text.
     in property <string> repository;
     in-out property <string> protected;
@@ -12,11 +14,11 @@ export component SettingsWindow inherits Window {
     default-font-family: Theme.font;
     default-font-size: 13px;
     out property <length> start-width: 440px;
-    out property <length> start-height: 180px;
+    out property <length> start-height: 230px;
     preferred-width: root.start-width;
     preferred-height: root.start-height;
     min-width: 360px;
-    min-height: 160px;
+    min-height: 210px;
     public function start() { if (root.repository != "") { names.focus(); } else { keys.focus(); } }
     keys := FocusScope {
         capture-key-pressed(event) => {
@@ -27,6 +29,16 @@ export component SettingsWindow inherits Window {
         VerticalLayout {
             padding: 14px;
             spacing: 8px;
+            HorizontalLayout {
+                spacing: 8px;
+                Label { text: "Theme"; }
+                ComboBox {
+                    horizontal-stretch: 1;
+                    model: ["Dark", "Light", "Sync with Windows"];
+                    current-index <=> root.theme;
+                    accessible-label: "Theme";
+                }
+            }
             Label {
                 text: root.repository == "" ? "Protected branches" : "Protected branches for " + root.repository;
                 vertical-stretch: 0;

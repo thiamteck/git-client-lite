@@ -16,7 +16,6 @@ export struct LogRow {
 
 component Graph inherits Rectangle {
     in property <LogRow> commit;
-    property <[color]> colors: [#4f8cf7, #57a64a, #d9a343, #c75450, #a571e6, #35a7b3, #d3719c, #8f9d5d];
     property <length> lane: 14px;
     property <length> half: Theme.row / 2;
     width: root.lane * min(root.commit.width, 20);
@@ -28,7 +27,7 @@ component Graph inherits Rectangle {
             y: root.half * line.half;
             width: 2px;
             height: root.half;
-            background: root.colors[line.color];
+            background: Theme.graph[line.color];
         }
         if line.from != line.to: Path {
             x: 0px;
@@ -37,7 +36,7 @@ component Graph inherits Rectangle {
             height: root.half;
             viewbox-width: self.width / 1px;
             viewbox-height: self.height / 1px;
-            stroke: root.colors[line.color];
+            stroke: Theme.graph[line.color];
             stroke-width: 2px;
             MoveTo { x: (root.lane * line.from + root.lane / 2) / 1px; y: 0; }
             LineTo { x: (root.lane * line.to + root.lane / 2) / 1px; y: root.half / 1px; }
@@ -48,7 +47,7 @@ component Graph inherits Rectangle {
         width: 8px;
         height: 8px;
         border-radius: 4px;
-        background: root.colors[root.commit.color];
+        background: Theme.graph[root.commit.color];
     }
 }
 
@@ -215,7 +214,7 @@ export component LogPanel inherits HorizontalLayout {
                             padding-bottom: 4px;
                             for label in row.labels: Rectangle {
                                 border-radius: 3px;
-                                background: label.kind == 0 ? #6b5a1e : label.kind == 1 ? #2f5a38 : label.kind == 2 ? #4b3f66 : #45484d;
+                                background: Theme.labels[label.kind];
                                 HorizontalLayout {
                                     padding-left: 5px;
                                     padding-right: 5px;

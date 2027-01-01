@@ -2,9 +2,10 @@
 //! The editor is a native child window, so nothing that Slint draws can cover it.
 
 use crate::diff::{Hunk, Mark, Side};
-use crate::language::{Token, language};
+use crate::language::language;
 use crate::merge::{Block, Take};
 use crate::part::Unit;
+use crate::theme::{Colors, DARK};
 use crate::win::{is_held, later, listen};
 use scintilla_sys::*;
 use std::cell::{Cell, RefCell};
@@ -14,7 +15,7 @@ use std::ops::{Range, RangeInclusive};
 use std::ptr::null_mut;
 use std::rc::Rc;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, CreateSolidBrush, InvalidateRect};
+use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, CreateSolidBrush, DeleteObject, InvalidateRect};
 use windows_sys::Win32::UI::Controls::SetWindowTheme;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_ESCAPE, VK_F5, VK_F7, VK_SHIFT, VK_SPACE};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -23,17 +24,10 @@ use windows_sys::core::w;
 const PANES: usize = 3;
 /// The pane in the middle of a merge, and the right one of a diff. Only this one can be editable.
 const RESULT: usize = 1;
-const BACKGROUND: u32 = 0x1e1f22;
-const TEXT: u32 = 0xbcbec4;
-const LINE_NUMBER: u32 = 0x4b5059;
-const BLAME: u32 = 0x868a91;
-const GAP: u32 = 0x2b2d30;
-const SELECTION: u32 = 0x214283;
 /// The style of the gaps. Syntax rules use only the numbers up to 127.
 const GAP_STYLE: usize = 200;
 /// The style of the buttons on a conflict block.
 const BUTTON_STYLE: usize = 201;
-const BUTTON: u32 = 0x3574f0;
 /// The style of the date and the author next to a line.
 const BLAME_STYLE: usize = 202;
 /// The margin with the checkbox of each block, and its two symbols. The numbers of `Mark` come before them.
@@ -47,7 +41,6 @@ const REVERT: usize = 6;
 const OTHER: usize = 7;
 /// The background of a changed word. The lexers use the numbers before 8.
 const WORD_INDICATOR: usize = 8;
-const WORD: u32 = 0x4f7ba3;
 
 type OnEvent = Rc<dyn Fn(EditorEvent)>;
 
@@ -130,6 +123,9 @@ pub struct Editor {
     blocks: Vec<Symbols>,
     /// The line of each arrow, and its block.
     arrows: Vec<(usize, usize)>,
+    colors: &'static Colors,
+    /// The path of the file, which tells the language.
+    path: String,
 }
 
 fn send(window: HWND, message: u32, w: usize, l: isize) -> isize {
@@ -149,7 +145,7 @@ fn color(rgb: u32) -> isize {
 
 /// Draws a checkbox. Each pixel has four bytes: red, green, blue, and opacity. A character is not good enough, because
 /// the two characters come from different fonts.
-fn checkbox(size: usize, checked: bool) -> Vec<u8> {
+fn checkbox(size: usize, checked: bool, colors: &Colors) -> Vec<u8> {
     let pixel = |x: usize, y: usize| {
         let edge = x.min(y).min(size - 1 - x).min(size - 1 - y) == 0;
         // The check has a short line down to its corner, and a long line up. The unit is the size of the box.
@@ -158,23 +154,12 @@ fn checkbox(size: usize, checked: bool) -> Vec<u8> {
         let check = (0.2..0.82).contains(&u) && (v - line).abs() < 0.1;
         let (rgb, opacity) = match checked {
             true if check => (0xffffff, 255),
-            true => (BUTTON, 255),
-            false => (BLAME, if edge { 255 } else { 0 }),
+            true => (colors.button, 255),
+            false => (colors.blame, if edge { 255 } else { 0 }),
         };
         [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, opacity]
     };
     (0..size * size).flat_map(|i| pixel(i % size, i / size)).collect()
-}
-
-fn token_color(token: Token) -> isize {
-    color(match token {
-        Token::Comment => 0x7a7e85,
-        Token::Keyword => 0xcf8e6d,
-        Token::Text => 0x6aab73,
-        Token::Number => 0x2aacb8,
-        Token::Name => 0xc77dbb,
-        Token::Meta => 0xb3ae60,
-    })
 }
 
 #[cfg(test)]
@@ -195,7 +180,6 @@ impl Editor {
             let class = WNDCLASSW {
                 lpfnWndProc: Some(host_proc),
                 hInstance: instance,
-                hbrBackground: CreateSolidBrush(color(GAP) as u32),
                 lpszClassName: w!("GitClientLiteEditor"),
                 ..std::mem::zeroed()
             };
@@ -215,19 +199,47 @@ impl Editor {
             prepare_pane(pane);
             listen(pane as isize, pane_listener(pane, i, position.clone(), active.clone()));
         }
-        Editor { host, panes, visible: 0, changes: vec![], position, active, shift: 0, blocks: vec![], arrows: vec![] }
+        Editor {
+            host,
+            panes,
+            visible: 0,
+            changes: vec![],
+            position,
+            active,
+            shift: 0,
+            blocks: vec![],
+            arrows: vec![],
+            colors: &DARK,
+            path: String::new(),
+        }
+    }
+
+    /// Changes only the colors. The text, the cursor, the scroll position, and Undo stay.
+    pub fn set_colors(&mut self, colors: &'static Colors) {
+        self.colors = colors;
+        for pane in self.panes {
+            color_pane(pane, &self.path, colors);
+            draw_checkboxes(pane, colors);
+        }
+        // SAFETY: `host` is a live window. Its class has the brush of an earlier call, or none.
+        unsafe {
+            let brush = CreateSolidBrush(color(colors.gap) as u32);
+            DeleteObject(SetClassLongPtrW(self.host, GCLP_HBRBACKGROUND, brush as isize) as *mut c_void);
+            InvalidateRect(self.host, null_mut(), 1);
+        }
     }
 
     /// Shows one to three texts, and scrolls to the first change.
     pub fn show(&mut self, path: &str, panes: &[Pane]) {
         self.visible = panes.len();
+        self.path = path.into();
         self.active.set(panes.iter().position(|pane| !pane.read_only).unwrap_or(panes.len() - 1));
         // Scintilla can add space only below a line. For a gap above line 1, all panes get one empty line first.
         // In an editable pane, this line can get into the file, so there the gap is below line 1.
         let read_only = panes.iter().all(|pane| pane.read_only);
         let shift = (read_only && panes.iter().any(|pane| pane.side.gaps.iter().any(|gap| gap.0 == 0))) as usize;
         for (pane, window) in panes.iter().zip(self.panes) {
-            fill_pane(window, path, pane, shift);
+            fill_pane(window, path, pane, shift, self.colors);
         }
         self.shift = shift;
         self.set_blocks(&[], &[]);
@@ -402,12 +414,7 @@ impl Editor {
                 continue;
             }
             // The size of the text depends on the monitor, so draw the symbols again each time.
-            let size = send(pane, SCI_TEXTHEIGHT, 0, 0) as usize * 7 / 10;
-            send(pane, SCI_RGBAIMAGESETWIDTH, size, 0);
-            send(pane, SCI_RGBAIMAGESETHEIGHT, size, 0);
-            for (symbol, checked) in [(CHECKED, true), (UNCHECKED, false)] {
-                send(pane, SCI_MARKERDEFINERGBAIMAGE, symbol, checkbox(size, checked).as_ptr() as isize);
-            }
+            draw_checkboxes(pane, self.colors);
             for (symbols, unit) in self.blocks.iter().zip(units).filter(|(symbols, _)| symbols.pane == i) {
                 send(pane, SCI_MARKERADD, symbols.line, if unit.checked { CHECKED } else { UNCHECKED } as isize);
             }
@@ -562,13 +569,9 @@ fn prepare_pane(pane: HWND) {
         send(pane, SCI_SETMARGINMASKN, margin, symbols);
         send(pane, SCI_SETMARGINSENSITIVEN, margin, 1);
         send(pane, SCI_SETMARGINCURSORN, margin, SC_CURSORARROW as isize);
-        send(pane, SCI_SETMARGINBACKN, margin, color(BACKGROUND));
     }
     send(pane, SCI_MARKERDEFINE, REVERT, SC_MARK_CHARACTER as isize + '»' as isize);
-    send(pane, SCI_MARKERSETFORE, REVERT, color(BUTTON));
-    send(pane, SCI_MARKERSETBACK, REVERT, color(BACKGROUND));
     send(pane, SCI_INDICSETSTYLE, WORD_INDICATOR, INDIC_FULLBOX as isize);
-    send(pane, SCI_INDICSETFORE, WORD_INDICATOR, color(WORD));
     send(pane, SCI_INDICSETALPHA, WORD_INDICATOR, 255);
     send(pane, SCI_INDICSETOUTLINEALPHA, WORD_INDICATOR, 255);
     send(pane, SCI_INDICSETUNDER, WORD_INDICATOR, 1);
@@ -577,37 +580,67 @@ fn prepare_pane(pane: HWND) {
     send(pane, SCI_SETMODEVENTMASK, 0, 0);
     send(pane, SCI_SETMARGINLEFT, 0, 6);
     send(pane, SCI_SETSCROLLWIDTHTRACKING, 1, 0);
-    send(pane, SCI_SETCARETFORE, color(TEXT) as usize, 0);
     send(pane, SCI_ANNOTATIONSETVISIBLE, ANNOTATION_STANDARD as usize, 0);
-    for (mark, rgb) in
-        [(Mark::Added, 0x294436), (Mark::Deleted, 0x484a4a), (Mark::Changed, 0x385570), (Mark::Conflict, 0x45302b)]
-    {
-        send(pane, SCI_MARKERDEFINE, mark as usize, SC_MARK_BACKGROUND as isize);
-        send(pane, SCI_MARKERSETBACK, mark as usize, color(rgb));
+    for mark in [Mark::Added as usize, Mark::Deleted as usize, Mark::Changed as usize, Mark::Conflict as usize, OTHER] {
+        send(pane, SCI_MARKERDEFINE, mark, SC_MARK_BACKGROUND as isize);
     }
-    send(pane, SCI_MARKERDEFINE, OTHER, SC_MARK_BACKGROUND as isize);
-    send(pane, SCI_MARKERSETBACK, OTHER, color(0x33353a));
-    let opaque = 0xff00_0000_u32 as isize;
-    for element in [SC_ELEMENT_SELECTION_BACK, SC_ELEMENT_SELECTION_INACTIVE_BACK] {
-        send(pane, SCI_SETELEMENTCOLOUR, element as usize, color(SELECTION) | opaque);
-    }
-    // SAFETY: `pane` is a live window, and the name is a constant.
-    unsafe { SetWindowTheme(pane, w!("DarkMode_Explorer"), null_mut()) };
 }
 
-fn fill_pane(window: HWND, path: &str, pane: &Pane, shift: usize) {
+/// Draws the two checkboxes in the size of the text.
+fn draw_checkboxes(pane: HWND, colors: &Colors) {
+    let size = send(pane, SCI_TEXTHEIGHT, 0, 0) as usize * 7 / 10;
+    send(pane, SCI_RGBAIMAGESETWIDTH, size, 0);
+    send(pane, SCI_RGBAIMAGESETHEIGHT, size, 0);
+    for (symbol, checked) in [(CHECKED, true), (UNCHECKED, false)] {
+        send(pane, SCI_MARKERDEFINERGBAIMAGE, symbol, checkbox(size, checked, colors).as_ptr() as isize);
+    }
+}
+
+/// Sets all colors of a pane, and the font.
+fn color_pane(window: HWND, path: &str, colors: &Colors) {
+    for margin in [CHECK_MARGIN, REVERT_MARGIN] {
+        send(window, SCI_SETMARGINBACKN, margin, color(colors.background));
+    }
+    send(window, SCI_MARKERSETFORE, REVERT, color(colors.button));
+    send(window, SCI_MARKERSETBACK, REVERT, color(colors.background));
+    send(window, SCI_INDICSETFORE, WORD_INDICATOR, color(colors.word));
+    send(window, SCI_SETCARETFORE, color(colors.text) as usize, 0);
+    let marks = [
+        (Mark::Added as usize, colors.added),
+        (Mark::Deleted as usize, colors.deleted),
+        (Mark::Changed as usize, colors.changed),
+        (Mark::Conflict as usize, colors.conflict),
+        (OTHER, colors.other),
+    ];
+    for (mark, rgb) in marks {
+        send(window, SCI_MARKERSETBACK, mark, color(rgb));
+    }
+    let opaque = 0xff00_0000_u32 as isize;
+    for element in [SC_ELEMENT_SELECTION_BACK, SC_ELEMENT_SELECTION_INACTIVE_BACK] {
+        send(window, SCI_SETELEMENTCOLOUR, element as usize, color(colors.selection) | opaque);
+    }
+    let bars = if colors.dark { w!("DarkMode_Explorer") } else { w!("Explorer") };
+    // SAFETY: `window` is a live window, and the names are constants.
+    unsafe { SetWindowTheme(window, bars, null_mut()) };
+
     send_text(window, SCI_STYLESETFONT, STYLE_DEFAULT as usize, "Consolas");
     send(window, SCI_STYLESETSIZE, STYLE_DEFAULT as usize, 10);
-    send(window, SCI_STYLESETFORE, STYLE_DEFAULT as usize, color(TEXT));
-    send(window, SCI_STYLESETBACK, STYLE_DEFAULT as usize, color(BACKGROUND));
+    send(window, SCI_STYLESETFORE, STYLE_DEFAULT as usize, color(colors.text));
+    send(window, SCI_STYLESETBACK, STYLE_DEFAULT as usize, color(colors.background));
     send(window, SCI_STYLECLEARALL, 0, 0);
-    send(window, SCI_STYLESETFORE, STYLE_LINENUMBER as usize, color(LINE_NUMBER));
-    send(window, SCI_STYLESETBACK, STYLE_LINENUMBER as usize, color(BACKGROUND));
-    send(window, SCI_STYLESETBACK, GAP_STYLE, color(GAP));
+    send(window, SCI_STYLESETFORE, STYLE_LINENUMBER as usize, color(colors.line_number));
+    send(window, SCI_STYLESETBACK, STYLE_LINENUMBER as usize, color(colors.background));
+    send(window, SCI_STYLESETBACK, GAP_STYLE, color(colors.gap));
     send(window, SCI_STYLESETFORE, BUTTON_STYLE, color(0xffffff));
-    send(window, SCI_STYLESETBACK, BUTTON_STYLE, color(BUTTON));
-    send(window, SCI_STYLESETFORE, BLAME_STYLE, color(BLAME));
+    send(window, SCI_STYLESETBACK, BUTTON_STYLE, color(colors.button));
+    send(window, SCI_STYLESETFORE, BLAME_STYLE, color(colors.blame));
+    for (style, token) in language(path).map_or(&[][..], |language| language.styles) {
+        send(window, SCI_STYLESETFORE, *style as usize, color(colors.token(*token)));
+    }
+}
 
+fn fill_pane(window: HWND, path: &str, pane: &Pane, shift: usize, colors: &Colors) {
+    color_pane(window, path, colors);
     let language = language(path);
     let lexer = language.map_or(null_mut(), |language| {
         let name = CString::new(language.lexer).unwrap();
@@ -617,9 +650,6 @@ fn fill_pane(window: HWND, path: &str, pane: &Pane, shift: usize) {
     send(window, SCI_SETILEXER, 0, lexer as isize);
     if let Some(language) = language {
         send_text(window, SCI_SETKEYWORDS, 0, language.keywords);
-        for (style, token) in language.styles {
-            send(window, SCI_STYLESETFORE, *style as usize, token_color(*token));
-        }
     }
 
     send(window, SCI_SETREADONLY, 0, 0);

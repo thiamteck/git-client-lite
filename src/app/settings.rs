@@ -2,6 +2,7 @@
 
 use super::{App, SettingsWindow};
 use crate::notes;
+use crate::state::Theme;
 use std::rc::Rc;
 
 impl App {
@@ -12,12 +13,22 @@ impl App {
             Err(error) => return self.error("The app cannot read the settings", &error.to_string()).await,
         };
         let window = SettingsWindow::new().unwrap();
+        self.read_shared();
+        let (themes, theme) = ([Theme::Dark, Theme::Light, Theme::Windows], self.state.borrow().theme);
+        window.set_theme(themes.iter().position(|other| *other == theme).unwrap() as i32);
         let name = root.as_ref().and_then(|root| root.file_name()).unwrap_or_default();
         window.set_repository(name.to_string_lossy().as_ref().into());
         window.set_protected(notes.protected().into());
         let accepted = self.modal(&window, false, |window, reply| window.on_done(move |accepted| reply.send(accepted)));
         if !accepted.await {
             return;
+        }
+        let chosen = themes[window.get_theme() as usize];
+        if chosen != theme {
+            self.read_shared();
+            self.state.borrow_mut().theme = chosen;
+            self.save_state();
+            self.apply_theme();
         }
         let protected = window.get_protected();
         if protected != notes.protected() && self.root() == root {

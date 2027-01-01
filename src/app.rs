@@ -25,6 +25,7 @@ use crate::notes;
 use crate::state::{self, State};
 use crate::status;
 use crate::text::Content;
+use crate::theme::{Colors, is_light};
 use crate::win::{self, WindowEvents};
 use commit_tab::CommitTab;
 use console_panel::ConsolePanel;
@@ -32,7 +33,9 @@ use edit_view::Edit;
 use files_tab::FilesTab;
 use log_panel::LogPanel;
 use merge_view::Draft;
-use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
+use slint::language::ColorScheme;
+use slint::winit_030::WinitWindowAccessor;
+use slint::winit_030::winit::{self, platform::windows::WindowAttributesExtWindows};
 use slint::{ComponentHandle, LogicalSize, Model, ModelRc, PhysicalPosition, SharedString, VecModel};
 use stash_tab::StashTab;
 use std::cell::{Cell, RefCell};
@@ -59,8 +62,56 @@ thread_local! {
     static OWNER: Cell<Option<isize>> = const { Cell::new(None) };
 }
 
+/// Changes the theme of one window, if it gets one. Returns false if the window does not exist anymore.
+type Painter = Box<dyn Fn(Option<bool>) -> bool>;
+
+thread_local! {
+    static LIGHT: Cell<bool> = const { Cell::new(false) };
+    static PAINTERS: RefCell<Vec<Painter>> = const { RefCell::new(vec![]) };
+}
+
+/// A window with its own copy of the theme.
+trait Themed: ComponentHandle + Sized + 'static {
+    fn set_light(&self, light: bool);
+
+    /// Gives the window the theme of the app, now and after each change.
+    fn follow_theme(&self) {
+        let window = self.as_weak();
+        let paint = move |light: Option<bool>| {
+            let Some(window) = window.upgrade() else { return false };
+            if let Some(light) = light {
+                window.set_light(light);
+                window.window().with_winit_window(|window| window.set_theme(Some(title_bar(light))));
+            }
+            true
+        };
+        paint(Some(LIGHT.get()));
+        PAINTERS.with_borrow_mut(|painters| {
+            painters.retain(|paint| paint(None));
+            painters.push(Box::new(paint));
+        });
+    }
+}
+
+fn title_bar(light: bool) -> winit::window::Theme {
+    if light { winit::window::Theme::Light } else { winit::window::Theme::Dark }
+}
+
+macro_rules! themed {
+    ($($window:ident),*) => {$(
+        impl Themed for $window {
+            fn set_light(&self, light: bool) {
+                self.global::<Theme>().set_light(light);
+                let scheme = if light { ColorScheme::Light } else { ColorScheme::Dark };
+                self.global::<Palette>().set_color_scheme(scheme);
+            }
+        }
+    )*};
+}
+themed!(Main, MenuWindow);
+
 /// A window that `modal` can show.
-trait Modal: ComponentHandle {
+trait Modal: Themed {
     fn start_size(&self) -> (f32, f32);
     /// Gives the keyboard to the first field.
     fn start(&self);
@@ -68,6 +119,7 @@ trait Modal: ComponentHandle {
 
 macro_rules! modal {
     ($($window:ident),*) => {$(
+        themed!($window);
         impl Modal for $window {
             fn start_size(&self) -> (f32, f32) {
                 (self.get_start_width(), self.get_start_height())
@@ -214,9 +266,12 @@ pub fn run(folder: Option<PathBuf>) {
     slint::BackendSelector::new()
         .backend_name("winit".into())
         .renderer_name("software".into())
-        .with_winit_window_attributes_hook(|attributes| match OWNER.get() {
-            Some(owner) => attributes.with_owner_window(owner).with_skip_taskbar(true),
-            None => attributes,
+        .with_winit_window_attributes_hook(|attributes| {
+            let attributes = attributes.with_theme(Some(title_bar(LIGHT.get())));
+            match OWNER.get() {
+                Some(owner) => attributes.with_owner_window(owner).with_skip_taskbar(true),
+                None => attributes,
+            }
         })
         .select()
         .unwrap();
@@ -244,10 +299,13 @@ pub fn run(folder: Option<PathBuf>) {
 
 impl App {
     fn new() -> Rc<App> {
+        let state = state::load();
+        // The title bar needs this before the window exists.
+        LIGHT.set(is_light(state.theme));
         let app = Rc::new(App {
             ui: Main::new().unwrap(),
             editor: RefCell::default(),
-            state: RefCell::new(state::load()),
+            state: RefCell::new(state),
             git: RefCell::default(),
             reads: Default::default(),
             writing: RefCell::default(),
@@ -280,6 +338,7 @@ impl App {
         ui.set_folder_tree(state.folder_tree);
         ui.set_ignore_spaces(state.ignore_spaces);
         drop(state);
+        ui.follow_theme();
         app.show_recent();
         ui.set_changes(model(vec![]));
         app.connect_commit_tab();
@@ -375,10 +434,12 @@ impl App {
                 spawn(async move { app.autosave().await });
             })),
             resized: Rc::new(self.handler(App::place_editor)),
+            settings_changed: Rc::new(self.handler(|app| app.apply_theme())),
         };
         win::prepare_main_window(window, events);
         let app = self.clone();
         *self.editor.borrow_mut() = Some(Editor::new(window, Rc::new(move |event| app.editor_event(event))));
+        self.color_editor();
         self.place_editor();
     }
 
@@ -429,10 +490,25 @@ impl App {
         }
     }
 
+    /// Changes the colors of all windows, if the theme is another one now.
+    fn apply_theme(&self) {
+        let light = is_light(self.state.borrow().theme);
+        if LIGHT.replace(light) != light {
+            PAINTERS.with_borrow_mut(|painters| painters.retain(|paint| paint(Some(light))));
+            self.color_editor();
+        }
+    }
+
+    fn color_editor(&self) {
+        if let Some(editor) = &mut *self.editor.borrow_mut() {
+            editor.set_colors(Colors::of(LIGHT.get()));
+        }
+    }
+
     /// Another window of the app can change these values in the file.
     fn read_shared(&self) {
         let (mut state, file) = (self.state.borrow_mut(), state::load());
-        (state.recent, state.combine) = (file.recent, file.combine);
+        (state.recent, state.combine, state.theme) = (file.recent, file.combine, file.theme);
     }
 
     fn open_log(&self) {
@@ -785,6 +861,7 @@ impl App {
     ) {
         self.close_menu();
         let window = MenuWindow::new().unwrap();
+        window.follow_theme();
         window.set_filter(filter);
         window.set_items(model(items.clone()));
         // The position in `items` of each row that the filter shows.
@@ -928,6 +1005,7 @@ impl App {
         low: bool,
         connect: impl FnOnce(&W, Reply<T>),
     ) -> T {
+        window.follow_theme();
         let reply = Reply::new();
         connect(window, reply.clone());
         window.window().on_close_requested({
