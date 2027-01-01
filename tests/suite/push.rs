@@ -2,6 +2,7 @@ use crate::branches::remote;
 use crate::common::TestRepo;
 use git_client_lite::branches::{create, fetch, merge_remote};
 use git_client_lite::git::{Cancel, Git, GitError};
+use git_client_lite::notes::{self, Notes};
 use git_client_lite::push::*;
 
 /// Pushes the current branch without a look at the commits.
@@ -61,7 +62,7 @@ fn a_force_push_replaces_only_the_commits_that_the_user_saw() {
     repo.sh(&["commit", "-q", "--amend", "-m", "new text"]);
     let seen = outgoing(&repo.git).unwrap();
     assert_eq!((subjects(&seen.commits), subjects(&seen.removed)), (vec!["new text"], vec!["old text"]));
-    assert!(!seen.is_protected());
+    assert!(!seen.protected);
     let error = push(&repo.git, &seen, false, &Cancel::default()).unwrap_err();
     assert!(is_rejected(&error), "{error}");
 
@@ -82,11 +83,40 @@ fn a_force_push_replaces_only_the_commits_that_the_user_saw() {
 #[test]
 fn main_and_master_are_protected() {
     let (_dir, _, repo) = remote();
-    assert!(outgoing(&repo.git).unwrap().is_protected());
+    assert!(outgoing(&repo.git).unwrap().protected);
     create(&repo.git, "master", None).unwrap();
-    assert!(outgoing(&repo.git).unwrap().is_protected());
+    assert!(outgoing(&repo.git).unwrap().protected);
     create(&repo.git, "x/main", None).unwrap();
-    assert!(!outgoing(&repo.git).unwrap().is_protected());
+    assert!(!outgoing(&repo.git).unwrap().protected);
+}
+
+#[test]
+fn names_of_protected_branches() {
+    let all =
+        |names: &[&str], patterns: &str| names.iter().map(|name| is_protected(name, patterns)).collect::<Vec<_>>();
+    let patterns = "main; release/* ;*-live";
+    assert_eq!(all(&["main", "MAIN", "release/1/2", "eu-live"], patterns), [true; 4]);
+    assert_eq!(all(&["main2", "release", "feature/main", "-liver"], patterns), [false; 4]);
+    assert_eq!(all(&["abc", "aXbYc", "acb", "ac"], "a*b*c"), [true, true, false, false]);
+    // One letter cannot be the start and the end.
+    assert_eq!(all(&["a", "aa", "aba"], "a*a"), [false, true, true]);
+    assert_eq!([all(&["main", ""], ""), all(&["main", ""], ";;")], [[false; 2]; 2]);
+}
+
+#[test]
+fn the_user_chooses_the_protected_branches() {
+    let (_dir, _, repo) = remote();
+    notes::save(&repo.git, &Notes { protected: Some("dev/*".into()), ..Notes::default() }).unwrap();
+    assert!(!outgoing(&repo.git).unwrap().protected);
+    create(&repo.git, "dev/1", None).unwrap();
+    assert!(outgoing(&repo.git).unwrap().protected);
+}
+
+#[test]
+fn a_list_that_the_app_cannot_read_stops_the_push() {
+    let (_dir, _, repo) = remote();
+    std::fs::create_dir(repo.git.git_path("git-client-lite.txt")).unwrap();
+    assert!(outgoing(&repo.git).is_err());
 }
 
 #[test]
@@ -203,7 +233,7 @@ fn a_tag_with_the_name_of_the_branch_changes_nothing() {
     repo.sh(&["tag", "main"]);
     commit(&repo, "b", "two");
     let target = outgoing(&repo.git).unwrap();
-    assert_eq!((target.label().as_str(), target.is_protected()), ("main → origin/main", true));
+    assert_eq!((target.label().as_str(), target.protected), ("main → origin/main", true));
     push_now(&repo.git, &Cancel::default()).unwrap();
     assert_eq!(repo.sh(&["ls-remote", "origin", "refs/heads/heads/main"]), "");
 

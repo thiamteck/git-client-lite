@@ -3,6 +3,7 @@
 use crate::branches::{CHANGED, push_remote, remotes, run_remote};
 use crate::git::{Cancel, Git, GitError};
 use crate::log::{self, Commit, Filter, Scope};
+use crate::notes;
 
 /// Everything that the user sees before a push.
 #[derive(Clone, Debug)]
@@ -20,6 +21,8 @@ pub struct Outgoing {
     pub commits: Vec<Commit>,
     /// The commits that a force push removes from the target.
     pub removed: Vec<Commit>,
+    /// Nobody can replace the commits of the target.
+    pub protected: bool,
 }
 
 fn error<T>(output: impl Into<String>) -> Result<T, GitError> {
@@ -45,15 +48,25 @@ impl Outgoing {
     pub fn tracking(&self) -> String {
         format!("refs/remotes/{}/{}", self.remote, self.name())
     }
-
-    pub fn is_protected(&self) -> bool {
-        is_protected(self.name())
-    }
 }
 
-/// Other people normally use these branches, so nobody can replace their commits.
-pub fn is_protected(name: &str) -> bool {
-    ["main", "master"].contains(&name.to_lowercase().as_str())
+/// Other people normally use these branches, so nobody can replace their commits. A `;` separates the patterns.
+pub fn is_protected(name: &str, patterns: &str) -> bool {
+    let (name, patterns) = (name.to_lowercase(), patterns.to_lowercase());
+    patterns.split(';').map(str::trim).any(|pattern| !pattern.is_empty() && fits(&name, pattern))
+}
+
+/// Tells if a name fits a pattern, in which `*` stands for any text.
+fn fits(name: &str, pattern: &str) -> bool {
+    let Some((start, rest)) = pattern.split_once('*') else { return name == pattern };
+    let Some(name) = name.strip_prefix(start) else { return false };
+    let Some((middle, end)) = rest.rsplit_once('*') else { return name.ends_with(rest) };
+    let Some(mut name) = name.strip_suffix(end) else { return false };
+    middle.split('*').all(|part| {
+        let found = name.split_once(part);
+        name = found.map_or(name, |(_, rest)| rest);
+        found.is_some()
+    })
 }
 
 /// Returns the remote and the full name to push to.
@@ -110,7 +123,10 @@ pub fn outgoing(git: &Git) -> Result<Outgoing, GitError> {
     let (branch, head) = head(git)?;
     let (remote, target) = target(git, &branch)?;
     let first = git.run(&["rev-parse", "--verify", "--quiet", "@{upstream}"]).is_err();
-    let mut outgoing = Outgoing { branch, head, remote, target, known: None, first, commits: vec![], removed: vec![] };
+    let (commits, removed) = (vec![], vec![]);
+    let mut outgoing =
+        Outgoing { branch, head, remote, target, known: None, first, commits, removed, protected: false };
+    outgoing.protected = is_protected(outgoing.name(), notes::load(git)?.protected());
     outgoing.known = git.text(&["rev-parse", "--verify", "--quiet", &outgoing.tracking()]).ok();
     let load = |scope| log::load(git, &scope, &Filter::default(), 0);
     match &outgoing.known {

@@ -34,7 +34,7 @@ fn note(outgoing: &Outgoing) -> (String, bool) {
         };
         return (text, false);
     }
-    let advice = match outgoing.is_protected() {
+    let advice = match outgoing.protected {
         true => "Pull first.",
         false => "Pull first, or use a force push.",
     };
@@ -303,7 +303,7 @@ impl App {
         window.set_note(note.into());
         window.set_warning(warning);
         window.set_can_push(!outgoing.commits.is_empty() || outgoing.known.is_none());
-        window.set_can_force(!outgoing.removed.is_empty() && !outgoing.is_protected());
+        window.set_can_force(!outgoing.removed.is_empty() && !outgoing.protected);
         let row = |commit: &log::Commit| PushRow {
             subject: commit.subject.as_str().into(),
             author: commit.author.as_str().into(),
@@ -395,6 +395,7 @@ mod tests {
             first: false,
             commits: commits(new),
             removed: commits(removed),
+            protected: branch == "main",
         }
     }
 

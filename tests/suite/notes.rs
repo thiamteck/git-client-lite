@@ -21,13 +21,21 @@ fn lists() -> Lists {
 
 fn notes() -> Notes {
     let stars = [("refs/heads/a=b", true), ("refs/heads/main", false), ("refs/remotes/origin/文", true)];
-    Notes { sign_off: true, stars: BTreeMap::from(stars.map(|(name, on)| (name.into(), on))), lists: lists() }
+    let stars = BTreeMap::from(stars.map(|(name, on)| (name.into(), on)));
+    Notes { sign_off: true, stars, protected: Some("main;发布/*".into()), lists: lists() }
 }
 
 #[test]
 fn keeps_all_notes() {
     assert_eq!(parse(&format(&notes())), notes());
     assert_eq!(parse(&format(&Notes::default())), Notes::default());
+}
+
+#[test]
+fn an_empty_list_of_protected_branches_is_not_the_default() {
+    assert_eq!(Notes::default().protected(), "main;master");
+    let empty = Notes { protected: Some("".into()), ..Notes::default() };
+    assert_eq!((parse(&format(&empty)).protected(), parse(&format(&empty))), ("", empty));
 }
 
 #[test]

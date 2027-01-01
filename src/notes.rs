@@ -7,6 +7,8 @@ use std::fs;
 use std::io::{Error, ErrorKind};
 use std::path::Path;
 
+/// The branches that do not allow a force push, if the user did not choose others.
+const PROTECTED: &str = "main;master";
 const FILE: &str = "git-client-lite.txt";
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -15,12 +17,22 @@ pub struct Notes {
     /// The branches with a star (true), and the ones from which the user removed it, by their full name.
     pub stars: BTreeMap<String, bool>,
     pub lists: Lists,
+    /// The names that the user typed. An empty text protects no branch.
+    pub protected: Option<String>,
+}
+
+impl Notes {
+    pub fn protected(&self) -> &str {
+        self.protected.as_deref().unwrap_or(PROTECTED)
+    }
 }
 
 /// Ignores each line that it does not understand.
 pub fn parse(text: &str) -> Notes {
     let mut notes = Notes::default();
-    let lines = text.lines().filter_map(|line| line.split_once('=')).filter(|(_, value)| !value.is_empty());
+    let lines = text.lines().filter_map(|line| line.split_once('='));
+    notes.protected = lines.clone().find(|(key, _)| *key == "protected").map(|(_, value)| value.into());
+    let lines = lines.filter(|(_, value)| !value.is_empty());
     notes.lists = Lists::parse(lines.clone());
     for (key, value) in lines {
         match key {
@@ -36,6 +48,9 @@ pub fn format(notes: &Notes) -> String {
     let mut text = format!("sign_off={}\n", notes.sign_off);
     for (name, on) in &notes.stars {
         text += &format!("{}={name}\n", if *on { "star" } else { "no_star" });
+    }
+    if let Some(names) = &notes.protected {
+        text += &format!("protected={names}\n");
     }
     text + &notes.lists.format()
 }

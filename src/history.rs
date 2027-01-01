@@ -2,7 +2,8 @@
 
 use crate::branches::{self, check_place};
 use crate::git::{Git, GitError};
-use crate::push::is_protected;
+use crate::notes;
+use crate::push;
 use crate::rebase::{self, Outcome};
 use std::collections::HashMap;
 use std::path::Path;
@@ -73,9 +74,10 @@ pub fn check(git: &Git, hashes: &[String]) -> Result<Selection, GitError> {
 
     let remotes = branches::remotes(git)?;
     let found = git.text(&["for-each-ref", "--contains", oldest, "--format=%(refname:lstrip=2)", "refs/remotes"])?;
+    let notes = notes::load(git)?;
     let is_protected = |label: &&str| {
-        let name = |remote: &String| label.strip_prefix(remote.as_str())?.strip_prefix('/').map(is_protected);
-        remotes.iter().any(|remote| name(remote) == Some(true))
+        let name = |remote: &String| label.strip_prefix(remote.as_str())?.strip_prefix('/');
+        remotes.iter().filter_map(name).any(|name| push::is_protected(name, notes.protected()))
     };
     if let Some(label) = found.lines().find(is_protected) {
         return Err(error(format!("{label} already has this commit, and does not allow a force push.")));

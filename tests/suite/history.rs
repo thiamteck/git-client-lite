@@ -1,6 +1,7 @@
 use crate::common::TestRepo;
 use git_client_lite::git::GitError;
 use git_client_lite::history::*;
+use git_client_lite::notes::{self, Notes};
 use git_client_lite::rebase::{Outcome, abort};
 use git_client_lite::status::{self, Kind};
 
@@ -148,6 +149,14 @@ fn a_remote_branch_can_protect_a_commit() {
     repo.sh(&["update-ref", "refs/remotes/origin/Main", "HEAD~2"]);
     assert!(refusal(&repo, &[3]).contains("origin/Main"));
     assert_eq!(check(&repo.git, &hashes(&repo, &[4])).unwrap().pushed, 1);
+
+    // The user can choose other names.
+    notes::save(&repo.git, &Notes { protected: Some("feature/*".into()), ..Notes::default() }).unwrap();
+    assert!(refusal(&repo, &[4]).contains("origin/feature/main"));
+    assert!(check(&repo.git, &hashes(&repo, &[5])).is_ok());
+    std::fs::remove_file(repo.git.git_path("git-client-lite.txt")).unwrap();
+    std::fs::create_dir(repo.git.git_path("git-client-lite.txt")).unwrap();
+    assert!(check(&repo.git, &hashes(&repo, &[5])).is_err());
 }
 
 #[test]
