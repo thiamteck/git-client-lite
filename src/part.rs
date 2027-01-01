@@ -218,9 +218,9 @@ impl Choice {
             (positions(self.0.iter().map(|block| &block.0.lines)), positions(blocks.iter().map(|b| &b.lines)));
         let mut choice = Choice::new(blocks, false);
         for (block, checks) in choice.0.iter_mut().filter(|_| edited) {
-            let (start, end) = committed_range(block);
-            let first = self.0.partition_point(|(old, _)| committed_range(old).1 < start);
-            let mut before = self.0[first..].iter().take_while(|(old, _)| committed_range(old).0 <= end).peekable();
+            let (start, end) = block.hunk.old_range();
+            let first = self.0.partition_point(|(old, _)| old.hunk.old_range().1 < start);
+            let mut before = self.0[first..].iter().take_while(|(old, _)| old.hunk.old_range().0 <= end).peekable();
             checks[0] = before.peek().is_some() && before.all(|(_, checks)| checks.iter().all(|checked| *checked));
         }
         for (text, now) in &new {
@@ -257,14 +257,6 @@ impl Choice {
         let checked = self.0.iter().flat_map(|block| &block.1).filter(|checked| **checked).count();
         (selected.len() == checked).then_some(selected)
     }
-}
-
-/// Returns the number of committed lines above a block, and at its end. An edit does not change them.
-fn committed_range(block: &Block) -> (usize, usize) {
-    let hunk = block.hunk;
-    // For an empty range, Git gives the line before it.
-    let start = hunk.old_start - (hunk.old_lines > 0) as usize;
-    (start, start + hunk.old_lines)
 }
 
 /// Returns where each text is.

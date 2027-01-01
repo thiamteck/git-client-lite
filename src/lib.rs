@@ -11,6 +11,7 @@ pub mod git;
 pub mod history;
 pub mod ignore;
 pub mod language;
+pub mod lists;
 pub mod log;
 pub mod merge;
 pub mod notes;

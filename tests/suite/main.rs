@@ -11,6 +11,7 @@ mod files;
 mod git;
 mod history;
 mod ignore;
+mod lists;
 mod log;
 mod merge;
 mod notes;

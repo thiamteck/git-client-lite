@@ -14,6 +14,24 @@ pub struct Hunk {
     pub new_lines: usize,
 }
 
+impl Hunk {
+    /// Returns the number of committed lines above the block, and at its end. An edit does not change them.
+    pub fn old_range(&self) -> (usize, usize) {
+        range(self.old_start, self.old_lines)
+    }
+
+    /// Returns the same for the lines on disk. A commit does not change them.
+    pub fn new_range(&self) -> (usize, usize) {
+        range(self.new_start, self.new_lines)
+    }
+}
+
+/// For an empty range, Git gives the line before it.
+fn range(start: usize, lines: usize) -> (usize, usize) {
+    let above = start - (lines > 0) as usize;
+    (above, above + lines)
+}
+
 /// A changed block with its text: the lines after the `@@` line, as Git writes them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Block {
@@ -48,6 +66,8 @@ pub struct FileDiff {
     pub right: Side,
     /// Empty if one side is missing, or if the editor counts the lines in a different way.
     pub blocks: Vec<Block>,
+    /// The ID of the committed file, if the file has blocks.
+    pub base: String,
 }
 
 pub fn parse_hunks(diff: &[u8]) -> Vec<Hunk> {
@@ -118,8 +138,21 @@ pub fn worktree_diff(git: &Git, entry: &Entry, ignore_spaces: bool) -> Result<Fi
 
 /// Returns only the blocks of `worktree_diff`, for a file that is on both sides.
 pub fn worktree_blocks(git: &Git, entry: &Entry) -> Result<Vec<Block>, GitError> {
+    based_blocks(git, entry).map(|(_, blocks)| blocks)
+}
+
+/// Returns also the ID of the committed file.
+pub fn based_blocks(git: &Git, entry: &Entry) -> Result<(String, Vec<Block>), GitError> {
     let blob = format!("HEAD:{}", entry.committed_path());
-    Ok(parse_blocks(&git.run(&[&OPTIONS[..], &[&blob, "--", &entry.path]].concat())?))
+    let diff = git.run(&[&OPTIONS[..], &[&blob, "--", &entry.path]].concat())?;
+    Ok((parse_base(&diff), parse_blocks(&diff)))
+}
+
+/// Finds the line `index <ID>..<ID> <mode>` above the first block.
+fn parse_base(diff: &[u8]) -> String {
+    let mut lines = diff.split(|byte| *byte == b'\n').take_while(|line| !line.starts_with(b"@@"));
+    let line = lines.find_map(|line| line.strip_prefix(b"index ")).unwrap_or_default();
+    String::from_utf8_lossy(line).split("..").next().unwrap_or_default().into()
 }
 
 /// Compares a file in two commits. Without a parent, the file is new.
@@ -137,12 +170,12 @@ pub fn commit_diff(
 }
 
 fn one_side(old: Content, new: Content) -> FileDiff {
-    FileDiff { old, new, left: Side::default(), right: Side::default(), blocks: vec![] }
+    FileDiff { old, new, left: Side::default(), right: Side::default(), blocks: vec![], base: String::new() }
 }
 
 /// The user can set `diff.interHunkContext`, which joins blocks.
-const OPTIONS: [&str; 7] =
-    ["diff", "-U0", "--inter-hunk-context=0", "--text", "--no-color", "--no-ext-diff", "--no-textconv"];
+const OPTIONS: [&str; 8] =
+    ["diff", "-U0", "--full-index", "--inter-hunk-context=0", "--text", "--no-color", "--no-ext-diff", "--no-textconv"];
 
 /// Runs the diff and both reads at the same time, because each `git` start takes about 0.1 seconds.
 fn compare(
@@ -162,7 +195,8 @@ fn compare(
     if old == Content::Missing || new == Content::Missing {
         return Ok(one_side(old, new));
     }
-    let blocks = parse_blocks(&diff?);
+    let diff = diff?;
+    let blocks = parse_blocks(&diff);
     let hunks: Vec<Hunk> = blocks.iter().map(|block| block.hunk).collect();
     let (mut left, mut right) = sides(&hunks);
     if let (Content::Text(old), Content::Text(new)) = (&old, &new) {
@@ -175,7 +209,14 @@ fn compare(
             trim_words(new, &mut right.words);
         }
     }
-    Ok(FileDiff { old, new, left, right, blocks: if same_lines && !ignore_spaces { blocks } else { vec![] } })
+    Ok(FileDiff {
+        old,
+        new,
+        left,
+        right,
+        blocks: if same_lines && !ignore_spaces { blocks } else { vec![] },
+        base: parse_base(&diff),
+    })
 }
 
 /// Adds a gap beside each empty line that is only on one side and that the diff does not show.
@@ -183,10 +224,7 @@ fn add_hidden_gaps(hunks: &[Hunk], (old, left): (&str, &mut Side), (new, right):
     let is_blank = |line: &str| line.trim().is_empty();
     let old: Vec<bool> = old.lines().map(is_blank).collect();
     let new: Vec<bool> = new.lines().map(is_blank).collect();
-    // For an empty range, Git gives the line before it.
-    let range = |start: usize, lines: usize| (start - (lines > 0) as usize, start - (lines > 0) as usize + lines);
-    let changed =
-        hunks.iter().map(|hunk| (range(hunk.old_start, hunk.old_lines), range(hunk.new_start, hunk.new_lines)));
+    let changed = hunks.iter().map(|hunk| (hunk.old_range(), hunk.new_range()));
     let (mut i, mut j) = (0, 0);
     for ((old_start, old_end), (new_start, new_end)) in changed.chain([((old.len(), 0), (new.len(), 0))]) {
         // Another program can shorten the file between the diff and the read.

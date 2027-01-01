@@ -1,6 +1,7 @@
 //! What the app remembers about one repository. The file is in the `.git` folder, so it disappears with the repository.
 
 use crate::git::{Git, GitError};
+use crate::lists::Lists;
 use std::collections::BTreeMap;
 use std::fs;
 
@@ -11,12 +12,15 @@ pub struct Notes {
     pub sign_off: bool,
     /// The branches with a star (true), and the ones from which the user removed it, by their full name.
     pub stars: BTreeMap<String, bool>,
+    pub lists: Lists,
 }
 
 /// Ignores each line that it does not understand.
 pub fn parse(text: &str) -> Notes {
     let mut notes = Notes::default();
-    for (key, value) in text.lines().filter_map(|line| line.split_once('=')).filter(|(_, value)| !value.is_empty()) {
+    let lines = text.lines().filter_map(|line| line.split_once('=')).filter(|(_, value)| !value.is_empty());
+    notes.lists = Lists::parse(lines.clone());
+    for (key, value) in lines {
         match key {
             "sign_off" => notes.sign_off = value == "true",
             "star" | "no_star" => drop(notes.stars.insert(value.into(), key == "star")),
@@ -31,7 +35,7 @@ pub fn format(notes: &Notes) -> String {
     for (name, on) in &notes.stars {
         text += &format!("{}={name}\n", if *on { "star" } else { "no_star" });
     }
-    text
+    text + &notes.lists.format()
 }
 
 pub fn load(git: &Git) -> Notes {

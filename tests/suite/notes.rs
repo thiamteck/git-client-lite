@@ -1,11 +1,27 @@
 use crate::common::TestRepo;
+use git_client_lite::diff::parse_blocks;
 use git_client_lite::git::Git;
+use git_client_lite::lists::Lists;
 use git_client_lite::notes::{Notes, format, load, parse, save};
 use std::collections::BTreeMap;
 
+/// Three lists. The file `a=b` has two blocks, in two of them.
+fn lists() -> Lists {
+    let mut lists = Lists::default();
+    lists.rename("Changes", "My 1 = work");
+    lists.add("Fix");
+    lists.add("文");
+    lists.activate("文");
+    lists.update(["a=b", "dir/two words", "z"].into_iter());
+    lists.move_file("z", "", "Fix");
+    let blocks = parse_blocks(b"@@ -1 +1 @@\n-a\n+b\n@@ -5,0 +6,2 @@\n+c\n+d\n");
+    lists.move_blocks("a=b", "0123", &blocks, &[1], "Fix");
+    lists
+}
+
 fn notes() -> Notes {
     let stars = [("refs/heads/a=b", true), ("refs/heads/main", false), ("refs/remotes/origin/文", true)];
-    Notes { sign_off: true, stars: BTreeMap::from(stars.map(|(name, on)| (name.into(), on))) }
+    Notes { sign_off: true, stars: BTreeMap::from(stars.map(|(name, on)| (name.into(), on))), lists: lists() }
 }
 
 #[test]
@@ -17,6 +33,18 @@ fn keeps_all_notes() {
 #[test]
 fn ignores_damaged_lines() {
     assert_eq!(parse("star\n\0x=1\nstar=\nsign_off=true"), Notes { sign_off: true, ..Notes::default() });
+}
+
+#[test]
+fn a_damaged_list_hides_no_change() {
+    let text = format(&notes());
+    assert!(text.contains("list=1 Fix\n"), "{text}");
+    // The files of the missing list go to the default list, and the other ones stay where they are.
+    let lists = parse(&text.replace("list=1 ", "list=x ")).lists;
+    let of = |path| lists.lists_of(path).join("+");
+    assert_eq!(["a=b", "dir/two words", "z"].map(of), ["My 1 = work+文", "文", "My 1 = work"]);
+    let lists = parse(&text.replace("block=", "block=x")).lists;
+    assert_eq!((lists.is_split("a=b"), lists.lists_of("a=b")), (false, vec!["文"]));
 }
 
 #[test]
