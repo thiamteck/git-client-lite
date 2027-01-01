@@ -2,7 +2,7 @@
 
 This file lists the changes that you can see in each version of Git Client Lite. The newest version is first.
 
-## Not released yet
+## 0.8.0 (2027-01-01)
 
 You can see the history of some lines, create and apply patch files, protect your own branches, and use a light theme.
 
