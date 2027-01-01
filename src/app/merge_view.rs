@@ -123,8 +123,8 @@ impl App {
         if let Some(editor) = &mut *self.editor.borrow_mut() {
             let texts = [&merge.yours, &merge.result, &merge.theirs];
             let pane = |i: usize| Pane { text: texts[i], side: &sides[i], read_only: i != 1 };
-            editor.show(&key.1, &[pane(0), pane(1), pane(2)]);
-            editor.realign(&sides.each_ref(), &merge::blocks(&merge.result));
+            editor.show(&key.1, &[pane(0), pane(1), pane(2)], None);
+            editor.realign(&sides.each_ref(), &merge::blocks(&merge.result), None);
         }
         *self.merging.borrow_mut() = Some(key.clone());
         let mut merges = self.merges.borrow_mut();
@@ -163,7 +163,7 @@ impl App {
         if let Some(editor) = &mut *self.editor.borrow_mut()
             && current
         {
-            editor.realign(&sides.each_ref(), &merge::blocks(&text));
+            editor.realign(&sides.each_ref(), &merge::blocks(&text), None);
         }
     }
 

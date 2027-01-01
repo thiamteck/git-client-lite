@@ -70,6 +70,9 @@ export component Main inherits Window {
     in-out property <bool> view-as-file;
     /// The diff hides changes of spaces and empty lines.
     in-out property <bool> ignore-spaces;
+    in-out property <bool> one-column;
+    /// The reason why this diff needs two columns, if it has one.
+    in property <string> two-columns;
     in property <bool> view-has-diff;
     /// The view shows one text that Git can annotate.
     in property <bool> can-annotate;
@@ -139,6 +142,8 @@ export component Main inherits Window {
     callback push();
     callback next-change();
     callback previous-change();
+    /// The new value of `one-column`.
+    callback change-columns(bool);
     /// The new values of `view-as-file` and `ignore-spaces`.
     callback change-view(bool, bool);
     callback annotate-changed();
@@ -294,6 +299,10 @@ export component Main inherits Window {
                                     padding-right: 8px;
                                     Label { text: root.view-note; color: Theme.star; accessible-role: text; accessible-label: self.text; }
                                 }
+                                if root.one-column && root.two-columns != "" && root.view-has-diff && !root.view-as-file: HorizontalLayout {
+                                    padding-right: 8px;
+                                    Label { text: root.two-columns; color: Theme.dim; accessible-role: text; accessible-label: self.text; }
+                                }
                                 if root.not-saved: HorizontalLayout {
                                     padding-right: 8px;
                                     Label { text: "Not saved"; color: Theme.error; accessible-role: text; accessible-label: self.text; }
@@ -309,6 +318,7 @@ export component Main inherits Window {
                                     padding-bottom: 3px;
                                     spacing: 2px;
                                     if !root.view-as-file: Push { text: "Ignore Spaces"; selected: root.ignore-spaces; clicked => { root.change-view(false, !root.ignore-spaces); } }
+                                    if !root.view-as-file: Push { text: "One Column"; selected: root.one-column && root.two-columns == ""; enabled: root.two-columns == ""; clicked => { root.change-columns(!root.one-column); } }
                                     Push { text: "↑"; description: "Previous Change"; clicked => { root.previous-change(); } }
                                     Push { text: "↓"; description: "Next Change"; clicked => { root.next-change(); } }
                                     Push { text: "Diff"; selected: !root.view-as-file; clicked => { root.change-view(false, root.ignore-spaces); } }

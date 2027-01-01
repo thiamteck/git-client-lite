@@ -78,12 +78,58 @@ pub struct Side {
     pub words: Vec<(usize, Range<usize>)>,
 }
 
+/// The old lines of a block, for a diff in one column.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OldLines {
+    /// The number of new lines above the block, and up to its end.
+    pub above: usize,
+    pub below: usize,
+    /// Has no line end after its last line, and no tabs, because the editor cannot show a tab there.
+    pub text: String,
+}
+
+/// Returns the old lines of each block that has some.
+pub fn old_lines(hunks: &[Hunk], old: &str) -> Vec<OldLines> {
+    let lines: Vec<&str> = old.lines().collect();
+    let changed = hunks.iter().filter(|hunk| hunk.old_lines > 0);
+    changed
+        .map(|hunk| {
+            let ((start, end), (above, below)) = (hunk.old_range(), hunk.new_range());
+            // Another program can shorten the file between the diff and the read.
+            let end = end.min(lines.len());
+            OldLines { above, below, text: with_spaces(&lines[start.min(end)..end].join("\n")) }
+        })
+        .collect()
+}
+
+/// The number of characters between two tab stops.
+pub const TAB_WIDTH: usize = 4;
+
+fn with_spaces(text: &str) -> String {
+    let (mut result, mut column) = (String::with_capacity(text.len()), 0);
+    for c in text.chars() {
+        match c {
+            '\t' => {
+                let size = TAB_WIDTH - column % TAB_WIDTH;
+                result.extend(std::iter::repeat_n(' ', size));
+                column += size;
+            }
+            _ => {
+                result.push(c);
+                column = if c == '\n' { 0 } else { column + 1 };
+            }
+        }
+    }
+    result
+}
+
 #[derive(Clone, Debug)]
 pub struct FileDiff {
     pub old: Content,
     pub new: Content,
     pub left: Side,
     pub right: Side,
+    pub old_lines: Vec<OldLines>,
     /// Empty if one side is missing, or if the editor counts the lines in a different way.
     pub blocks: Vec<Block>,
     /// The ID of the committed file, if the file has blocks.
@@ -197,7 +243,8 @@ pub fn commit_diff(
 }
 
 fn one_side(old: Content, new: Content) -> FileDiff {
-    FileDiff { old, new, left: Side::default(), right: Side::default(), blocks: vec![], base: String::new() }
+    let (left, right) = Default::default();
+    FileDiff { old, new, left, right, old_lines: vec![], blocks: vec![], base: String::new() }
 }
 
 /// The user can set `diff.interHunkContext`, which joins blocks.
@@ -226,6 +273,7 @@ fn compare(
     let blocks = parse_blocks(&diff);
     let hunks: Vec<Hunk> = blocks.iter().map(|block| block.hunk).collect();
     let (mut left, mut right) = sides(&hunks);
+    let old_lines = if let Content::Text(old) = &old { old_lines(&hunks, old) } else { vec![] };
     if let (Content::Text(old), Content::Text(new)) = (&old, &new) {
         (left.words, right.words) = changed_words(&hunks, old, new);
         if ignore_spaces {
@@ -241,6 +289,7 @@ fn compare(
         new,
         left,
         right,
+        old_lines,
         blocks: if same_lines && !ignore_spaces { blocks } else { vec![] },
         base: parse_base(&diff),
     })

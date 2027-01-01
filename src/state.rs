@@ -30,6 +30,8 @@ pub struct State {
     pub log_open: bool,
     pub folder_tree: bool,
     pub ignore_spaces: bool,
+    /// Shows a diff in one column, with the old lines above the new ones.
+    pub one_column: bool,
     pub combine: Combine,
     pub theme: Theme,
 }
@@ -45,6 +47,7 @@ impl Default for State {
             log_open: true,
             folder_tree: true,
             ignore_spaces: false,
+            one_column: false,
             combine: Combine::Ask,
             theme: Theme::Dark,
         }
@@ -70,6 +73,7 @@ pub fn parse(text: &str) -> State {
             ("log_open", _) => state.log_open = value == "true",
             ("folder_tree", _) => state.folder_tree = value == "true",
             ("ignore_spaces", _) => state.ignore_spaces = value == "true",
+            ("one_column", _) => state.one_column = value == "true",
             ("combine", _) => {
                 state.combine = match value {
                     "merge" => Combine::Merge,
@@ -95,13 +99,13 @@ pub fn parse(text: &str) -> State {
 }
 
 pub fn format(state: &State) -> String {
-    let State { recent, width, height, left_width, log_height, log_open, folder_tree, ignore_spaces, combine, theme } =
-        state;
+    let State { recent, width, height, left_width, log_height, log_open, folder_tree, .. } = state;
+    let State { ignore_spaces, one_column, combine, theme, .. } = state;
     let combine = format!("{combine:?}").to_lowercase();
     let theme = format!("{theme:?}").to_lowercase();
     let mut text = format!(
         "width={width}\nheight={height}\nleft_width={left_width}\nlog_height={log_height}\nlog_open={log_open}\n\
-         folder_tree={folder_tree}\nignore_spaces={ignore_spaces}\ncombine={combine}\n\
+         folder_tree={folder_tree}\nignore_spaces={ignore_spaces}\none_column={one_column}\ncombine={combine}\n\
          theme={theme}\n"
     );
     for folder in recent {

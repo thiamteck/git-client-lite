@@ -347,6 +347,10 @@ impl App {
             true
         });
         self.update_commit_rows();
+        if self.ui.get_one_column() {
+            // A split block needs two columns.
+            self.load_view();
+        }
         if !done {
             let text = "The last line of this block has no line end, so Git can only commit the complete block.";
             self.error("The block cannot split", text).await;

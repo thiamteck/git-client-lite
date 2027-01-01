@@ -291,3 +291,65 @@ fn finds_the_same_committed_lines_as_git() {
         }
     }
 }
+
+#[test]
+fn old_lines_of_blocks() {
+    // Line 1 changed, one line is new, two lines are gone, and the last line has no line end.
+    let old = "one\r\ntwo\r\n\tthree 文\r\nfour\r\nfive\r\nsix";
+    let hunks = [hunk(1, 1, 1, 2), hunk(2, 0, 4, 1), hunk(3, 2, 4, 0), hunk(6, 1, 6, 1)];
+    let old_lines = |above, below, text: &str| OldLines { above, below, text: text.into() };
+    let all = [old_lines(0, 2, "one"), old_lines(4, 4, "    three 文\nfour"), old_lines(5, 6, "six")];
+    assert_eq!(git_client_lite::diff::old_lines(&hunks, old), all);
+    // An empty line is also a line.
+    assert_eq!(git_client_lite::diff::old_lines(&[hunk(1, 2, 0, 0)], "\n\na\n"), [old_lines(0, 0, "\n")]);
+    // The editor shows no tab there, so spaces go up to the next tab stop.
+    let tabs = git_client_lite::diff::old_lines(&[hunk(1, 1, 1, 1)], "\t\tab\tc");
+    assert_eq!(tabs, [old_lines(0, 1, "        ab  c")]);
+}
+
+#[test]
+fn old_lines_complete_the_new_text() {
+    let repo = TestRepo::new();
+    let mut random = crate::lists::Random(5);
+    let edits = |random: &mut crate::lists::Random, lines: &mut Vec<String>| {
+        for _ in 0..1 + random.below(6) {
+            let at = random.below(lines.len());
+            match random.below(4) {
+                0 => lines.insert(at, format!("new {}", random.below(5))),
+                1 => lines[at] = format!("changed {}", random.below(5)),
+                2 => lines[at] += " ",
+                _ if lines.len() > 1 => drop(lines.remove(at)),
+                _ => {}
+            }
+        }
+    };
+    let text = |lines: &[String]| lines.join("\n") + "\n";
+    let mut files = vec![];
+    for i in 0..40 {
+        let old: Vec<String> = (0..1 + random.below(12)).map(|_| format!("line {}", random.below(6))).collect();
+        repo.write(&i.to_string(), &text(&old));
+        files.push(old);
+    }
+    repo.commit_all("base");
+    for (i, old) in files.iter().enumerate() {
+        let mut new = old.clone();
+        edits(&mut random, &mut new);
+        repo.write(&i.to_string(), &text(&new));
+        let entry = Entry { path: i.to_string(), kind: status::Kind::Modified, on_disk: true };
+        for ignore_spaces in [false, true] {
+            let diff = worktree_diff(&repo.git, &entry, ignore_spaces).unwrap();
+            let changed: Vec<usize> = diff.right.marks.iter().map(|mark| mark.0).collect();
+            let mut all = vec![];
+            for i in 0..=new.len() {
+                let blocks = diff.old_lines.iter().filter(|block| block.above == i);
+                all.extend(blocks.flat_map(|block| block.text.split('\n').map(String::from)));
+                all.extend(new.get(i).filter(|_| !changed.contains(&i)).cloned());
+            }
+            let trim = |lines: &[String]| lines.iter().map(|line| line.trim().to_string()).collect::<Vec<_>>();
+            match ignore_spaces {
+                true => assert_eq!(trim(&all), trim(old), "{i}"),
+                false => assert_eq!(&all, old, "{i}"),
+            }
+        }
+    }
+}

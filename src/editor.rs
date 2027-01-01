@@ -1,7 +1,7 @@
 //! Shows text in Scintilla, with one, two, or three panes next to each other.
 //! The editor is a native child window, so nothing that Slint draws can cover it.
 
-use crate::diff::{Hunk, Mark, Side};
+use crate::diff::{Hunk, Mark, OldLines, Side, TAB_WIDTH};
 use crate::language::language;
 use crate::merge::{Block, Take};
 use crate::part::Unit;
@@ -30,6 +30,8 @@ const GAP_STYLE: usize = 200;
 const BUTTON_STYLE: usize = 201;
 /// The style of the date and the author next to a line.
 const BLAME_STYLE: usize = 202;
+/// The style of the old lines in one column.
+const OLD_STYLE: usize = 203;
 /// The margin with the checkbox of each block, and its two symbols. The numbers of `Mark` come before them.
 const CHECK_MARGIN: usize = 2;
 const CHECKED: usize = 4;
@@ -119,6 +121,8 @@ pub struct Editor {
     active: Rc<Cell<usize>>,
     /// 1 if each pane has an empty line above its text.
     shift: usize,
+    /// The old lines of a diff in one column. Its left pane is hidden, and the right pane shows these lines.
+    old: Option<Vec<OldLines>>,
     /// The checkboxes, in the order of the units.
     blocks: Vec<Symbols>,
     /// The line of each arrow, and its block.
@@ -207,6 +211,7 @@ impl Editor {
             position,
             active,
             shift: 0,
+            old: None,
             blocks: vec![],
             arrows: vec![],
             colors: &DARK,
@@ -229,24 +234,29 @@ impl Editor {
         }
     }
 
-    /// Shows one to three texts, and scrolls to the first change.
-    pub fn show(&mut self, path: &str, panes: &[Pane]) {
+    /// Shows one to three texts, and scrolls to the first change. With `old`, a diff has one column.
+    pub fn show(&mut self, path: &str, panes: &[Pane], old: Option<Vec<OldLines>>) {
         self.visible = panes.len();
+        self.old = old;
         self.path = path.into();
         self.active.set(panes.iter().position(|pane| !pane.read_only).unwrap_or(panes.len() - 1));
         // Scintilla can add space only below a line. For a gap above line 1, all panes get one empty line first.
         // In an editable pane, this line can get into the file, so there the gap is below line 1.
         let read_only = panes.iter().all(|pane| pane.read_only);
-        let shift = (read_only && panes.iter().any(|pane| pane.side.gaps.iter().any(|gap| gap.0 == 0))) as usize;
-        for (pane, window) in panes.iter().zip(self.panes) {
-            fill_pane(window, path, pane, shift, self.colors);
+        let is_above = match &self.old {
+            Some(old) => old.iter().any(|old| old.above == 0),
+            None => panes.iter().any(|pane| pane.side.gaps.iter().any(|gap| gap.0 == 0)),
+        };
+        let shift = (read_only && is_above) as usize;
+        for (i, (pane, window)) in panes.iter().zip(self.panes).enumerate() {
+            fill_pane(window, path, pane, self.old.as_deref().filter(|_| i == RESULT), shift, self.colors);
         }
         self.shift = shift;
         self.set_blocks(&[], &[]);
         self.changes = self.find_changes(panes.iter().map(|pane| pane.side), shift);
-        for (i, window) in self.panes.into_iter().enumerate() {
+        for window in self.panes {
             // SAFETY: `window` is a live child window.
-            unsafe { ShowWindow(window, if i < self.visible { SW_SHOW } else { SW_HIDE }) };
+            unsafe { ShowWindow(window, if self.shown().contains(&window) { SW_SHOW } else { SW_HIDE }) };
         }
         // SAFETY: As above.
         unsafe { ShowWindow(self.host, SW_SHOW) };
@@ -267,6 +277,12 @@ impl Editor {
         self.layout();
     }
 
+    /// The panes that the user sees.
+    fn shown(&self) -> &[HWND] {
+        let hidden = self.old.is_some() as usize;
+        &self.panes[hidden.min(self.visible)..self.visible]
+    }
+
     fn layout(&self) {
         // SAFETY: An all-zero RECT is valid, and `host` is a live child window.
         let area = unsafe {
@@ -274,8 +290,8 @@ impl Editor {
             GetClientRect(self.host, &mut area);
             area
         };
-        let count = self.visible as i32;
-        for (i, pane) in self.panes.into_iter().take(self.visible).enumerate() {
+        let count = self.shown().len() as i32;
+        for (i, pane) in self.shown().iter().copied().enumerate() {
             let line = 2;
             let (left, right) = (area.right * i as i32 / count, area.right * (i as i32 + 1) / count);
             let width = right - left - if i as i32 + 1 < count { line } else { 0 };
@@ -323,14 +339,25 @@ impl Editor {
 
     /// Updates the colors, the gaps, and the block buttons of all panes after a change.
     /// The text, the cursor, the scroll position, and Undo stay.
-    pub fn realign(&mut self, sides: &[&Side], blocks: &[Block]) {
+    pub fn realign(&mut self, sides: &[&Side], blocks: &[Block], old: Option<Vec<OldLines>>) {
+        let other_columns = old.is_some() != self.old.is_some();
+        self.old = old;
         let result = self.panes[RESULT];
         let first = send(result, SCI_GETFIRSTVISIBLELINE, 0, 0);
         let line = send(result, SCI_DOCLINEFROMVISIBLE, first as usize, 0) as usize;
-        let offset = first - send(result, SCI_VISIBLEFROMDOCLINE, line, 0);
-        for (side, window) in sides.iter().zip(self.panes) {
+        // With other columns, the line can have another number of lines below it.
+        let offset = if other_columns { 0 } else { first - send(result, SCI_VISIBLEFROMDOCLINE, line, 0) };
+        if other_columns {
+            self.active.set(RESULT);
+            // SAFETY: This is a live child window.
+            unsafe { ShowWindow(self.panes[0], if self.old.is_some() { SW_HIDE } else { SW_SHOW }) };
+            self.layout();
+        }
+        // `WM_SETREDRAW` shows a hidden window again, so leave that one out.
+        let hidden = self.old.is_some() as usize;
+        for (side, window) in sides.iter().zip(self.panes).skip(hidden) {
             send(window, WM_SETREDRAW, 0, 0);
-            mark_pane(window, side, 0);
+            mark_pane(window, side, self.old.as_deref(), 0);
         }
         send(result, SCI_MARGINTEXTCLEARALL, 0, 0);
         for (line, take) in blocks.iter().flat_map(Block::buttons) {
@@ -346,7 +373,7 @@ impl Editor {
         send(result, SCI_SETMARGINWIDTHN, 1, if blocks.is_empty() { 0 } else { width });
         self.changes = self.find_changes(sides.iter().copied(), 0);
         let first = send(result, SCI_VISIBLEFROMDOCLINE, line, 0) + offset;
-        for window in self.panes.into_iter().take(sides.len()) {
+        for window in self.panes.into_iter().take(sides.len()).skip(hidden) {
             send(window, SCI_SETFIRSTVISIBLELINE, first as usize, 0);
             send(window, WM_SETREDRAW, 1, 0);
             // SAFETY: `window` is a live child window.
@@ -386,8 +413,15 @@ impl Editor {
         // A deleted block has its symbols at the line above it. For a block at the top, this is the empty line, or line 1.
         let right = self.visible.saturating_sub(1);
         let right_line = |unit: &Unit| (unit.hunk.new_start + self.shift).saturating_sub(1);
+        let old_rows = self.old_rows();
         let symbols = |unit: &Unit| {
             let hunk = unit.hunk;
+            if let Some(old) = &self.old {
+                let (above, below) = hunk.new_range();
+                let rows = old.binary_search_by_key(&above, |old| old.above).ok().filter(|_| hunk.old_lines > 0);
+                let lines = self.block_rows(above, below, rows.map(|i| old_rows[i].clone()));
+                return Symbols { pane: right, line: right_line(unit), lines };
+            }
             // Only a side with lines knows where the block starts. The other side has a gap there.
             let (side, start) = if hunk.new_lines == 0 { (0, hunk.old_start) } else { (1, hunk.new_start) };
             let line = start + self.shift - 1;
@@ -426,6 +460,32 @@ impl Editor {
                 }
                 send(pane, SCI_SETMARGINWIDTHN, REVERT_MARGIN, width);
             }
+        }
+    }
+
+    /// Returns the screen lines of the old lines of each block, in one column.
+    fn old_rows(&self) -> Vec<Range<isize>> {
+        let mut last = (usize::MAX, 0);
+        let rows = self.old.iter().flatten().map(|old| {
+            let line = old_position(old, self.shift);
+            let start = match last.0 == line {
+                true => last.1,
+                false => send(self.panes[RESULT], SCI_VISIBLEFROMDOCLINE, line, 0) + 1,
+            };
+            last = (line, start + old.text.split('\n').count() as isize);
+            start..last.1
+        });
+        rows.collect()
+    }
+
+    /// Joins the screen lines of a block in one column: its new lines, and its old ones.
+    fn block_rows(&self, above: usize, below: usize, old: Option<Range<isize>>) -> Range<isize> {
+        let start = send(self.panes[RESULT], SCI_VISIBLEFROMDOCLINE, above + self.shift, 0);
+        let new = start..start + (below - above) as isize;
+        match old {
+            Some(old) if new.is_empty() => old,
+            Some(old) => old.start.min(new.start)..old.end.max(new.end),
+            None => new,
         }
     }
 
@@ -506,10 +566,19 @@ impl Editor {
     /// With open conflicts, it returns only those.
     fn find_changes<'a>(&self, sides: impl Iterator<Item = &'a Side> + Clone, shift: usize) -> Vec<isize> {
         let mut changes = vec![];
+        if let Some(old) = &self.old {
+            let rows = old.iter().zip(self.old_rows());
+            changes.extend(rows.map(|(old, rows)| self.block_rows(old.above, old.below, Some(rows)).start));
+        }
         let conflicts = sides.clone().any(|side| side.marks.iter().any(|mark| mark.1 == Mark::Conflict));
         for (side, window) in sides.zip(self.panes) {
             let mut previous = None;
-            for (line, _) in side.marks.iter().filter(|mark| !conflicts || mark.1 == Mark::Conflict) {
+            // In one column, the old lines already tell where all other blocks start.
+            let is_start = |mark: &Mark| match self.old {
+                Some(_) => *mark == Mark::Added,
+                None => !conflicts || *mark == Mark::Conflict,
+            };
+            for (line, _) in side.marks.iter().filter(|mark| is_start(&mark.1)) {
                 if previous.is_none_or(|previous| previous + 1 != *line) {
                     changes.push(send(window, SCI_VISIBLEFROMDOCLINE, line + shift, 0));
                 }
@@ -535,7 +604,7 @@ impl Editor {
 
     fn go_to(&self, screen_line: isize) {
         self.position.set(screen_line);
-        for pane in self.panes.into_iter().take(self.visible) {
+        for pane in self.shown().iter().copied() {
             let line = send(pane, SCI_DOCLINEFROMVISIBLE, screen_line as usize, 0);
             send(pane, SCI_GOTOLINE, line as usize, 0);
             let top = (screen_line - send(pane, SCI_LINESONSCREEN, 0, 0) / 3).max(0);
@@ -574,7 +643,7 @@ impl Editor {
 
 fn prepare_pane(pane: HWND) {
     send(pane, SCI_SETCODEPAGE, SC_CP_UTF8 as usize, 0);
-    send(pane, SCI_SETTABWIDTH, 4, 0);
+    send(pane, SCI_SETTABWIDTH, TAB_WIDTH, 0);
     // The app shows its own menu.
     send(pane, SCI_USEPOPUP, SC_POPUP_NEVER as usize, 0);
     send(pane, SCI_SETMARGINTYPEN, 1, SC_MARGIN_TEXT as isize);
@@ -596,7 +665,6 @@ fn prepare_pane(pane: HWND) {
     send(pane, SCI_SETMODEVENTMASK, 0, 0);
     send(pane, SCI_SETMARGINLEFT, 0, 6);
     send(pane, SCI_SETSCROLLWIDTHTRACKING, 1, 0);
-    send(pane, SCI_ANNOTATIONSETVISIBLE, ANNOTATION_STANDARD as usize, 0);
     for mark in [Mark::Added as usize, Mark::Deleted as usize, Mark::Changed as usize, Mark::Conflict as usize, OTHER] {
         send(pane, SCI_MARKERDEFINE, mark, SC_MARK_BACKGROUND as isize);
     }
@@ -647,6 +715,7 @@ fn color_pane(window: HWND, path: &str, colors: &Colors) {
     send(window, SCI_STYLESETFORE, STYLE_LINENUMBER as usize, color(colors.line_number));
     send(window, SCI_STYLESETBACK, STYLE_LINENUMBER as usize, color(colors.background));
     send(window, SCI_STYLESETBACK, GAP_STYLE, color(colors.gap));
+    send(window, SCI_STYLESETBACK, OLD_STYLE, color(colors.deleted));
     send(window, SCI_STYLESETFORE, BUTTON_STYLE, color(0xffffff));
     send(window, SCI_STYLESETBACK, BUTTON_STYLE, color(colors.button));
     send(window, SCI_STYLESETFORE, BLAME_STYLE, color(colors.blame));
@@ -655,7 +724,7 @@ fn color_pane(window: HWND, path: &str, colors: &Colors) {
     }
 }
 
-fn fill_pane(window: HWND, path: &str, pane: &Pane, shift: usize, colors: &Colors) {
+fn fill_pane(window: HWND, path: &str, pane: &Pane, old: Option<&[OldLines]>, shift: usize, colors: &Colors) {
     color_pane(window, path, colors);
     let language = language(path);
     let lexer = language.map_or(null_mut(), |language| {
@@ -683,7 +752,7 @@ fn fill_pane(window: HWND, path: &str, pane: &Pane, shift: usize, colors: &Color
     send_text(window, SCI_SETTEXT, 0, text);
     send(window, SCI_EMPTYUNDOBUFFER, 0, 0);
 
-    mark_pane(window, pane.side, shift);
+    mark_pane(window, pane.side, old, shift);
     if shift == 1 {
         send(window, SCI_SETMARGINTYPEN, 0, SC_MARGIN_RTEXT as isize);
         for line in 1..send(window, SCI_GETLINECOUNT, 0, 0) as usize {
@@ -720,19 +789,40 @@ fn gaps_below(gaps: &[(usize, usize)]) -> Vec<(usize, usize)> {
     below
 }
 
-/// Replaces the colors and the gaps of a pane.
-fn mark_pane(window: HWND, side: &Side, shift: usize) {
+/// Returns the line of the text that has the old lines of a block below it. In an editable pane, nothing can be above
+/// line 1, so there the old lines are below the block.
+fn old_position(old: &OldLines, shift: usize) -> usize {
+    if old.above + shift == 0 { old.below.max(1) - 1 } else { old.above + shift - 1 }
+}
+
+/// Shows the old lines of a diff in one column.
+fn show_old_lines(window: HWND, old: &[OldLines], shift: usize) {
+    for blocks in old.chunk_by(|a, b| old_position(a, shift) == old_position(b, shift)) {
+        let line = old_position(&blocks[0], shift);
+        let text = blocks.iter().map(|old| old.text.as_str()).collect::<Vec<_>>().join("\n");
+        send_text(window, SCI_ANNOTATIONSETTEXT, line, &text);
+        send(window, SCI_ANNOTATIONSETSTYLE, line, OLD_STYLE as isize);
+    }
+}
+
+/// Replaces the colors and the gaps of a pane. With `old`, it has these lines and no gaps.
+fn mark_pane(window: HWND, side: &Side, old: Option<&[OldLines]>, shift: usize) {
+    // While they are visible, each new annotation takes time for all lines.
+    send(window, SCI_ANNOTATIONSETVISIBLE, ANNOTATION_HIDDEN as usize, 0);
     send(window, SCI_ANNOTATIONCLEARALL, 0, 0);
     send(window, SCI_MARKERDELETEALL, usize::MAX, 0);
     for (line, mark) in &side.marks {
         send(window, SCI_MARKERADD, line + shift, *mark as isize);
     }
-    for (above, size) in if shift == 0 { gaps_below(&side.gaps) } else { side.gaps.clone() } {
+    let gaps = if shift == 0 { gaps_below(&side.gaps) } else { side.gaps.clone() };
+    for (above, size) in gaps.into_iter().filter(|_| old.is_none()) {
         let line = above + shift - 1;
         // The style must cover the text, and an empty text removes the gap.
         send_text(window, SCI_ANNOTATIONSETTEXT, line, &vec![" "; size].join("\n"));
         send(window, SCI_ANNOTATIONSETSTYLE, line, GAP_STYLE as isize);
     }
+    show_old_lines(window, old.unwrap_or_default(), shift);
+    send(window, SCI_ANNOTATIONSETVISIBLE, ANNOTATION_STANDARD as usize, 0);
     send(window, SCI_INDICATORCLEARRANGE, 0, send(window, SCI_GETLENGTH, 0, 0));
     for (line, words) in &side.words {
         let start = send(window, SCI_POSITIONFROMLINE, line + shift, 0) as usize + words.start;

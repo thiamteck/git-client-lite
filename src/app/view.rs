@@ -161,22 +161,11 @@ impl App {
         }
         let one_text = matches!(loaded, Some(Ok(Loaded::File(Content::Text(_)))));
         match loaded {
-            Some(Ok(Loaded::Diff(diff, editable))) => {
+            Some(Ok(Loaded::Diff(mut diff, editable))) => {
                 let edited = self.unseen_edit().is_some_and(|edited| edited == path);
-                self.show_diff(title, path, &diff, editable.is_some());
-                let saved = if let Content::Text(text) = diff.new { text } else { String::new() };
-                let edit = editable.map(|edit| *edit).map(|(entry, base)| Edit {
-                    path: path.into(),
-                    entry,
-                    base,
-                    saved,
-                    warned: false,
-                    choice: None,
-                });
-                *self.edit.borrow_mut() = edit;
-                self.lock_edit(false);
                 let chosen = kind.is_some_and(|kind| has_parts(&kind, &diff.blocks));
-                let file = FileBlocks { path: path.into(), base: diff.base, blocks: diff.blocks };
+                let (base, blocks) = (std::mem::take(&mut diff.base), std::mem::take(&mut diff.blocks));
+                let file = FileBlocks { path: path.into(), base, blocks };
                 if chosen {
                     // Another window can change the lists before this window has a refresh.
                     if let Some(Ok(notes)) = self.git.borrow().as_ref().map(notes::load) {
@@ -188,6 +177,28 @@ impl App {
                     }
                     self.save_lists(&old);
                 }
+                let units = self.commit.borrow().units_in(path, &file.blocks, self.view_list(path).as_deref()).0;
+                let two_columns = if chosen && units.iter().any(|unit| unit.row.is_some()) {
+                    "Two columns: a block is split"
+                } else if diff.old_lines.iter().any(|old| old.text.split('\n').count() > i16::MAX as usize) {
+                    "Two columns: a block is very long"
+                } else {
+                    ""
+                };
+                self.ui.set_two_columns(two_columns.into());
+                let one_column = self.ui.get_one_column() && two_columns.is_empty();
+                self.show_diff(title, path, &diff, editable.is_some(), one_column);
+                let saved = if let Content::Text(text) = diff.new { text } else { String::new() };
+                let edit = editable.map(|edit| *edit).map(|(entry, base)| Edit {
+                    path: path.into(),
+                    entry,
+                    base,
+                    saved,
+                    warned: false,
+                    choice: None,
+                });
+                *self.edit.borrow_mut() = edit;
+                self.lock_edit(false);
                 *self.shown_blocks.borrow_mut() = chosen.then_some(file);
             }
             Some(Ok(Loaded::File(content))) => {
@@ -201,6 +212,25 @@ impl App {
         self.update_commit_rows();
         self.ui.set_can_annotate(one_text && self.blame_source().is_some());
         self.load_blame().await;
+    }
+
+    /// Shows a diff in one column or in two. The user stays at the same line.
+    pub async fn change_columns(self: Rc<Self>, one: bool) {
+        if !self.settle_edit().await {
+            return;
+        }
+        // A binary file has no text in the editor.
+        let line = match &*self.editor.borrow() {
+            Some(editor) if editor.panes() > 0 => Some(*editor.selected_lines(editor.panes() - 1).start()),
+            _ => None,
+        };
+        self.ui.set_one_column(one);
+        self.clone().load_view_now().await;
+        if let (Some(line), Some(editor)) = (line, &*self.editor.borrow())
+            && !editor.is_editable()
+        {
+            editor.go_to_line(line);
+        }
     }
 
     /// Opens a file with annotations.

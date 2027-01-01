@@ -12,11 +12,14 @@ fn keeps_all_values() {
         log_open: false,
         folder_tree: false,
         ignore_spaces: true,
+        one_column: true,
         combine: Combine::Rebase,
         theme: Theme::Windows,
     };
     assert_eq!(parse(&format(&state)), state);
     assert!(State::default().folder_tree && !State::default().ignore_spaces);
+    // The default is two columns, also for a file of an older version.
+    assert!(!parse("ignore_spaces=true").one_column);
 }
 
 #[test]

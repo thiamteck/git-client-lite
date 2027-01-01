@@ -20,7 +20,7 @@ mod view;
 mod worktrees;
 
 use crate::blame;
-use crate::diff::{FileBlocks, FileDiff, Side, file_blocks};
+use crate::diff::{FileBlocks, FileDiff, OldLines, Side, file_blocks};
 use crate::editor::{Editor, EditorEvent, EditorKey, Pane};
 use crate::git::{CANCELED, Cancel, Git, GitError, OpenError};
 use crate::notes;
@@ -344,6 +344,7 @@ impl App {
         ui.set_log_open(state.log_open);
         ui.set_folder_tree(state.folder_tree);
         ui.set_ignore_spaces(state.ignore_spaces);
+        ui.set_one_column(state.one_column);
         drop(state);
         ui.follow_theme();
         app.show_recent();
@@ -373,6 +374,8 @@ impl App {
                 }
             });
         });
+        let this = app.clone();
+        ui.on_change_columns(move |one| spawn(this.clone().change_columns(one)));
         ui.on_annotate_changed(app.handler(|app| {
             app.blame_asked.set(true);
             spawn(app.clone().load_blame());
@@ -555,6 +558,7 @@ impl App {
         state.log_open = ui.get_log_open();
         state.folder_tree = ui.get_folder_tree();
         state.ignore_spaces = ui.get_ignore_spaces();
+        state.one_column = ui.get_one_column();
         state::save(&state);
     }
 
@@ -793,14 +797,15 @@ impl App {
     }
 
     /// The user can change the right side of an `editable` diff.
-    pub fn show_diff(&self, title: &str, path: &str, diff: &FileDiff, editable: bool) {
+    pub fn show_diff(&self, title: &str, path: &str, diff: &FileDiff, editable: bool, one_column: bool) {
         let none = Side::default();
         match (&diff.old, &diff.new) {
-            (Content::Text(old), Content::Text(new)) => {
-                self.show_panes(title, path, &[(old, &diff.left), (new, &diff.right)], editable);
+            (Content::Text(left), Content::Text(new)) => {
+                let old = one_column.then(|| diff.old_lines.clone());
+                self.show_panes(title, path, &[(left, &diff.left), (new, &diff.right)], editable, old);
             }
             (Content::Missing, Content::Text(text)) | (Content::Text(text), Content::Missing) => {
-                self.show_panes(title, path, &[(text, &none)], false);
+                self.show_panes(title, path, &[(text, &none)], false, None);
             }
             (Content::Missing | Content::Text(_), other) | (other, _) => self.show_notice(title, other),
         }
@@ -808,14 +813,21 @@ impl App {
 
     pub fn show_file(&self, title: &str, path: &str, content: &Content) {
         match content {
-            Content::Text(text) => self.show_panes(title, path, &[(text, &Side::default())], false),
+            Content::Text(text) => self.show_panes(title, path, &[(text, &Side::default())], false, None),
             other => self.show_notice(title, other),
         }
     }
 
-    fn show_panes(&self, title: &str, path: &str, panes: &[(&String, &Side)], editable: bool) {
+    fn show_panes(
+        &self,
+        title: &str,
+        path: &str,
+        panes: &[(&String, &Side)],
+        editable: bool,
+        old: Option<Vec<OldLines>>,
+    ) {
         let mut hasher = DefaultHasher::new();
-        (title, path, editable).hash(&mut hasher);
+        (title, path, editable, old.is_some()).hash(&mut hasher);
         for (text, side) in panes {
             // "Ignore Spaces" can change only the marks.
             (text, side).hash(&mut hasher);
@@ -837,11 +849,11 @@ impl App {
             && panes.iter().enumerate().all(|(i, pane)| editor.pane_text(i) == *pane.0)
         {
             let sides: Vec<&Side> = panes.iter().map(|pane| pane.1).collect();
-            return editor.realign(&sides, &[]);
+            return editor.realign(&sides, &[], old);
         }
         let panes = panes.iter().enumerate();
         let panes = panes.map(|(i, (text, side))| Pane { text, side, read_only: !editable || i == 0 });
-        editor.show(path, &panes.collect::<Vec<_>>());
+        editor.show(path, &panes.collect::<Vec<_>>(), old);
     }
 
     fn show_notice(&self, title: &str, content: &Content) {
