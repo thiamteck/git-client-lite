@@ -138,14 +138,21 @@ pub fn worktree_diff(git: &Git, entry: &Entry, ignore_spaces: bool) -> Result<Fi
 
 /// Returns only the blocks of `worktree_diff`, for a file that is on both sides.
 pub fn worktree_blocks(git: &Git, entry: &Entry) -> Result<Vec<Block>, GitError> {
-    based_blocks(git, entry).map(|(_, blocks)| blocks)
+    file_blocks(git, entry).map(|file| file.blocks)
 }
 
-/// Returns also the ID of the committed file.
-pub fn based_blocks(git: &Git, entry: &Entry) -> Result<(String, Vec<Block>), GitError> {
+/// The changed blocks of a file, with the ID of the committed file.
+#[derive(Clone, Debug)]
+pub struct FileBlocks {
+    pub path: String,
+    pub base: String,
+    pub blocks: Vec<Block>,
+}
+
+pub fn file_blocks(git: &Git, entry: &Entry) -> Result<FileBlocks, GitError> {
     let blob = format!("HEAD:{}", entry.committed_path());
     let diff = git.run(&[&OPTIONS[..], &[&blob, "--", &entry.path]].concat())?;
-    Ok((parse_base(&diff), parse_blocks(&diff)))
+    Ok(FileBlocks { path: entry.path.clone(), base: parse_base(&diff), blocks: parse_blocks(&diff) })
 }
 
 /// Finds the line `index <ID>..<ID> <mode>` above the first block.

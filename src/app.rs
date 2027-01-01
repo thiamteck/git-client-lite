@@ -6,6 +6,7 @@ mod console_panel;
 mod edit_view;
 mod files_tab;
 mod history;
+mod lists;
 mod log_panel;
 mod merge_view;
 mod options;
@@ -16,10 +17,10 @@ mod sync;
 mod view;
 
 use crate::blame;
-use crate::diff::{Block, FileDiff, Side, worktree_blocks};
+use crate::diff::{FileBlocks, FileDiff, Side, file_blocks};
 use crate::editor::{Editor, EditorEvent, EditorKey, Pane};
 use crate::git::{CANCELED, Cancel, Git, GitError, OpenError};
-use crate::notes::{self, Notes};
+use crate::notes;
 use crate::state::{self, State};
 use crate::status;
 use crate::text::Content;
@@ -182,9 +183,8 @@ pub struct App {
     saving: Cell<bool>,
     save_timer: slint::Timer,
     /// The path and the blocks of the diff in the editor, if the user can choose blocks.
-    shown_blocks: RefCell<Option<(String, Vec<Block>)>>,
+    shown_blocks: RefCell<Option<FileBlocks>>,
     commit: RefCell<CommitTab>,
-    notes: RefCell<Notes>,
     /// The typed commit message of each repository that was open before.
     drafts: RefCell<HashMap<PathBuf, String>>,
     files: RefCell<FilesTab>,
@@ -250,7 +250,6 @@ impl App {
             save_timer: slint::Timer::default(),
             shown_blocks: RefCell::default(),
             commit: RefCell::default(),
-            notes: RefCell::default(),
             drafts: RefCell::default(),
             files: RefCell::default(),
             log: RefCell::default(),
@@ -631,20 +630,21 @@ impl App {
         let parts = self.commit.borrow().part_paths();
         let load = move |git: &Git| {
             let status = status::load(git)?;
-            let entries =
-                status.entries.iter().filter(|entry| parts.contains(&entry.path) && entry.kind.has_both_sides());
+            let notes = notes::load(git);
+            let is_part = |path| parts.contains(path) || notes.lists.is_split(path);
+            let entries = status.entries.iter().filter(|entry| is_part(&entry.path) && entry.kind.has_both_sides());
             // Another program can lock a file. The other files still need their new status.
-            let blocks = entries.filter_map(|entry| Some((entry.path.clone(), worktree_blocks(git, entry).ok()?)));
+            let blocks = entries.filter_map(|entry| file_blocks(git, entry).ok());
             let blocks: Vec<_> = blocks.collect();
-            Ok::<_, GitError>((status, blocks, notes::load(git)))
+            Ok::<_, GitError>((status, blocks, notes))
         };
         match self.read(Slot::Status, load).await {
             Some(Ok((status, blocks, notes))) => {
-                self.show_notes(notes);
+                self.ui.set_sign_off(notes.sign_off);
                 self.ui.set_branch_name(status.head.as_str().into());
                 self.ui.set_ahead(status.ahead as i32);
                 self.ui.set_behind(status.behind as i32);
-                self.update_commit_tab(status, blocks);
+                self.update_commit_tab(status, blocks, notes.lists);
                 self.update_file_rows();
                 // A file in a commit cannot change.
                 if !matches!(*self.view.borrow(), Some(View::Commit { .. })) {

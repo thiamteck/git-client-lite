@@ -4,7 +4,7 @@ use super::commit_tab::commands;
 use super::edit_view::Edit;
 use super::{App, Slot, spawn};
 use crate::blame;
-use crate::diff::{FileDiff, commit_diff, file_at, worktree_diff, worktree_file};
+use crate::diff::{FileBlocks, FileDiff, commit_diff, file_at, worktree_diff, worktree_file};
 use crate::edit::{self, Base};
 use crate::git::{Git, GitError};
 use crate::log::Change;
@@ -19,6 +19,8 @@ pub enum View {
     Worktree {
         path: String,
         unversioned: bool,
+        /// The changelist of the row that the user clicked.
+        list: Option<String>,
     },
     Commit {
         hash: String,
@@ -29,7 +31,7 @@ pub enum View {
 
 enum Loaded {
     /// With the entry and the bytes on disk, the user can edit the file.
-    Diff(FileDiff, Option<Box<(Entry, Base)>>),
+    Diff(Box<FileDiff>, Option<Box<(Entry, Base)>>),
     File(Content),
 }
 
@@ -47,12 +49,12 @@ fn editable_diff(git: &Git, mut entry: Entry, ignore_spaces: bool) -> Result<Loa
         }
         _ => None,
     };
-    Ok(Loaded::Diff(diff, base.map(|base| Box::new((entry, base)))))
+    Ok(Loaded::Diff(Box::new(diff), base.map(|base| Box::new((entry, base)))))
 }
 
 impl App {
     pub fn view_worktree(self: &Rc<Self>, path: &str, unversioned: bool) {
-        self.open_view(View::Worktree { path: path.into(), unversioned }, false);
+        self.open_view(View::Worktree { path: path.into(), unversioned, list: None }, false);
     }
 
     /// Opens a view as a diff, or as the plain file.
@@ -66,6 +68,7 @@ impl App {
             }
             *app.view.borrow_mut() = Some(view);
             app.ui.set_view_as_file(as_file);
+            app.ui.set_view_note("".into());
             app.load_view();
         });
     }
@@ -78,7 +81,7 @@ impl App {
         let Some(view) = self.view.borrow().clone().filter(|_| !self.is_edited()) else { return };
         let (as_file, ignore_spaces) = (self.ui.get_view_as_file(), self.ui.get_ignore_spaces());
         match view {
-            View::Worktree { path, unversioned } => {
+            View::Worktree { path, unversioned, .. } => {
                 let entry = self
                     .commit
                     .borrow()
@@ -99,10 +102,13 @@ impl App {
                 let edit = self.edit.borrow().as_ref().filter(|edit| edit.path == path).map(|edit| edit.entry.clone());
                 let entry = entry.or(edit);
                 self.ui.set_view_has_diff(entry.is_some());
-                let title = match entry.as_ref().map(|entry| &entry.kind) {
+                let mut title = match entry.as_ref().map(|entry| &entry.kind) {
                     Some(Kind::Renamed { from }) => format!("{from} → {path}"),
                     _ => path.clone(),
                 };
+                if let Some(list) = self.view_list(&path) {
+                    title += &format!(" ({list})");
+                }
                 // An open operation commits complete files.
                 let kind = kind.filter(|_| !self.commit.borrow().status.is_open());
                 let file = path.clone();
@@ -126,7 +132,7 @@ impl App {
                         return Ok(Loaded::File(file_at(git, &hash, &change.path)));
                     }
                     commit_diff(git, parent.as_deref(), &hash, &change.old_path, &change.path, ignore_spaces)
-                        .map(|diff| Loaded::Diff(diff, None))
+                        .map(|diff| Loaded::Diff(Box::new(diff), None))
                 });
                 let loaded = loaded.await;
                 self.show_loaded(&title, &path, None, loaded).await;
@@ -163,10 +169,15 @@ impl App {
                 *self.edit.borrow_mut() = edit;
                 self.lock_edit(false);
                 let chosen = kind.is_some_and(|kind| has_parts(&kind, &diff.blocks));
+                let file = FileBlocks { path: path.into(), base: diff.base, blocks: diff.blocks };
                 if chosen {
-                    self.commit.borrow_mut().carry(path, &diff.blocks, edited);
+                    let old = self.commit.borrow().lists.clone();
+                    if self.commit.borrow_mut().carry(&file, edited) {
+                        self.note_joined(old.active());
+                    }
+                    self.save_lists(&old);
                 }
-                *self.shown_blocks.borrow_mut() = chosen.then(|| (path.into(), diff.blocks));
+                *self.shown_blocks.borrow_mut() = chosen.then_some(file);
             }
             Some(Ok(Loaded::File(content))) => {
                 *self.edit.borrow_mut() = None;
@@ -191,7 +202,7 @@ impl App {
     /// Returns the commit and the path for the annotations. A file on disk has no commit.
     fn blame_source(&self) -> Option<(Option<String>, String)> {
         match self.view.borrow().clone()? {
-            View::Worktree { path, unversioned } => {
+            View::Worktree { path, unversioned, .. } => {
                 let commit = self.commit.borrow();
                 let mut entries: Vec<_> = commit.status.entries.iter().filter(|entry| entry.path == path).collect();
                 // The Files tab opens an unversioned file without this mark.

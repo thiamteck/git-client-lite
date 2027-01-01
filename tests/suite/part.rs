@@ -164,7 +164,7 @@ fn a_choice_knows_if_it_is_mixed() {
 fn revert_block(repo: &TestRepo, path: &str, i: usize) -> Result<(), String> {
     let entry = entry(repo, path);
     let block = worktree_blocks(&repo.git, &entry).unwrap().remove(i);
-    revert(&repo.git, &entry, &block).map_err(|error| error.output)
+    revert(&repo.git, &entry, &[block]).map_err(|error| error.output)
 }
 
 #[test]
@@ -176,12 +176,45 @@ fn reverts_only_one_block() {
 }
 
 #[test]
+fn reverts_only_the_chosen_blocks() {
+    // The line ends are mixed, and each other block stays.
+    let old: String =
+        (0..30).map(|i: usize| format!("{i}{}", if i.is_multiple_of(3) { "\r\n" } else { "\n" })).collect();
+    let line = |i: usize| format!("{i}{}", if i.is_multiple_of(3) { "\r\n" } else { "\n" });
+    let disk = |changes: &[usize]| {
+        let one = |i: usize| match i {
+            _ if !changes.contains(&i) => line(i),
+            // A change, more lines, no line, and a line with another line end
+            3 | 14 => format!("new {i}\r\n"),
+            7 => format!("{}more\r\nmore\n", line(i)),
+            20 => String::new(),
+            _ => format!("new {i}\n"),
+        };
+        (0..30).map(one).collect::<String>()
+    };
+    let repo = changed("f", &old, &disk(&[3, 7, 14, 20, 25]));
+    let (entry, all) = (entry(&repo, "f"), blocks(&repo, "f"));
+    assert_eq!(all.len(), 5);
+    let chosen = [0, 2, 4].map(|i| all[i].clone());
+
+    // Another program changes the third block first. Nothing happens then.
+    let other = disk(&[3, 7, 14, 20, 25]).replace("new 14", "other");
+    repo.write("f", &other);
+    assert_eq!(revert(&repo.git, &entry, &chosen).unwrap_err().output, "The file changed. Look at the block again.");
+    assert_eq!(repo.read("f"), other);
+
+    repo.write("f", &disk(&[3, 7, 14, 20, 25]));
+    revert(&repo.git, &entry, &chosen).unwrap();
+    assert_eq!(repo.read("f"), disk(&[7, 20]));
+}
+
+#[test]
 fn a_moved_block_is_not_reverted() {
     let repo = changed("f", OLD, NEW);
     let (entry, block) = (entry(&repo, "f"), blocks(&repo, "f").remove(1));
     let moved = format!("top\ntop\n{NEW}");
     repo.write("f", &moved);
-    let error = revert(&repo.git, &entry, &block).unwrap_err();
+    let error = revert(&repo.git, &entry, &[block]).unwrap_err();
     assert_eq!(error.output, "The file changed. Look at the block again.");
     assert_eq!(repo.read("f"), moved);
 }
@@ -255,7 +288,7 @@ fn a_revert_keeps_a_save_during_the_diff() {
     let repo = with_filter("clean", "cat; test ! -e .git/save || { rm .git/save; echo saved >> f; }");
     let (entry, block) = (entry(&repo, "f"), blocks(&repo, "f").remove(1));
     repo.write(".git/save", "");
-    let error = revert(&repo.git, &entry, &block).unwrap_err();
+    let error = revert(&repo.git, &entry, &[block]).unwrap_err();
     assert_eq!(error.output, "The file changed. Look at the block again.");
     assert_eq!(repo.read("f"), format!("{NEW}saved\n"));
 }

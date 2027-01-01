@@ -120,7 +120,7 @@ function Type-Field($field, $text) { Click-On $field; [T]::Type($h, $text.ToLowe
 # Windows refuses Invoke for an entry that is off, so click it with the mouse.
 function Pick($entry) { $m = Wait-Popup 'Menu'; if ($m -eq $z) { return }; $e = Find $entry (Get-Root $m); if ($e -and -not $e.Current.IsEnabled) { Send-Click $e 20 -handle $m } else { Press $entry (Get-Root $m) } }
 # Keeps the text of the dialog in $said.
-function Dialog($title, $text, $button) { $d = Wait-Popup $title; if ($d -eq $z) { return }; if ($text) { [T]::Type($d, $text); Start-Sleep -Milliseconds 300 }; $script:said = (Texts2 (Get-Root $d)) + (Texts $d) -join ' '; Press $button (Get-Root $d) }
+function Dialog($title, $text, $button) { $d = Wait-Popup $title; if ($d -eq $z) { return }; if ($text) { [T]::Type($d, $text); Start-Sleep -Milliseconds 300 }; $script:said = (Texts2 (Get-Root $d)) + (Texts $d) -join ' '; if ($button) { Press $button (Get-Root $d) } }
 
 # The editor. $b has the panes from left to right.
 function Panes { $e = [S]::FindWindowEx($h, $z, 'GitClientLiteEditor', [NullString]::Value); $script:b = @(); $last = $z; 1..3 | % { $last = [S]::FindWindowEx($e, $last, 'Scintilla', [NullString]::Value); $script:b += $last } }

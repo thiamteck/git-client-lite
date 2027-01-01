@@ -1,6 +1,8 @@
 //! The edit in the right side of a diff, and its save.
 
+use super::lists::{MOVE, Moved};
 use super::{App, DialogWindow, MenuItem, OWNER, Reply, background, dialog_window, item, spawn};
+use crate::diff::FileBlocks;
 use crate::edit::{self, Base, Saved};
 use crate::editor::Editor;
 use crate::part::{Choice, Half, rows_at};
@@ -208,15 +210,18 @@ impl App {
             // The blocks of an edited text are not known yet. The command loads them first.
             items.push(MenuItem { enabled: self.is_stale() || !rows.is_empty(), ..item(SPLIT, "") });
             items.push(MenuItem { enabled: self.is_stale() || !splits.is_empty(), ..item(JOIN, "") });
+            items.push(MenuItem { enabled: self.is_stale() || !rows.is_empty(), ..item(MOVE, "") });
         }
         let first = items.len();
         items.extend(commands.iter().map(|(text, _, enabled)| MenuItem { enabled: *enabled, ..item(text, "") }));
-        self.menu(x as f32 / scale, y as f32 / scale, items, false, move |app, i| match i.checked_sub(first) {
+        let (x, y) = (x as f32 / scale, y as f32 / scale);
+        self.menu(x, y, items, false, move |app, i| match i.checked_sub(first) {
             Some(i) => {
                 if let Some(editor) = &*app.editor.borrow() {
                     editor.command(pane, commands[i].1);
                 }
             }
+            None if i == 2 => spawn(app.clone().move_selected(pane, x, y)),
             None => spawn(app.clone().split_or_join(pane, i == 0)),
         });
     }
@@ -226,7 +231,7 @@ impl App {
         let lines = self.editor.borrow().as_ref().map(|editor: &Editor| editor.selected_lines(pane));
         let half = if pane == 0 { Half::Old } else { Half::New };
         match (lines, &*self.shown_blocks.borrow()) {
-            (Some(lines), Some((_, blocks))) => rows_at(blocks, half, lines),
+            (Some(lines), Some(file)) => rows_at(&file.blocks, half, lines),
             _ => vec![],
         }
     }
@@ -234,19 +239,35 @@ impl App {
     /// Returns the blocks of these rows that are split.
     fn split_blocks(&self, rows: &[(usize, usize)]) -> Vec<usize> {
         let shown = self.shown_blocks.borrow();
-        let Some((path, blocks)) = &*shown else { return vec![] };
-        let units = self.commit.borrow().units(path, blocks);
+        let Some(FileBlocks { path, blocks, .. }) = &*shown else { return vec![] };
+        let units = self.commit.borrow().units_in(path, blocks, self.view_list(path).as_deref()).0;
         let split = units.iter().filter(|unit| unit.row == Some(0) && rows.iter().any(|row| row.0 == unit.block));
         split.map(|unit| unit.block).collect()
+    }
+
+    /// Moves the blocks with a selected line to another changelist.
+    async fn move_selected(self: Rc<Self>, pane: usize, x: f32, y: f32) {
+        if !self.settle_blocks().await {
+            return;
+        }
+        let mut chosen: Vec<usize> = self.selected_rows(pane).iter().map(|row| row.0).collect();
+        chosen.dedup();
+        let file = self.shown_blocks.borrow().clone();
+        if let Some(file) = file.filter(|_| !chosen.is_empty()) {
+            self.move_menu(x, y, Moved::Blocks(file, chosen));
+        }
     }
 
     async fn split_or_join(self: Rc<Self>, pane: usize, split: bool) {
         if !self.settle_blocks().await {
             return;
         }
-        let rows = self.selected_rows(pane);
+        let mut rows = self.selected_rows(pane);
         let joined = self.split_blocks(&rows);
-        let Some((path, blocks)) = self.shown_blocks.borrow().clone() else { return };
+        let Some(FileBlocks { path, blocks, .. }) = self.shown_blocks.borrow().clone() else { return };
+        // The blocks of other changelists have no checkbox here.
+        let units = self.commit.borrow().units_in(&path, &blocks, self.view_list(&path).as_deref()).0;
+        rows.retain(|(block, _)| units.iter().any(|unit| unit.block == *block));
         let done = self.commit.borrow_mut().choose(&path, &blocks, |choice| {
             if split {
                 return choice.include(&blocks, &rows);

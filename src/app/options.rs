@@ -2,6 +2,7 @@
 
 use super::{App, CommitOptionsWindow, Slot, model, set_rows};
 use crate::commit;
+use crate::git::GitError;
 use crate::notes::{self, Notes};
 use crate::status::Operation;
 use slint::{ComponentHandle, SharedString};
@@ -10,21 +11,25 @@ use std::rc::Rc;
 impl App {
     /// Changes what the app remembers about the repository. Another window can change the file too, so read it first.
     pub async fn change_notes(self: &Rc<Self>, change: impl FnOnce(&mut Notes)) {
-        let Some(git) = self.git.borrow().clone() else { return };
-        let mut notes = notes::load(&git);
-        change(&mut notes);
-        let saved = notes::save(&git, &notes);
-        self.show_notes(notes);
         // Drop the notes that a refresh reads right now.
+        let status = &self.reads[Slot::Status as usize];
+        status.set(status.get() + 1);
+        let saved = self.store_notes(change);
+        self.update_commit_rows();
         self.refresh_status();
         if let Err(error) = saved {
             self.error("The app cannot save this", &error.to_string()).await;
         }
     }
 
-    pub fn show_notes(&self, notes: Notes) {
+    pub fn store_notes(&self, change: impl FnOnce(&mut Notes)) -> Result<(), GitError> {
+        let Some(git) = self.git.borrow().clone() else { return Ok(()) };
+        let mut notes = notes::load(&git);
+        change(&mut notes);
+        let saved = notes::save(&git, &notes);
         self.ui.set_sign_off(notes.sign_off);
-        *self.notes.borrow_mut() = notes;
+        self.commit.borrow_mut().lists = notes.lists;
+        saved
     }
 
     pub async fn set_star(self: Rc<Self>, branch: String, on: bool) {

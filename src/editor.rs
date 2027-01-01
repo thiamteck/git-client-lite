@@ -1,7 +1,7 @@
 //! Shows text in Scintilla, with one, two, or three panes next to each other.
 //! The editor is a native child window, so nothing that Slint draws can cover it.
 
-use crate::diff::{Mark, Side};
+use crate::diff::{Hunk, Mark, Side};
 use crate::language::{Token, language};
 use crate::merge::{Block, Take};
 use crate::part::Unit;
@@ -43,6 +43,8 @@ const UNCHECKED: usize = 5;
 /// The margin with the arrow that reverts a block.
 const REVERT_MARGIN: usize = 3;
 const REVERT: usize = 6;
+/// The color of a block that is in another changelist. It covers the color of the change.
+const OTHER: usize = 7;
 /// The background of a changed word. The lexers use the numbers before 8.
 const WORD_INDICATOR: usize = 8;
 const WORD: u32 = 0x4f7ba3;
@@ -126,8 +128,8 @@ pub struct Editor {
     shift: usize,
     /// The checkboxes, in the order of the units.
     blocks: Vec<Symbols>,
-    /// The line with the arrow of each block.
-    arrows: Vec<usize>,
+    /// The line of each arrow, and its block.
+    arrows: Vec<(usize, usize)>,
 }
 
 fn send(window: HWND, message: u32, w: usize, l: isize) -> isize {
@@ -228,7 +230,7 @@ impl Editor {
             fill_pane(window, path, pane, shift);
         }
         self.shift = shift;
-        self.set_blocks(&[]);
+        self.set_blocks(&[], &[]);
         self.changes = self.find_changes(panes.iter().map(|pane| pane.side), shift);
         for (i, window) in self.panes.into_iter().enumerate() {
             // SAFETY: `window` is a live child window.
@@ -360,9 +362,10 @@ impl Editor {
     }
 
     /// Shows a checkbox for each block or row, and an arrow for each block. An empty list removes them.
-    pub fn set_blocks(&mut self, units: &[Unit]) {
+    /// The blocks in `others` are gray, and have no checkbox.
+    pub fn set_blocks(&mut self, units: &[Unit], others: &[Hunk]) {
         for pane in self.panes {
-            for symbol in [CHECKED, UNCHECKED, REVERT] {
+            for symbol in [CHECKED, UNCHECKED, REVERT, OTHER] {
                 send(pane, SCI_MARKERDELETEALL, symbol, 0);
             }
             send(pane, SCI_SETMARGINWIDTHN, CHECK_MARGIN, 0);
@@ -383,7 +386,14 @@ impl Editor {
         };
         self.blocks = units.iter().map(symbols).collect();
         let first_rows = units.iter().filter(|unit| unit.row.unwrap_or(0) == 0);
-        self.arrows = first_rows.map(right_line).collect();
+        self.arrows = first_rows.map(|unit| (right_line(unit), unit.block)).collect();
+        for hunk in others {
+            for (pane, (start, end)) in [(0, hunk.old_range()), (right, hunk.new_range())] {
+                for line in start..end {
+                    send(self.panes[pane], SCI_MARKERADD, line + self.shift, OTHER as isize);
+                }
+            }
+        }
         if self.blocks.is_empty() || self.visible == 0 {
             return;
         }
@@ -404,7 +414,7 @@ impl Editor {
             let width = send_text(pane, SCI_TEXTWIDTH, STYLE_DEFAULT as usize, "999");
             send(pane, SCI_SETMARGINWIDTHN, CHECK_MARGIN, width);
             if i == right {
-                for line in &self.arrows {
+                for (line, _) in &self.arrows {
                     send(pane, SCI_MARKERADD, *line, REVERT as isize);
                 }
                 send(pane, SCI_SETMARGINWIDTHN, REVERT_MARGIN, width);
@@ -419,7 +429,7 @@ impl Editor {
 
     /// Returns the block that has its arrow at this line.
     pub fn arrow_at(&self, line: usize) -> Option<usize> {
-        self.arrows.iter().position(|arrow| *arrow == line)
+        self.arrows.iter().find(|arrow| arrow.0 == line).map(|arrow| arrow.1)
     }
 
     /// Returns the selected lines of a pane, or the line of the caret. Lines start at 1, and an empty line that the
@@ -575,6 +585,8 @@ fn prepare_pane(pane: HWND) {
         send(pane, SCI_MARKERDEFINE, mark as usize, SC_MARK_BACKGROUND as isize);
         send(pane, SCI_MARKERSETBACK, mark as usize, color(rgb));
     }
+    send(pane, SCI_MARKERDEFINE, OTHER, SC_MARK_BACKGROUND as isize);
+    send(pane, SCI_MARKERSETBACK, OTHER, color(0x33353a));
     let opaque = 0xff00_0000_u32 as isize;
     for element in [SC_ELEMENT_SELECTION_BACK, SC_ELEMENT_SELECTION_INACTIVE_BACK] {
         send(pane, SCI_SETELEMENTCOLOUR, element as usize, color(SELECTION) | opaque);

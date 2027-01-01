@@ -49,10 +49,25 @@ fn has_unix_line_end(text: &[u8]) -> bool {
     text.split_inclusive(|byte| *byte == b'\n').any(|line| line.ends_with(b"\n") && !line.ends_with(b"\r\n"))
 }
 
-/// Takes back one block in the file on disk. All other lines keep their bytes.
-pub fn revert(git: &Git, entry: &Entry, block: &Block) -> Result<(), GitError> {
-    let error = |output: &str| GitError { command: "git apply --reverse".into(), output: output.into() };
-    let changed = || error("The file changed. Look at the block again.");
+fn error(output: &str) -> GitError {
+    GitError { command: "git apply --reverse".into(), output: output.into() }
+}
+
+fn changed() -> GitError {
+    error("The file changed. Look at the block again.")
+}
+
+/// Takes back some blocks in the file on disk. All other lines keep their bytes.
+pub fn revert(git: &Git, entry: &Entry, blocks: &[Block]) -> Result<(), GitError> {
+    let now = worktree_blocks(git, entry)?;
+    if !blocks.iter().all(|block| now.contains(block)) {
+        return Err(changed());
+    }
+    // A block does not move the lines above it, so start with the last one.
+    blocks.iter().rev().try_for_each(|block| revert_block(git, entry, block))
+}
+
+fn revert_block(git: &Git, entry: &Entry, block: &Block) -> Result<(), GitError> {
     let io_error = |e: std::io::Error| error(&e.to_string());
     let file = git.root().join(&entry.path);
     let old = fs::read(&file).map_err(io_error)?;
@@ -175,6 +190,15 @@ impl Choice {
         self.0.iter_mut().for_each(|block| block.1.fill(checked));
     }
 
+    /// Checks or unchecks some blocks. Split blocks stay split.
+    pub fn set_blocks(&mut self, blocks: &[usize], checked: bool) {
+        blocks.iter().for_each(|block| self.0[*block].1.fill(checked));
+    }
+
+    pub fn blocks(&self) -> Vec<Block> {
+        self.0.iter().map(|(block, _)| block.clone()).collect()
+    }
+
     /// Splits the blocks of these rows, and checks the rows. Returns false, and changes nothing, if one of the blocks
     /// cannot split.
     pub fn include(&mut self, blocks: &[Block], rows: &[(usize, usize)]) -> bool {
@@ -205,7 +229,13 @@ impl Choice {
 
     /// Tells if all blocks or no blocks are checked. A mix gives nothing.
     pub fn state(&self) -> Option<bool> {
-        let mut checks = self.0.iter().flat_map(|block| &block.1);
+        self.state_of(|_| true)
+    }
+
+    /// Returns the state of some blocks.
+    pub fn state_of(&self, chosen: impl Fn(usize) -> bool) -> Option<bool> {
+        let blocks = self.0.iter().enumerate().filter(|(i, _)| chosen(*i));
+        let mut checks = blocks.flat_map(|(_, block)| &block.1);
         let first = checks.next().copied().unwrap_or(false);
         checks.all(|checked| *checked == first).then_some(first)
     }

@@ -1,7 +1,10 @@
 use crate::common::TestRepo;
-use git_client_lite::diff::{Block, based_blocks};
+use git_client_lite::commit::{Options, commit};
+use git_client_lite::diff::{Block, FileBlocks, file_blocks};
 use git_client_lite::lists::{DEFAULT, Lists};
-use git_client_lite::status::{Entry, Kind};
+use git_client_lite::part::Choice;
+use git_client_lite::status::{self, Entry, Kind};
+use std::collections::HashMap;
 
 /// Simple random numbers, the same in each run.
 struct Random(u64);
@@ -33,8 +36,8 @@ fn apply<'a>(lines: usize, changes: impl Iterator<Item = &'a Change>) -> String 
     text
 }
 
-fn blocks(repo: &TestRepo, file: usize) -> (String, Vec<Block>) {
-    based_blocks(&repo.git, &Entry { path: format!("f{file}"), kind: Kind::Modified, on_disk: true }).unwrap()
+fn blocks(repo: &TestRepo, file: usize) -> FileBlocks {
+    file_blocks(&repo.git, &Entry { path: format!("f{file}"), kind: Kind::Modified, on_disk: true }).unwrap()
 }
 
 #[test]
@@ -76,12 +79,12 @@ fn a_block_stays_in_its_list() {
 
     write(None);
     each(&|file, changes| {
-        let (base, blocks) = blocks(&repo, file);
+        let FileBlocks { path, base, blocks } = blocks(&repo, file);
         assert_eq!(blocks.len(), changes.len());
         let moved: Vec<usize> = (0..blocks.len()).filter(|i| changes[*i].list == "Fix").collect();
         let mut lists = lists[file].lock().unwrap();
         lists.add("Fix");
-        lists.move_blocks(&format!("f{file}"), &base, &blocks, &moved, "Fix");
+        lists.move_blocks(&path, &base, &blocks, &moved, "Fix");
         lists.activate("Fix");
     });
 
@@ -98,10 +101,10 @@ fn a_block_stays_in_its_list() {
         repo.write(&format!("f{file}"), &more.collect::<String>());
     }
     each(&|file, changes| {
-        let (base, blocks) = blocks(&repo, file);
+        let FileBlocks { path, base, blocks } = blocks(&repo, file);
         let mut lists = lists[file].lock().unwrap();
-        assert!(lists.update_blocks(&format!("f{file}"), &base, &blocks).is_empty());
-        let found = lists.block_lists(&format!("f{file}"), &blocks);
+        assert!(lists.update_blocks(&path, &base, &blocks).is_empty());
+        let found = lists.block_lists(&path, &blocks);
         let is_new = |block: &Block| String::from_utf8_lossy(&block.lines).contains("+new ");
         let (new, old): (Vec<_>, Vec<_>) = blocks.iter().zip(found).partition(|(block, _)| is_new(block));
         assert!(!new.is_empty() && new.iter().all(|(_, list)| *list == "Fix"));
@@ -112,19 +115,51 @@ fn a_block_stays_in_its_list() {
     // The new lines are gone again, and a commit takes the blocks of one list.
     write(None);
     each(&|file, _| {
-        let (base, blocks) = blocks(&repo, file);
-        lists[file].lock().unwrap().update_blocks(&format!("f{file}"), &base, &blocks);
+        let FileBlocks { path, base, blocks } = blocks(&repo, file);
+        lists[file].lock().unwrap().update_blocks(&path, &base, &blocks);
     });
     write(Some("Fix"));
     repo.commit_all("fix");
     write(None);
     each(&|file, changes| {
-        let (base, blocks) = blocks(&repo, file);
+        let FileBlocks { path, base, blocks } = blocks(&repo, file);
         let mut lists = lists[file].lock().unwrap();
-        let path = format!("f{file}");
         assert_eq!(blocks.len(), changes.iter().filter(|change| change.list == DEFAULT).count());
         lists.update_blocks(&path, &base, &blocks);
         // All blocks that are left are in one list, so the file is complete in it.
         assert_eq!((lists.is_split(&path), lists.lists_of(&path)), (false, vec![DEFAULT]), "file {file}");
     });
+}
+
+#[test]
+fn commits_the_blocks_of_one_list() {
+    let repo = TestRepo::new();
+    let text = |new: &[usize]| {
+        (0..20).map(|i| format!("{i}\n{}", if new.contains(&i) { "same\n" } else { "" })).collect::<String>()
+    };
+    repo.write("f0", &text(&[]));
+    repo.commit_all("base");
+    repo.write("f0", &text(&[5, 12]));
+    let FileBlocks { path, base, blocks: two } = blocks(&repo, 0);
+    let mut lists = Lists::default();
+    lists.add("Fix");
+    lists.move_blocks(&path, &base, &two, &[1], "Fix");
+    let mut choice = Choice::new(&two, false);
+    choice.set_blocks(&[0], true);
+    let parts = HashMap::from([(path.clone(), choice)]);
+    let entries = status::load(&repo.git).unwrap().entries;
+
+    // Another program changes the chosen block first.
+    let head = repo.sh(&["rev-parse", "HEAD"]);
+    repo.write("f0", &text(&[5, 12]).replacen("same", "other", 1));
+    let error = commit(&repo.git, &entries, &parts, "first", &Options::default()).unwrap_err();
+    assert!(error.to_string().contains("f0"), "{error}");
+    assert_eq!(repo.sh(&["rev-parse", "HEAD"]), head);
+
+    repo.write("f0", &text(&[5, 12]));
+    commit(&repo.git, &entries, &parts, "first", &Options::default()).unwrap();
+    assert_eq!(repo.sh(&["show", "HEAD:f0"]) + "\n", text(&[5]));
+    let FileBlocks { base, blocks, .. } = blocks(&repo, 0);
+    lists.update_blocks(&path, &base, &blocks);
+    assert_eq!((blocks.len(), lists.is_split(&path), lists.lists_of(&path)), (1, false, vec!["Fix"]));
 }

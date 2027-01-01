@@ -63,7 +63,7 @@ impl App {
             if commands[i].0 == HISTORY {
                 app.show_history(None, entry.as_ref().map_or(&path, |entry| entry.committed_path()));
             } else {
-                app.annotate(View::Worktree { path: path.clone(), unversioned: false });
+                app.annotate(View::Worktree { path: path.clone(), unversioned: false, list: None });
             }
         });
     }

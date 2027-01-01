@@ -1,31 +1,35 @@
 //! The list of changed files, the message, and the commit buttons.
 
+use super::lists::{MOVE, Moved};
 use super::view::View;
 use super::{App, Check, CommitRow, MenuItem, Slot, item, spawn};
 use crate::commit;
-use crate::diff::Block;
+use crate::diff::{Block, FileBlocks, Hunk};
 use crate::editor::Editor;
 use crate::files;
 use crate::git::GitError;
 use crate::ignore;
+use crate::lists::{CONFLICTS, Lists, UNVERSIONED};
 use crate::merge::Take;
-use crate::part::{self, Choice, Unit};
+use crate::part::{self, Choice, Unit, has_parts};
 use crate::pick;
 use crate::rebase;
 use crate::status::{self, Entry, Kind, Operation, Status};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
-const CONFLICTS: &str = "Conflicts";
-const CHANGES: &str = "Changes";
-const UNVERSIONED: &str = "Unversioned Files";
-
-fn group_of(entry: &Entry) -> &'static str {
+/// Returns the groups of a file. Only a file with blocks in several changelists has more than one.
+fn groups_of<'a>(entry: &Entry, lists: &'a Lists) -> Vec<&'a str> {
     match entry.kind {
-        Kind::Conflicted => CONFLICTS,
-        Kind::Unversioned => UNVERSIONED,
-        _ => CHANGES,
+        Kind::Conflicted => vec![CONFLICTS],
+        Kind::Unversioned => vec![UNVERSIONED],
+        _ => lists.lists_of(&entry.path),
     }
+}
+
+/// Returns the path of a row, and its list if the file has blocks in several lists.
+fn split_key(key: &str) -> (&str, Option<&str>) {
+    key.split_once('\n').map_or((key, None), |(path, list)| (path, Some(list)))
 }
 
 pub const HISTORY: &str = "Show History";
@@ -67,40 +71,85 @@ pub fn folder_of(path: &str) -> String {
     path.rsplit_once('/').map_or("", |(folder, _)| folder).replace('/', "\\")
 }
 
-/// Tells if a file is in the group or folder with this key, such as `Changes` or `Changes/src/ui`.
-fn in_group(key: &str, entry: &Entry) -> bool {
-    format!("{}/{}", group_of(entry), entry.path).strip_prefix(key).is_some_and(|rest| rest.starts_with('/'))
+/// Tells if a path is in the folder of this key, such as `Changes` or `Changes`, a line end, and `src/ui`. The name of a
+/// changelist can have a slash, but no line end.
+fn in_folder(key: &str, path: &str) -> bool {
+    split_key(key).1.is_none_or(|folder| path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/')))
 }
 
-/// Builds the visible rows. `parts` has the files with some checked blocks, and `closed` has the keys of the closed
-/// groups and folders.
+fn check_of(state: Option<bool>) -> Check {
+    match state {
+        Some(true) => Check::On,
+        Some(false) => Check::Off,
+        None => Check::Mixed,
+    }
+}
+
+/// A file in a group, with its blocks that are in this group if the file has blocks in several lists.
+struct InGroup<'a> {
+    entry: &'a Entry,
+    check: Check,
+    blocks: Option<(usize, usize)>,
+}
+
+/// Puts the files into their groups.
+fn grouped<'a>(
+    status: &'a Status,
+    checks: &HashMap<String, bool>,
+    parts: &HashMap<String, Choice>,
+    lists: &'a Lists,
+) -> HashMap<&'a str, Vec<InGroup<'a>>> {
+    let mut groups: HashMap<&str, Vec<InGroup>> = HashMap::new();
+    for entry in &status.entries {
+        let key = status::key(entry);
+        let (names, choice) = (groups_of(entry, lists), parts.get(&key));
+        let split = choice.filter(|_| names.len() > 1).map(|choice| {
+            let of_blocks = lists.block_lists(&entry.path, &choice.blocks());
+            (choice, of_blocks)
+        });
+        for name in names {
+            let (check, blocks) = match &split {
+                Some((choice, of_blocks)) => {
+                    let count = of_blocks.iter().filter(|list| **list == name).count();
+                    (check_of(choice.state_of(|i| of_blocks[i] == name)), Some((count, of_blocks.len())))
+                }
+                _ if checks.get(&key) != Some(&true) => (Check::Off, None),
+                None => (check_of(choice.map_or(Some(true), Choice::state)), None),
+            };
+            groups.entry(name).or_default().push(InGroup { entry, check, blocks });
+        }
+    }
+    groups
+}
+
+/// Builds the visible rows. `parts` has the choices of blocks, and `closed` has the keys of the closed groups and
+/// folders.
 pub fn commit_rows(
     status: &Status,
     checks: &HashMap<String, bool>,
     parts: &HashMap<String, Choice>,
+    lists: &Lists,
     closed: &HashSet<String>,
     tree: bool,
 ) -> Vec<CommitRow> {
-    let check = |entry: &Entry| match status::key(entry) {
-        key if checks.get(&key) != Some(&true) => Check::Off,
-        key if parts.contains_key(&key) => Check::Mixed,
-        _ => Check::On,
-    };
+    let mut groups = grouped(status, checks, parts, lists);
     let mut rows = vec![];
-    for name in [CONFLICTS, CHANGES, UNVERSIONED] {
-        let entries: Vec<&Entry> = status.entries.iter().filter(|entry| group_of(entry) == name).collect();
-        if entries.is_empty() {
+    for name in [vec![CONFLICTS], lists.names(), vec![UNVERSIONED]].concat() {
+        let entries = groups.remove(name).unwrap_or_default();
+        let is_list = name != CONFLICTS && name != UNVERSIONED;
+        // The user can activate or delete an empty list.
+        if entries.is_empty() && (!is_list || lists.is_single()) {
             continue;
         }
         // The number of files that are not off, of files that are on, and of all files, for each folder.
         // The empty path is the group.
-        let mut counts: HashMap<&str, [usize; 3]> = HashMap::new();
-        for entry in &entries {
+        let mut counts: HashMap<&str, [usize; 3]> = HashMap::from([("", [0; 3])]);
+        for InGroup { entry, check, .. } in &entries {
             let folders = entry.path.match_indices('/').map(|(end, _)| &entry.path[..end]);
             for folder in folders.chain([""]) {
                 let count = counts.entry(folder).or_default();
-                count[0] += (check(entry) != Check::Off) as usize;
-                count[1] += (check(entry) == Check::On) as usize;
+                count[0] += (*check != Check::Off) as usize;
+                count[1] += (*check == Check::On) as usize;
                 count[2] += 1;
             }
         }
@@ -120,25 +169,29 @@ pub fn commit_rows(
             depth: depth as i32,
         };
         let open = !closed.contains(name);
-        rows.push(group(name.into(), name, "", 0, open));
+        let title = if is_list && !lists.is_single() && lists.active() == name { " (active)" } else { "" };
+        rows.push(group(name.into(), &format!("{name}{title}"), "", 0, open));
         if !open {
             continue;
         }
-        let by_path: HashMap<&str, &Entry> = entries.iter().map(|entry| (entry.path.as_str(), *entry)).collect();
-        let paths: Vec<&str> = entries.iter().map(|entry| entry.path.as_str()).collect();
-        for row in files::change_rows(&paths, tree, &|folder| closed.contains(&format!("{name}/{folder}"))) {
+        let by_path: HashMap<&str, &InGroup> = entries.iter().map(|file| (file.entry.path.as_str(), file)).collect();
+        let paths: Vec<&str> = entries.iter().map(|file| file.entry.path.as_str()).collect();
+        for row in files::change_rows(&paths, tree, &|folder| closed.contains(&format!("{name}\n{folder}"))) {
             if row.folder {
-                rows.push(group(format!("{name}/{}", row.path), &row.name, &row.path, row.depth + 1, row.open));
+                rows.push(group(format!("{name}\n{}", row.path), &row.name, &row.path, row.depth + 1, row.open));
                 continue;
             }
-            let entry = by_path[row.path.as_str()];
+            let InGroup { entry, check, blocks } = by_path[row.path.as_str()];
+            let key = status::key(entry);
+            let detail = blocks.map(|(count, all)| format!("{count} of {all} blocks"));
+            let folder = Some(folder_of(&row.path)).filter(|folder| !tree && !folder.is_empty());
             rows.push(CommitRow {
                 group: false,
-                key: status::key(entry).into(),
+                key: if blocks.is_some() { format!("{key}\n{name}") } else { key }.into(),
                 name: row.name.into(),
-                folder: if tree { "".into() } else { folder_of(&row.path).into() },
+                folder: [folder, detail].into_iter().flatten().collect::<Vec<_>>().join("   ").into(),
                 kind: color(&entry.kind),
-                check: check(entry),
+                check: *check,
                 count: 0,
                 open: false,
                 depth: row.depth as i32 + 1,
@@ -161,8 +214,14 @@ pub struct CommitTab {
     pub status: Status,
     /// The choices of the user. A merge does not change them.
     checks: HashMap<String, bool>,
-    /// The files of which only some blocks are checked, with the value true in `checks`, and files with split blocks.
+    /// The files of which only some blocks are checked, with the value true in `checks`, files with split blocks, and
+    /// files with blocks in several changelists.
     parts: HashMap<String, Choice>,
+    pub lists: Lists,
+    /// The groups during an open operation. Git then decides what the commit contains.
+    no_lists: Lists,
+    /// The lists at the start of a commit that the tab did not see yet.
+    pub committing: Option<Lists>,
     kept: Option<Kept>,
     closed: HashSet<String>,
     rows: Vec<CommitRow>,
@@ -193,8 +252,22 @@ impl CommitTab {
         parts.map(|(path, choice)| (path.clone(), choice.clone())).collect()
     }
 
+    /// The lists that the user sees now.
+    pub fn shown_lists(&self) -> &Lists {
+        if self.status.is_open() { &self.no_lists } else { &self.lists }
+    }
+
     fn new_rows(&self, tree: bool) -> Vec<CommitRow> {
-        commit_rows(&self.status, &self.active_checks(), &self.active_parts(), &self.closed, tree)
+        let none = HashMap::new();
+        let parts = if self.status.is_open() { &none } else { &self.parts };
+        commit_rows(&self.status, &self.active_checks(), parts, self.shown_lists(), &self.closed, tree)
+    }
+
+    /// Returns the files that can be in a list. A file in the editor keeps its list while it has no change.
+    pub fn changed_paths(&self) -> Vec<String> {
+        let kept = self.kept.iter().map(|kept| &kept.path).filter(|path| self.lists.knows(path));
+        let entries = self.status.entries.iter().filter(|entry| entry.kind != Kind::Unversioned);
+        entries.map(|entry| &entry.path).chain(kept).cloned().collect()
     }
 
     /// Remembers the checks of this file, also while it is not in the list.
@@ -219,7 +292,8 @@ impl CommitTab {
                 _ => {}
             }
         }
-        self.checks = status::checks(&self.checks, &status.entries);
+        let old = std::mem::take(&mut self.checks);
+        self.checks = status::checks(&old, &status.entries);
         let has_blocks =
             |path: &str| status.entries.iter().any(|entry| entry.path == path && entry.kind.has_both_sides());
         for (path, choice) in self.parts.extract_if(|path, _| !has_blocks(path)) {
@@ -228,13 +302,38 @@ impl CommitTab {
                 self.checks.entry(path).and_modify(|checked| *checked = false);
             }
         }
-        std::mem::replace(&mut self.status, status)
+        let old_status = std::mem::replace(&mut self.status, status);
+        if self.status.is_open() {
+            return old_status;
+        }
+        let changed = self.changed_paths();
+        self.lists.update(changed.iter().map(String::as_str));
+        for entry in self.status.entries.iter().filter(|entry| entry.kind != Kind::Unversioned) {
+            let path = &entry.path;
+            let is_split = self.lists.is_split(path);
+            if is_split && !entry.kind.has_both_sides() {
+                self.lists.join(path);
+                self.checks.insert(path.clone(), false);
+            } else if is_split && !self.parts.contains_key(path)
+                || !old.contains_key(path) && !self.lists.lists_of(path).contains(&self.lists.active())
+            {
+                // The blocks of a split file come later, and only the active list is checked at the start.
+                self.checks.insert(path.clone(), false);
+            }
+        }
+        old_status
     }
 
     /// Returns the files with a choice of blocks.
     pub fn part_paths(&self) -> Vec<String> {
         let kept = self.kept.iter().filter(|kept| kept.choice.is_some()).map(|kept| &kept.path);
         self.parts.keys().chain(kept).cloned().collect()
+    }
+
+    /// Returns the blocks of a split file that are in this list.
+    fn blocks_in(&self, path: &str, blocks: &[Block], list: &str) -> Vec<usize> {
+        let lists = self.lists.block_lists(path, blocks);
+        (0..blocks.len()).filter(|i| lists[*i] == list).collect()
     }
 
     fn choice(&self, path: &str, blocks: &[Block]) -> Choice {
@@ -249,6 +348,15 @@ impl CommitTab {
         self.choice(path, blocks).units(blocks)
     }
 
+    /// Returns the blocks and rows with a checkbox in the view of this list, and the blocks of the other lists.
+    pub fn units_in(&self, path: &str, blocks: &[Block], list: Option<&str>) -> (Vec<Unit>, Vec<Hunk>) {
+        let units = self.units(path, blocks);
+        let Some(list) = list else { return (units, vec![]) };
+        let mine = self.blocks_in(path, blocks, list);
+        let others = (0..blocks.len()).filter(|i| !mine.contains(i)).map(|i| blocks[i].hunk).collect();
+        (units.into_iter().filter(|unit| mine.contains(&unit.block)).collect(), others)
+    }
+
     /// Changes the choice of blocks and rows of a file.
     pub fn choose<T>(&mut self, path: &str, blocks: &[Block], change: impl FnOnce(&mut Choice) -> T) -> T {
         let mut choice = self.choice(path, blocks);
@@ -258,16 +366,39 @@ impl CommitTab {
     }
 
     /// Updates a choice after a change of the file. `edited` tells that the user made the change in the app.
-    pub fn carry(&mut self, path: &str, blocks: &[Block], edited: bool) {
-        if let Some(choice) = self.parts.remove(path) {
-            self.keep(path, carried(&choice, blocks, edited));
+    /// Returns true if blocks of several changelists are one block now.
+    pub fn carry(&mut self, file: &FileBlocks, edited: bool) -> bool {
+        let FileBlocks { path, base, blocks } = file;
+        let old = self.parts.remove(path);
+        if self.status.is_open() || !self.lists.is_split(path) {
+            if let Some(choice) = old {
+                self.keep(path, carried(&choice, blocks, edited));
+            }
+            return false;
         }
+        if !has_parts(&Kind::Modified, blocks) {
+            self.lists.join(path);
+            self.checks.insert(path.clone(), false);
+            return false;
+        }
+        let joined = self.lists.update_blocks(path, base, blocks);
+        let mut choice = match old {
+            Some(choice) => choice.carry(blocks, edited),
+            None => {
+                let mut choice = Choice::new(blocks, false);
+                choice.set_blocks(&self.blocks_in(path, blocks, self.lists.active()), true);
+                choice
+            }
+        };
+        choice.set_blocks(&joined, false);
+        self.keep(path, choice);
+        !joined.is_empty()
     }
 
     fn keep(&mut self, path: &str, choice: Choice) {
         self.checks.insert(path.into(), choice.state() != Some(false));
         self.parts.remove(path);
-        if choice.state().is_none() || choice.is_split() {
+        if choice.state().is_none() || choice.is_split() || self.lists.is_split(path) {
             self.parts.insert(path.into(), choice);
         }
     }
@@ -278,23 +409,82 @@ impl CommitTab {
         }
         let Some(row) = self.rows.get(row) else { return };
         let on = row.check != Check::On;
-        let entries = self.status.entries.iter();
-        let keys: Vec<String> = match row.group {
-            true => entries.filter(|entry| in_group(&row.key, entry)).map(status::key).collect(),
-            false => vec![row.key.to_string()],
-        };
-        for key in keys {
-            if let Some(mut choice) = self.parts.remove(&key) {
-                choice.set_all(on);
-                self.keep(&key, choice);
+        for (key, list) in match row.group {
+            true => self.files_in(&row.key),
+            false => {
+                let (key, list) = split_key(&row.key);
+                vec![(key.to_string(), list.unwrap_or_default().to_string())]
             }
-            self.checks.insert(key, on);
+        } {
+            self.set_check(&key, &list, on);
         }
+    }
+
+    /// Returns the keys of all files in a group or folder, each with the name of the group.
+    fn files_in(&self, key: &str) -> Vec<(String, String)> {
+        let group = split_key(key).0;
+        let entries = self.status.entries.iter().filter(|entry| in_folder(key, &entry.path));
+        let entries = entries.filter(|entry| groups_of(entry, self.shown_lists()).contains(&group));
+        entries.map(|entry| (status::key(entry), group.to_string())).collect()
+    }
+
+    /// Checks or unchecks a file. Of a file with blocks in several lists, it changes only the blocks in this one.
+    fn set_check(&mut self, key: &str, list: &str, on: bool) {
+        match self.parts.remove(key) {
+            Some(mut choice) => {
+                if self.shown_lists().is_split(key) {
+                    choice.set_blocks(&self.blocks_in(key, &choice.blocks(), list), on);
+                } else {
+                    choice.set_all(on);
+                }
+                self.keep(key, choice);
+            }
+            // The blocks of a split file are not known yet.
+            None if self.shown_lists().is_split(key) => {}
+            None => drop(self.checks.insert(key.into(), on)),
+        }
+    }
+
+    /// Checks the active list, and unchecks everything else.
+    pub fn check_active(&mut self) {
+        let defaults = status::checks(&HashMap::new(), &self.status.entries);
+        for (key, on) in defaults {
+            for list in self.lists.lists_of(&key).into_iter().map(String::from).collect::<Vec<_>>() {
+                self.set_check(&key, &list, on && list == self.lists.active());
+            }
+        }
+    }
+
+    /// Moves files to another list, or their blocks that are in the list `from`. Only the active list is checked.
+    pub fn move_files(&mut self, files: &[(String, String)], to: &str) {
+        let on = self.lists.active() == to;
+        for (path, from) in files {
+            self.set_check(path, from, on);
+            self.lists.move_file(path, from, to);
+            if let Some(choice) = self.parts.remove(path) {
+                self.keep(path, choice);
+            }
+        }
+    }
+
+    /// Moves some blocks of a file to another list.
+    pub fn move_blocks(&mut self, file: &FileBlocks, chosen: &[usize], to: &str) {
+        let FileBlocks { path, base, blocks } = file;
+        let mut choice = self.choice(path, blocks);
+        choice.set_blocks(chosen, self.lists.active() == to);
+        self.lists.move_blocks(path, base, blocks, chosen, to);
+        self.keep(path, choice);
     }
 
     fn entry(&self, row: usize) -> Option<&Entry> {
         let row = self.rows.get(row).filter(|row| !row.group)?;
-        self.status.entries.iter().find(|entry| status::key(entry) == row.key.as_str())
+        self.status.entries.iter().find(|entry| status::key(entry) == split_key(&row.key).0)
+    }
+
+    /// Returns the list of a file row.
+    fn list_of_row(&self, row: usize) -> Option<String> {
+        let list = split_key(&self.rows.get(row)?.key).1;
+        Some(list.map_or_else(|| self.lists.lists_of(&self.rows[row].key)[0].into(), String::from))
     }
 
     /// Tells if there is something to commit. A merge can keep all files as they are.
@@ -354,6 +544,11 @@ fn carried(choice: &Choice, blocks: &[Block], edited: bool) -> Choice {
         now.set_all(true);
     }
     now
+}
+
+/// Git decides during an open operation what the commit contains.
+fn can_move(entry: &Entry, status: &Status) -> bool {
+    !status.is_open() && !matches!(entry.kind, Kind::Unversioned | Kind::Conflicted)
 }
 
 fn can_stash(status: &Status) -> bool {
@@ -438,9 +633,12 @@ impl App {
         });
         let app = self.clone();
         ui.on_select_change(move |row| {
-            let entry = app.commit.borrow().entry(row as usize).cloned();
-            if let Some(entry) = entry {
-                app.view_worktree(&entry.path, entry.kind == Kind::Unversioned);
+            let (entry, list) = {
+                let tab = app.commit.borrow();
+                (tab.entry(row as usize).cloned(), tab.list_of_row(row as usize))
+            };
+            if let Some(Entry { path, kind, .. }) = entry {
+                app.open_view(View::Worktree { path, unversioned: kind == Kind::Unversioned, list }, false);
             }
         });
         let app = self.clone();
@@ -456,7 +654,7 @@ impl App {
     }
 
     /// Takes a new status from a refresh, and the blocks of the files with a choice of blocks.
-    pub fn update_commit_tab(self: &Rc<Self>, status: Status, blocks: Vec<(String, Vec<Block>)>) {
+    pub fn update_commit_tab(self: &Rc<Self>, status: Status, blocks: Vec<FileBlocks>, lists: Lists) {
         let (banner, blocked) = banner(&status);
         let (rebase, fixed) = (status.operation == Operation::Rebase, has_fixed_files(&status));
         let conflicts = status.entries.iter().filter(|entry| entry.kind == Kind::Conflicted);
@@ -475,10 +673,19 @@ impl App {
         let was_fixed = {
             let mut tab = self.commit.borrow_mut();
             tab.keep_checks(self.edit.borrow().as_ref().map(|edit| edit.path.as_str()));
+            tab.lists = lists.clone();
             let old = tab.set_status(status);
-            blocks.iter().for_each(|(path, blocks)| tab.carry(path, blocks, edited.as_ref() == Some(path)));
+            for file in &blocks {
+                if tab.carry(file, edited.as_ref() == Some(&file.path)) {
+                    self.note_joined(tab.lists.active());
+                }
+            }
+            if let Some(before) = tab.committing.take() {
+                tab.lists.drop_emptied(&before);
+            }
             has_fixed_files(&old)
         };
+        self.save_lists(&lists);
         if fixed && !was_fixed && ui.get_amend() {
             self.set_amend(false);
         }
@@ -538,8 +745,12 @@ impl App {
         }
         // Keep the selection on the same file.
         let current = tab.rows.get(self.ui.get_current_change() as usize);
-        let current =
-            current.and_then(|old| rows.iter().position(|row| (row.group, &row.key) == (old.group, &old.key)));
+        let current = current.and_then(|old| {
+            let same = rows.iter().position(|row| (row.group, &row.key) == (old.group, &old.key));
+            // The file can be in one more list now, or in one less.
+            let path = |row: &CommitRow| split_key(&row.key).0.to_string();
+            same.or_else(|| rows.iter().position(|row| !row.group && !old.group && path(row) == path(old)))
+        });
         self.ui.set_current_change(current.map_or(-1, |row| row as i32));
         super::set_rows(&self.ui.get_changes(), rows.clone());
         tab.rows = rows;
@@ -560,9 +771,10 @@ impl App {
 
     fn flip_block(&self, find: impl Fn(&Editor) -> Option<usize>) {
         let Some(i) = self.editor.borrow().as_ref().and_then(find) else { return };
-        if let Some((path, blocks)) = &*self.shown_blocks.borrow() {
+        if let Some(FileBlocks { path, blocks, .. }) = &*self.shown_blocks.borrow() {
+            let list = self.view_list(path);
             let mut tab = self.commit.borrow_mut();
-            let unit = tab.units(path, blocks).swap_remove(i);
+            let unit = tab.units_in(path, blocks, list.as_deref()).0.swap_remove(i);
             tab.choose(path, blocks, |choice| choice.flip(unit.block, unit.row));
         }
         self.update_commit_rows();
@@ -571,8 +783,11 @@ impl App {
     /// Selects the file in the editor again, after a click on another one.
     pub fn select_edited_file(&self) {
         let (edit, tab) = (self.edit.borrow(), self.commit.borrow());
-        let row =
-            edit.as_ref().and_then(|edit| tab.rows.iter().position(|row| !row.group && row.key == edit.path.as_str()));
+        let row = edit.as_ref().and_then(|edit| {
+            let list = self.view_list(&edit.path);
+            let is_row = |row: &CommitRow| !row.group && split_key(&row.key) == (edit.path.as_str(), list.as_deref());
+            tab.rows.iter().position(is_row)
+        });
         self.ui.set_current_change(row.map_or(-1, |row| row as i32));
     }
 
@@ -583,9 +798,10 @@ impl App {
             return;
         }
         let shown = self.shown_blocks.borrow();
-        let (path, blocks) = shown.as_ref().map_or(("", &[][..]), |(path, blocks)| (path, blocks));
+        let (path, blocks) = shown.as_ref().map_or(("", &[][..]), |file| (&file.path, &file.blocks));
         if let Some(editor) = &mut *self.editor.borrow_mut() {
-            editor.set_blocks(&self.commit.borrow().units(path, blocks));
+            let (units, others) = self.commit.borrow().units_in(path, blocks, self.view_list(path).as_deref());
+            editor.set_blocks(&units, &others);
         }
     }
 
@@ -686,7 +902,12 @@ impl App {
                 _ => commit::commit(git, &entries, &parts, &message, &options),
             }
         };
+        {
+            let mut tab = self.commit.borrow_mut();
+            tab.committing = Some(tab.lists.clone());
+        }
         if !self.write("Commit", job).await {
+            self.commit.borrow_mut().committing = None;
             return;
         }
         self.ui.set_amend(false);
@@ -708,33 +929,44 @@ impl App {
         let Some(entry) = self.commit.borrow().entry(row).cloned() else { return self.folder_menu(row, x, y) };
         let mut commands = commands(Some(&entry.kind), self.can_solve());
         commands.push((STASH, can_stash(&self.commit.borrow().status)));
+        let list = self.commit.borrow().list_of_row(row).filter(|_| can_move(&entry, &self.commit.borrow().status));
+        commands.extend(list.iter().map(|_| (MOVE, true)));
         let idle = self.writing.borrow().is_none();
         let items = commands.iter().map(|(text, on)| {
             // A running command blocks only the entries that change the repository.
             MenuItem { enabled: *on && (idle || [HISTORY, ANNOTATE].contains(text)), ..item(text, "") }
         });
         self.menu(x, y, items.collect(), false, move |app, i| {
-            let (app, entry, command) = (app.clone(), entry.clone(), commands[i].0);
+            let (app, entry, command, list) = (app.clone(), entry.clone(), commands[i].0, list.clone());
             spawn(async move {
                 match command {
+                    MOVE => app.move_menu(x, y, Moved::Files(vec![(entry.path, list.unwrap_or_default())])),
                     HISTORY => app.show_history(None, entry.committed_path()),
-                    ANNOTATE => app.annotate(View::Worktree { path: entry.path, unversioned: false }),
+                    ANNOTATE => app.annotate(View::Worktree { path: entry.path, unversioned: false, list }),
                     STASH => app.stash().await,
                     IGNORE | EXCLUDE => app.ignore(entry.path, command).await,
                     "Accept Yours" => app.accept(entry.path, Take::Yours).await,
                     "Accept Theirs" => app.accept(entry.path, Take::Theirs).await,
                     "Mark as Resolved" => app.mark_resolved(entry.path).await,
-                    _ => app.revert(entry).await,
+                    _ => app.revert(entry, list).await,
                 }
             });
         });
     }
 
-    /// The menu of a folder with unversioned files.
+    /// The menu of a group or a folder.
     fn folder_menu(self: &Rc<Self>, row: usize, x: f32, y: f32) {
         let key = self.commit.borrow().rows.get(row).map(|row| row.key.to_string()).unwrap_or_default();
-        let Some(folder) = key.strip_prefix(&format!("{UNVERSIONED}/")).map(|folder| format!("{folder}/")) else {
-            return;
+        let folder = match split_key(&key) {
+            (UNVERSIONED, Some(folder)) => format!("{folder}/"),
+            (CONFLICTS | UNVERSIONED, _) => return,
+            (list, None) => return self.list_menu(list, x, y),
+            _ => {
+                let files = self.commit.borrow().files_in(&key);
+                let enabled = self.writing.borrow().is_none() && !self.commit.borrow().status.is_open();
+                let items = vec![MenuItem { enabled, ..item(MOVE, "") }];
+                return self.menu(x, y, items, false, move |app, _| app.move_menu(x, y, Moved::Files(files.clone())));
+            }
         };
         let enabled = self.writing.borrow().is_none();
         let items = [IGNORE, EXCLUDE].map(|text| MenuItem { enabled, ..item(text, "") });
@@ -754,14 +986,33 @@ impl App {
         self.report(command, result.map(|result| result.map(drop))).await;
     }
 
-    async fn revert(self: Rc<Self>, entry: Entry) {
+    /// Of a file with blocks in several lists, this takes back only the blocks in one list.
+    async fn revert(self: Rc<Self>, entry: Entry, list: Option<String>) {
+        let blocks = {
+            let tab = self.commit.borrow();
+            let choice = tab.parts.get(&entry.path).filter(|_| tab.shown_lists().is_split(&entry.path));
+            choice.zip(list.as_ref()).map(|(choice, list)| {
+                let blocks = choice.blocks();
+                tab.blocks_in(&entry.path, &blocks, list).into_iter().map(|i| blocks[i].clone()).collect::<Vec<_>>()
+            })
+        };
         let text = match entry.kind {
+            _ if blocks.is_some() => format!(
+                "{}\n\nThis discards only the changes in the changelist {}. You cannot undo it.",
+                entry.path,
+                list.unwrap_or_default()
+            ),
             Kind::Added => format!("{} becomes unversioned. The file stays on disk.", entry.path),
             _ => format!("{}\n\nThis discards all changes in the file. You cannot undo it.", entry.path),
         };
         let root = self.root();
         if self.ask("Revert the changes?", &text, "Revert").await && self.root() == root {
-            self.write("Revert", move |git, _| commit::revert(git, &entry)).await;
+            let job = move |git: &_, _: &_| match &blocks {
+                Some(blocks) => part::revert(git, &entry, blocks)
+                    .map_err(|error| GitError { output: format!("{}: {}", entry.path, error.output), ..error }),
+                None => commit::revert(git, &entry),
+            };
+            self.write("Revert", job).await;
         }
     }
 
@@ -771,13 +1022,13 @@ impl App {
             return;
         }
         let Some(i) = self.editor.borrow().as_ref().and_then(|editor| editor.arrow_at(line)) else { return };
-        let shown = self.shown_blocks.borrow().as_ref().map(|(path, blocks)| (path.clone(), blocks[i].clone()));
+        let shown = self.shown_blocks.borrow().as_ref().map(|file| (file.path.clone(), file.blocks[i].clone()));
         let Some((path, block)) = shown else { return };
         let entry = self.commit.borrow().status.entries.iter().find(|entry| entry.path == path).cloned();
         let Some(entry) = entry else { return };
         let (text, root) = (format!("{path}\n\nThis discards the change. You cannot undo it."), self.root());
         if self.ask("Revert this block?", &text, "Revert").await && self.root() == root {
-            self.write("Revert", move |git, _| part::revert(git, &entry, &block)).await;
+            self.write("Revert", move |git, _| part::revert(git, &entry, &[block])).await;
         }
     }
 
@@ -803,7 +1054,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::diff::Hunk;
+    const CHANGES: &str = crate::lists::DEFAULT;
 
     fn entry(path: &str, kind: Kind) -> Entry {
         Entry { path: path.into(), kind, on_disk: true }
@@ -812,13 +1063,27 @@ mod tests {
     fn rows(entries: Vec<Entry>, off: &[&str], closed: &[&str]) -> Vec<CommitRow> {
         let checks = entries.iter().map(|e| (status::key(e), !off.contains(&e.path.as_str()))).collect();
         let status = Status { entries, ..Status::default() };
-        commit_rows(&status, &checks, &HashMap::new(), &closed.iter().map(|name| name.to_string()).collect(), false)
+        commit_rows(
+            &status,
+            &checks,
+            &HashMap::new(),
+            &Lists::default(),
+            &closed.iter().map(|name| name.to_string()).collect(),
+            false,
+        )
     }
 
     fn tree(entries: Vec<Entry>, off: &[&str], closed: &[&str]) -> Vec<CommitRow> {
         let checks = entries.iter().map(|e| (status::key(e), !off.contains(&e.path.as_str()))).collect();
         let status = Status { entries, ..Status::default() };
-        commit_rows(&status, &checks, &HashMap::new(), &closed.iter().map(|name| name.to_string()).collect(), true)
+        commit_rows(
+            &status,
+            &checks,
+            &HashMap::new(),
+            &Lists::default(),
+            &closed.iter().map(|name| name.to_string()).collect(),
+            true,
+        )
     }
 
     fn names(rows: &[CommitRow]) -> Vec<&str> {
@@ -851,6 +1116,10 @@ mod tests {
         tab.checks = status::checks(&tab.checks, &tab.status.entries);
         tab.rows = tab.new_rows(true);
         (tab, blocks(&["one", "two"]))
+    }
+
+    fn file(blocks: &[Block]) -> FileBlocks {
+        FileBlocks { path: "src/a".into(), base: "b".into(), blocks: blocks.to_vec() }
     }
 
     fn checks(tab: &CommitTab, blocks: &[Block]) -> Vec<bool> {
@@ -916,9 +1185,9 @@ mod tests {
         let (mut tab, old) = tab_with_blocks();
         flip(&mut tab, &old, 0);
         let now = blocks(&["new", "two", "one"]);
-        tab.carry("src/a", &now, false);
+        tab.carry(&file(&now), false);
         assert_eq!(checks(&tab, &now), [false, true, false]);
-        tab.carry("src/a", &blocks(&["new", "one"]), false);
+        tab.carry(&file(&blocks(&["new", "one"])), false);
         assert_eq!((check_of(&tab, "a"), tab.parts.len()), (Check::Off, 0));
 
         // Another program deletes the file. The commit must not contain more than the user saw.
@@ -951,7 +1220,7 @@ mod tests {
             let (mut tab, _) = tab_with_blocks();
             flip(&mut tab, &old, 1);
             let now = blocks_at(places, "new");
-            tab.carry("src/a", &now, edited);
+            tab.carry(&file(&now), edited);
             checks(&tab, &now)
         };
         let same = [(5, 2, 2), (8, 1, 1), (20, 0, 1)];
@@ -1044,7 +1313,7 @@ mod tests {
         let mut blocks = vec![Block { hunk, lines: b"+one\n+two\n".to_vec() }];
         tab.choose("src/a", &blocks, |choice| choice.include(&blocks, &[(0, 0), (0, 1)]));
         blocks.push(Block { hunk, lines: b"+new\n".to_vec() });
-        tab.carry("src/a", &blocks, false);
+        tab.carry(&file(&blocks), false);
         assert_eq!((check_of(&tab, "a"), checks(&tab, &blocks)), (Check::On, vec![true; 3]));
     }
 
@@ -1104,16 +1373,14 @@ mod tests {
         assert_eq!(rows[6].folder, "");
 
         // The same folder in the other group stays open.
-        let rows = tree(entries, &[], &["Changes/src"]);
+        let rows = tree(entries, &[], &["Changes\nsrc"]);
         assert_eq!(names(&rows), [CHANGES, "docs", "c", "src", UNVERSIONED, "src", "new"]);
     }
 
     #[test]
     fn a_group_key_contains_only_its_own_files() {
-        let changed = entry("src/ui/a", Kind::Modified);
-        assert!(["Changes", "Changes/src", "Changes/src/ui"].iter().all(|key| in_group(key, &changed)));
-        assert!(["Changes/sr", "Changes/src/u", "Unversioned Files/src"].iter().all(|key| !in_group(key, &changed)));
-        assert!(in_group("Unversioned Files/src", &entry("src/new", Kind::Unversioned)));
+        assert!(["Changes", "Changes\nsrc", "Changes\nsrc/ui"].iter().all(|key| in_folder(key, "src/ui/a")));
+        assert!(["Changes\nsr", "Changes\nsrc/u"].iter().all(|key| !in_folder(key, "src/ui/a")));
     }
 
     #[test]
@@ -1204,5 +1471,145 @@ mod tests {
         let solve = [("Mark as Resolved", true), ("Accept Yours", true), ("Accept Theirs", true)];
         assert_eq!(menu(Some(Kind::Conflicted), true), [&solve[..], &off].concat());
         assert_eq!(menu(Some(Kind::Conflicted), false), [&solve[..1], &off].concat());
+    }
+
+    /// Three files in the lists "Changes", "Fix", and "Idea". The active one is "Changes".
+    fn tab_with_lists() -> CommitTab {
+        let mut tab = CommitTab::default();
+        ["Fix", "Idea"].iter().for_each(|name| tab.lists.add(name));
+        let paths = ["a", "b", "dir/c"];
+        let mut entries: Vec<Entry> = paths.iter().map(|path| entry(path, Kind::Modified)).collect();
+        entries.push(entry("new", Kind::Unversioned));
+        tab.set_status(Status { entries, ..Status::default() });
+        tab
+    }
+
+    /// The name, the check, and the number or the folder of each row.
+    fn shown(tab: &mut CommitTab) -> Vec<String> {
+        tab.rows = tab.new_rows(true);
+        let text = |row: &CommitRow| {
+            let detail = if row.group { row.count.to_string() } else { row.folder.to_string() };
+            let check = match row.check {
+                Check::On => "+",
+                Check::Off => "-",
+                Check::Mixed => "~",
+            };
+            format!("{check}{} {detail}", row.name).trim_end().into()
+        };
+        tab.rows.iter().map(text).collect()
+    }
+
+    fn files(paths: &[&str], from: &str) -> Vec<(String, String)> {
+        paths.iter().map(|path| (path.to_string(), from.to_string())).collect()
+    }
+
+    #[test]
+    fn shows_the_active_list_first() {
+        let mut tab = tab_with_lists();
+        tab.move_files(&files(&["a"], "Changes"), "Idea");
+        let expected =
+            ["+Changes (active) 2", "+dir 1", "+c", "+b", "-Fix 0", "-Idea 1", "-a", "-Unversioned Files 1", "-new"];
+        assert_eq!(shown(&mut tab), expected);
+
+        // Only the files of the active list are checked.
+        tab.lists.activate("Idea");
+        tab.check_active();
+        let expected =
+            ["+Idea (active) 1", "+a", "-Changes 2", "-dir 1", "-c", "-b", "-Fix 0", "-Unversioned Files 1", "-new"];
+        assert_eq!(shown(&mut tab), expected);
+        assert_eq!(tab.checked().len(), 1);
+
+        // A folder moves with its files.
+        let folder = tab.files_in("Changes\ndir");
+        assert_eq!(folder, files(&["dir/c"], "Changes"));
+        tab.move_files(&folder, "Idea");
+        assert_eq!(shown(&mut tab)[..4], ["+Idea (active) 2", "+dir 1", "+c", "+a"]);
+        tab.toggle(4);
+        assert_eq!(tab.checked().len(), 3);
+    }
+
+    #[test]
+    fn a_new_change_in_another_list_is_not_checked() {
+        // At the start of the app, the lists come from the file.
+        let mut tab = tab_with_lists();
+        tab.move_files(&files(&["a"], "Changes"), "Fix");
+        let mut next = CommitTab { lists: tab.lists.clone(), ..CommitTab::default() };
+        next.set_status(tab.status.clone());
+        assert!(!next.checks["a"]);
+        assert!(next.checks["b"]);
+    }
+
+    #[test]
+    fn a_merge_has_no_lists_and_keeps_them() {
+        let mut tab = tab_with_lists();
+        tab.move_files(&files(&["a"], "Changes"), "Fix");
+        let (status, lists) = (tab.status.clone(), tab.lists.clone());
+        let merge = Status { operation: Operation::Merge, entries: vec![entry("m", Kind::Modified)], ..status.clone() };
+        tab.set_status(merge);
+        assert_eq!(shown(&mut tab), ["+Changes 1", "+m"]);
+        assert_eq!(tab.lists, lists);
+        tab.set_status(status);
+        assert_eq!(tab.lists, lists);
+        assert!(!tab.checks["a"]);
+    }
+
+    /// The file "a" with three blocks. The second one is in the list "Fix".
+    fn tab_with_split() -> (CommitTab, FileBlocks) {
+        let mut tab = tab_with_lists();
+        let blocks = blocks_at(&[(5, 1, 1), (10, 1, 1), (15, 1, 1)], "x");
+        let file = FileBlocks { path: "a".into(), base: "b".into(), blocks };
+        tab.move_blocks(&file, &[1], "Fix");
+        (tab, file)
+    }
+
+    #[test]
+    fn a_file_in_two_lists_has_two_rows() {
+        let (mut tab, file) = tab_with_split();
+        let rows = shown(&mut tab);
+        assert_eq!(rows[3..7], ["+a 2 of 3 blocks", "+b", "-Fix 1", "-a 1 of 3 blocks"]);
+        assert_eq!((tab.entry(3).unwrap().path.as_str(), tab.list_of_row(6).unwrap().as_str()), ("a", "Fix"));
+        assert!(tab.active_parts().contains_key("a"));
+
+        // A click changes only the blocks of its row.
+        tab.toggle(6);
+        assert_eq!(shown(&mut tab)[3..7], ["+a 2 of 3 blocks", "+b", "+Fix 1", "+a 1 of 3 blocks"]);
+        // The commit takes the complete file now.
+        assert!(tab.active_parts().is_empty() && tab.checks["a"]);
+        tab.toggle(3);
+        assert_eq!(shown(&mut tab)[3..7], ["-a 2 of 3 blocks", "+b", "+Fix 1", "+a 1 of 3 blocks"]);
+
+        // In the view of one list, the other blocks have no checkbox.
+        let (units, others) = tab.units_in("a", &file.blocks, Some("Changes"));
+        assert_eq!((units.len(), others), (2, vec![file.blocks[1].hunk]));
+        tab.choose("a", &file.blocks, |choice| choice.flip(units[1].block, None));
+        assert_eq!(shown(&mut tab)[3], "~a 2 of 3 blocks");
+
+        // The last block goes back.
+        tab.move_files(&files(&["a"], "Fix"), "Changes");
+        assert_eq!(shown(&mut tab)[3..6], ["~a", "+b", "-Fix 0"]);
+    }
+
+    #[test]
+    fn a_refresh_keeps_the_lists_of_the_blocks() {
+        let (mut tab, mut file) = tab_with_split();
+        // The start of the app knows only the lists.
+        let mut next = CommitTab { lists: tab.lists.clone(), ..CommitTab::default() };
+        next.set_status(tab.status.clone());
+        assert!(!next.checks["a"]);
+        next.carry(&file, false);
+        assert_eq!(shown(&mut next)[3..7], ["+a 2 of 3 blocks", "+b", "-Fix 1", "-a 1 of 3 blocks"]);
+
+        // The second and the third block became one. Nobody checked it.
+        file.blocks = [&file.blocks[..1], &blocks_at(&[(10, 6, 6)], "y")].concat();
+        assert!(tab.carry(&file, true));
+        assert_eq!(shown(&mut tab)[3..6], ["~a", "+b", "-Fix 0"]);
+        assert_eq!(tab.units("a", &file.blocks).iter().map(|unit| unit.checked).collect::<Vec<_>>(), [true, false]);
+
+        // Another program deletes the file.
+        let (mut tab, _) = tab_with_split();
+        let mut status = tab.status.clone();
+        status.entries[0].kind = Kind::Deleted;
+        tab.set_status(status);
+        assert_eq!(shown(&mut tab)[3..6], ["-a", "+b", "-Fix 0"]);
     }
 }
