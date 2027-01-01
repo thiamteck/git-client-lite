@@ -4,6 +4,7 @@ mod blame;
 mod branches;
 mod commit;
 mod common;
+mod console;
 mod diff;
 mod files;
 mod git;

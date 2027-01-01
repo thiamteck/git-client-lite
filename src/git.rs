@@ -11,6 +11,18 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const SETTINGS: [&str; 6] =
     ["-c", "i18n.commitEncoding=UTF-8", "-c", "i18n.logOutputEncoding=UTF-8", "-c", "log.showSignature=false"];
 
+/// A command that ended, for the console.
+#[derive(Clone, Debug)]
+pub struct Record {
+    /// Without `SETTINGS`.
+    pub args: Vec<String>,
+    pub input: Vec<u8>,
+    pub output: String,
+    pub ok: bool,
+}
+
+pub type Recorder = Arc<dyn Fn(Record) + Send + Sync>;
+
 /// Runs the installed `git` in one repository.
 #[derive(Clone)]
 pub struct Git {
@@ -18,6 +30,7 @@ pub struct Git {
     /// The Git folder of this worktree. In a linked worktree, it is not `<root>/.git`.
     folder: PathBuf,
     env: Vec<(String, PathBuf)>,
+    recorder: Option<Recorder>,
 }
 
 #[derive(Clone, Debug)]
@@ -85,7 +98,7 @@ impl Git {
         match git.text(&["rev-parse", "--show-toplevel", "--absolute-git-dir"]) {
             Ok(paths) => {
                 let (root, folder) = paths.split_once('\n').unwrap_or((&paths, ""));
-                Ok(Git { root: root.into(), folder: folder.into(), env: vec![] })
+                Ok(Git { root: root.into(), folder: folder.into(), env: vec![], recorder: None })
             }
             Err(error) if folder.is_dir() && !error.output.contains("not a git repository") => {
                 Err(OpenError::Refused(error.output))
@@ -96,7 +109,7 @@ impl Git {
 
     /// Runs commands in a folder that is not a repository, such as a clone.
     pub fn outside(folder: &Path) -> Git {
-        Git { root: folder.to_path_buf(), folder: PathBuf::new(), env: vec![] }
+        Git { root: folder.to_path_buf(), folder: PathBuf::new(), env: vec![], recorder: None }
     }
 
     pub fn root(&self) -> &Path {
@@ -149,6 +162,11 @@ impl Git {
         git
     }
 
+    /// Returns a copy that reports each command after its end.
+    pub fn recorded(&self, recorder: Recorder) -> Git {
+        Git { recorder: Some(recorder), ..self.clone() }
+    }
+
     /// Returns the path of a file that belongs to this worktree, such as `index` or `MERGE_HEAD`.
     pub fn git_path(&self, name: &str) -> PathBuf {
         self.folder.join(name)
@@ -160,6 +178,25 @@ impl Git {
     }
 
     fn execute(
+        &self,
+        args: &[&str],
+        input: Vec<u8>,
+        cancel: &Cancel,
+        codes: RangeInclusive<i32>,
+    ) -> Result<Output, GitError> {
+        let Some(recorder) = &self.recorder else { return self.start(args, input, cancel, codes) };
+        let result = self.start(args, input.clone(), cancel, codes);
+        let output = match &result {
+            Ok(out) if out.stdout.contains(&0) => format!("{}(data)", String::from_utf8_lossy(&out.stderr)),
+            Ok(out) => String::from_utf8_lossy(&[&out.stderr[..], &out.stdout].concat()).into(),
+            Err(error) => error.output.clone(),
+        };
+        let args = args.iter().map(|arg| arg.to_string()).collect();
+        recorder(Record { args, input, output, ok: result.is_ok() });
+        result
+    }
+
+    fn start(
         &self,
         args: &[&str],
         input: Vec<u8>,

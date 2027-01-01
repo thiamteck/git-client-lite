@@ -2,6 +2,7 @@ pub mod app;
 pub mod blame;
 pub mod branches;
 pub mod commit;
+pub mod console;
 pub mod diff;
 pub mod editor;
 pub mod files;

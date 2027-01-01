@@ -103,6 +103,20 @@ pub fn hide_password(url: &str) -> String {
     password(url).map_or(url.into(), |(start, end)| format!("{}***{}", &url[..start], &url[end..]))
 }
 
+/// Replaces the password in each URL of a text.
+pub fn hide_passwords(text: &str) -> String {
+    let mut hidden = String::new();
+    let mut starts = text.match_indices("://").map(|(start, _)| start).peekable();
+    hidden += &text[..starts.peek().copied().unwrap_or(text.len())];
+    while let Some(start) = starts.next() {
+        let part = &text[start..starts.peek().copied().unwrap_or(text.len())];
+        let (url, rest) = part.split_at(part.find(char::is_whitespace).unwrap_or(part.len()));
+        hidden += &hide_password(url);
+        hidden += rest;
+    }
+    hidden
+}
+
 /// Replaces the password of a URL in an output of Git, also in other URLs with the same user.
 pub fn hide_password_in(text: &str, url: &str) -> String {
     let Some((start, end)) = password(url) else { return text.into() };
