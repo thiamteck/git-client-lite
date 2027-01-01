@@ -93,17 +93,6 @@ pub enum EditorEvent {
     Revert(usize),
 }
 
-/// The entries of the menu that work on the text.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum EditCommand {
-    Undo,
-    Redo,
-    Cut,
-    Copy,
-    Paste,
-    SelectAll,
-}
-
 /// The symbols of a block, or of a row in a split block.
 struct Symbols {
     pane: usize,
@@ -448,29 +437,22 @@ impl Editor {
     }
 
     /// Returns the commands of the menu, and tells which ones work now.
-    pub fn commands(&self, pane: usize) -> [(&'static str, EditCommand, bool); 6] {
+    pub fn commands(&self, pane: usize) -> [(&'static str, u32, bool); 6] {
         let pane = self.panes[pane];
         let is = |message| send(pane, message, 0, 0) != 0;
         let (writable, selected) = (!is(SCI_GETREADONLY), !is(SCI_GETSELECTIONEMPTY));
         [
-            ("Undo", EditCommand::Undo, writable && is(SCI_CANUNDO)),
-            ("Redo", EditCommand::Redo, writable && is(SCI_CANREDO)),
-            ("Cut", EditCommand::Cut, writable && selected),
-            ("Copy", EditCommand::Copy, selected),
-            ("Paste", EditCommand::Paste, writable && is(SCI_CANPASTE)),
-            ("Select All", EditCommand::SelectAll, true),
+            ("Undo", SCI_UNDO, writable && is(SCI_CANUNDO)),
+            ("Redo", SCI_REDO, writable && is(SCI_CANREDO)),
+            ("Cut", SCI_CUT, writable && selected),
+            ("Copy", SCI_COPY, selected),
+            ("Paste", SCI_PASTE, writable && is(SCI_CANPASTE)),
+            ("Select All", SCI_SELECTALL, true),
         ]
     }
 
-    pub fn command(&self, pane: usize, command: EditCommand) {
-        let message = match command {
-            EditCommand::Undo => SCI_UNDO,
-            EditCommand::Redo => SCI_REDO,
-            EditCommand::Cut => SCI_CUT,
-            EditCommand::Copy => SCI_COPY,
-            EditCommand::Paste => SCI_PASTE,
-            EditCommand::SelectAll => SCI_SELECTALL,
-        };
+    /// Runs a command of the menu.
+    pub fn command(&self, pane: usize, message: u32) {
         send(self.panes[pane], message, 0, 0);
     }
 

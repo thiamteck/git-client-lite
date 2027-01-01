@@ -28,13 +28,15 @@ pub fn text(record: &Record) -> String {
     } else if !record.input.is_empty() {
         text += if record.args.iter().any(|arg| arg == "apply") { "\n  (patch)" } else { "\n  (data)" };
     }
-    let output = record.output.trim_end();
+    let mut text = hide_passwords(&text);
+    // A cut inside a URL hides its end, so find the passwords before it.
+    let output = hide_passwords(record.output.trim_end());
     if !output.is_empty() {
         text += "\n";
         match output.char_indices().nth(MAX_OUTPUT) {
             Some((end, _)) => text += &format!("{}\n...", &output[..end]),
-            None => text += output,
+            None => text += &output,
         }
     }
-    hide_passwords(&text)
+    text
 }

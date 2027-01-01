@@ -25,7 +25,7 @@ public static class U {
   [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32")] static extern bool EnumWindows(CB c, IntPtr l);
   [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
-  [DllImport("user32")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32")] public static extern bool IsWindowEnabled(IntPtr h);
   public static int[] ToClient(IntPtr h, int x, int y) { POINT p; p.X = x; p.Y = y; ScreenToClient(h, ref p); return new[] { p.X, p.Y }; }
   public static List<string> Windows(int pid) { var l = new List<string>(); EnumWindows((h, _) => { uint p; GetWindowThreadProcessId(h, out p); if (p == pid && IsWindowVisible(h)) { var s = new StringBuilder(300); GetWindowText(h, s, 300); l.Add(h.ToInt64() + "|" + s); } return true; }, IntPtr.Zero); return l; }

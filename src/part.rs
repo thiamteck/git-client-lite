@@ -178,7 +178,9 @@ impl Choice {
     /// Splits the blocks of these rows, and checks the rows. Returns false, and changes nothing, if one of the blocks
     /// cannot split.
     pub fn include(&mut self, blocks: &[Block], rows: &[(usize, usize)]) -> bool {
-        if rows.iter().any(|(i, _)| row_count(&blocks[*i]) > 1 && self::rows(&blocks[*i]).is_none()) {
+        let mut chosen: Vec<&Block> = rows.iter().map(|(i, _)| &blocks[*i]).collect();
+        chosen.dedup_by_key(|block| std::ptr::from_ref(*block));
+        if chosen.iter().any(|block| row_count(block) > 1 && self::rows(block).is_none()) {
             return false;
         }
         for (i, row) in rows {

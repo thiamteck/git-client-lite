@@ -157,6 +157,7 @@ impl App {
                     base,
                     saved,
                     warned: false,
+                    choice: None,
                 });
                 *self.edit.borrow_mut() = edit;
                 self.lock_edit(false);

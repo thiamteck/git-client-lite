@@ -13,7 +13,7 @@ use crate::part::{self, Choice, Unit};
 use crate::pick;
 use crate::rebase;
 use crate::status::{self, Entry, Kind, Operation, Status};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 const CONFLICTS: &str = "Conflicts";
@@ -302,9 +302,48 @@ impl CommitTab {
         self.status.operation == Operation::Merge || !self.checked().is_empty()
     }
 
+    fn selection(&self) -> Selected {
+        let mut parts = self.active_parts();
+        let files = self.checked().into_iter().map(|entry| (entry.path.clone(), parts.remove(&entry.path)));
+        Selected {
+            files: files.collect(),
+            operation: self.status.operation,
+            conflicts: self.status.entries.iter().any(|entry| entry.kind == Kind::Conflicted),
+        }
+    }
+
+    /// Returns the choice of a file if only some of its blocks are checked.
+    pub fn choice_of(&self, path: &str) -> Option<Choice> {
+        self.active_parts().remove(path)
+    }
+
     fn checked(&self) -> Vec<Entry> {
         let checks = self.active_checks();
         self.status.entries.iter().filter(|entry| checks[&status::key(entry)]).cloned().collect()
+    }
+}
+
+/// What a commit takes.
+struct Selected {
+    /// The checked files, with the choice if only some blocks are checked.
+    files: BTreeMap<String, Option<Choice>>,
+    operation: Operation,
+    conflicts: bool,
+}
+
+impl Selected {
+    /// Tells what is different now, and not only because of the edit of one file.
+    fn surprise(&self, now: &Selected, edited: &str) -> Option<String> {
+        if (self.operation, self.conflicts) != (now.operation, now.conflicts) {
+            return Some("The state of the repository changed. Look at the Commit tab again.".into());
+        }
+        let is_new = |path: &&String| match (self.files.get(*path), now.files.get(*path)) {
+            // An edit can make the only change of its file, or remove it.
+            (old, new) if *path == edited => old.cloned().flatten() != new.cloned().flatten(),
+            (old, new) => old != new,
+        };
+        let path = self.files.keys().chain(now.files.keys()).find(is_new)?;
+        Some(format!("The changes of {path} are different now. Look at the checkboxes again."))
     }
 }
 
@@ -595,22 +634,25 @@ impl App {
     }
 
     async fn commit(self: Rc<Self>, push: bool) {
-        // The commit needs the list and the blocks after the edit.
-        let edited = self.edit.borrow().as_ref().filter(|_| self.is_stale()).map(|edit| edit.path.clone());
-        let choice = || {
-            let tab = self.commit.borrow();
-            edited.as_ref().and_then(|path| tab.active_parts().remove(path))
-        };
-        let before = choice();
-        while self.is_stale() && self.writing.borrow().is_none() {
-            if !self.settle_edit().await {
-                return;
+        // The commit needs the list and the blocks after the edit, but only with the changes that the user saw.
+        if self.is_stale() && self.writing.borrow().is_none() {
+            let edit = self.edit.borrow().as_ref().map(|edit| (edit.path.clone(), edit.choice.clone()));
+            let Some((path, choice)) = edit else { return };
+            let mut before = self.commit.borrow().selection();
+            if choice.is_some() {
+                before.files.insert(path.clone(), choice);
             }
-            self.clone().load_status().await;
-        }
-        if let Some(path) = edited.as_ref().filter(|_| before.is_some() && choice() != before) {
-            let text = format!("The blocks of {path} changed. Look at the checkboxes again.");
-            return self.error("The commit did not start", &text).await;
+            while self.is_stale() && self.writing.borrow().is_none() {
+                // Without an edit, the user took the text on disk, and did not see it yet.
+                if !self.settle_edit().await || self.edit.borrow().is_none() {
+                    return;
+                }
+                self.clone().load_status().await;
+            }
+            let surprise = before.surprise(&self.commit.borrow().selection(), &path);
+            if let Some(text) = surprise {
+                return self.error("The commit did not start", &text).await;
+            }
         }
         let (entries, parts, operation) = {
             let tab = self.commit.borrow();
@@ -912,6 +954,27 @@ mod tests {
         without.entries.remove(0);
         tab.set_status(without);
         assert_eq!(tab.part_paths(), ["src/a"]);
+    }
+
+    #[test]
+    fn a_commit_after_an_edit_has_no_surprise() {
+        let (mut tab, blocks) = tab_with_blocks();
+        let all = tab.selection();
+        let others: Vec<_> = all.files.keys().filter(|path| *path != "src/a").cloned().collect();
+        flip(&mut tab, &blocks, 0);
+        let some = tab.selection();
+        assert_eq!(some.surprise(&tab.selection(), "src/a"), None);
+        // The blocks of the edited file changed.
+        flip(&mut tab, &blocks, 1);
+        assert!(some.surprise(&tab.selection(), "src/a").unwrap().contains("src/a"));
+        // The edit removed the only change of a checked file, or made one.
+        assert_eq!(all.surprise(&tab.selection(), "src/a"), None);
+        assert_eq!(tab.selection().surprise(&all, "src/a"), None);
+        // The same in another file
+        assert!(all.surprise(&tab.selection(), &others[0]).is_some());
+        assert!(tab.selection().surprise(&all, &others[0]).is_some());
+        tab.status.operation = Operation::Merge;
+        assert!(some.surprise(&tab.selection(), "src/a").unwrap().contains("repository"));
     }
 
     #[test]

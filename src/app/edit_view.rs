@@ -3,7 +3,7 @@
 use super::{App, DialogWindow, MenuItem, OWNER, Reply, background, dialog_window, item, spawn};
 use crate::edit::{self, Base, Saved};
 use crate::editor::Editor;
-use crate::part::{Half, rows_at};
+use crate::part::{Choice, Half, rows_at};
 use crate::status::Entry;
 use crate::win;
 use slint::ComponentHandle;
@@ -20,6 +20,8 @@ pub struct Edit {
     pub saved: String,
     /// The user knows that the app cannot save this edit.
     pub warned: bool,
+    /// The checked blocks that the editor showed before the edit, if only some are checked.
+    pub choice: Option<Choice>,
 }
 
 const SPLIT: &str = "Split Chunks and Include Selected Lines into Commit";
@@ -49,8 +51,10 @@ impl App {
 
     /// Runs after each change of the text.
     pub fn edit_changed(self: &Rc<Self>) {
-        if self.edit.borrow().is_some() {
-            self.shown.set(0);
+        if let Some(edit) = &mut *self.edit.borrow_mut() {
+            if self.shown.replace(0) != 0 {
+                edit.choice = self.commit.borrow().choice_of(&edit.path);
+            }
             self.save_later();
         }
     }

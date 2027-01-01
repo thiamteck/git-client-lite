@@ -85,11 +85,15 @@ fn hides_each_password() {
         ("url=\"https://ann:se'cret@host\"", "url=\"https://ann:***@host\""),
         ("https://a:secret@h/x https://b:secret@h/y", "https://a:***@h/x https://b:***@h/y"),
         ("https://h/x,https://b:secret@h/y", "https://h/x,https://b:***@h/y"),
+        ("https://ghp_token@host/x", "https://***@host/x"),
+        ("ssh://git@host/x and https://h/a@b", "ssh://git@host/x and https://h/a@b"),
         ("https://host:8080/x and ann@host:x", "https://host:8080/x and ann@host:x"),
     ];
     for (text, hidden) in cases {
         assert_eq!(hide_passwords(text), hidden);
     }
+    let long = record(&["fetch"], "", &format!("{}https://ann:secret@host/x", " ".repeat(MAX_OUTPUT - 16)));
+    assert!(!text(&long).contains("sec"));
     let record = record(&["fetch", "https://ann:secret@host/x"], "", "fatal: https://ann:secret@host/x: no");
     assert!(!text(&record).contains("secret"));
 }

@@ -689,8 +689,12 @@ impl App {
         self.ui.set_view_title(title.into());
         self.ui.set_notice("".into());
         let Some(editor) = &mut *self.editor.borrow_mut() else { return };
-        // After a save, the editor already has the text. The caret and Undo stay.
-        if editable && editor.is_editable() && panes.iter().enumerate().all(|(i, pane)| editor.pane_text(i) == *pane.0)
+        // After a save, the editor already has the text. The caret and Undo stay. Another file can have the same text.
+        let same = self.edit.borrow().as_ref().is_some_and(|edit| edit.path == path);
+        if editable
+            && same
+            && editor.is_editable()
+            && panes.iter().enumerate().all(|(i, pane)| editor.pane_text(i) == *pane.0)
         {
             let sides: Vec<&Side> = panes.iter().map(|pane| pane.1).collect();
             return editor.realign(&sides, &[]);
