@@ -10,8 +10,6 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// The app reads and writes texts in UTF-8. With these settings of the user, they are different or have more lines.
 const SETTINGS: [&str; 6] =
     ["-c", "i18n.commitEncoding=UTF-8", "-c", "i18n.logOutputEncoding=UTF-8", "-c", "log.showSignature=false"];
-/// The object that Git uses for "no files".
-pub const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 /// Runs the installed `git` in one repository.
 #[derive(Clone)]
@@ -156,9 +154,9 @@ impl Git {
         self.folder.join(name)
     }
 
-    /// Returns the commit that local changes are compared with.
-    pub fn base(&self) -> &'static str {
-        if self.run(&["rev-parse", "--verify", "-q", "HEAD"]).is_ok() { "HEAD" } else { EMPTY_TREE }
+    /// Tells if the current branch has a commit.
+    pub fn has_commits(&self) -> bool {
+        self.run(&["rev-parse", "--verify", "-q", "HEAD"]).is_ok()
     }
 
     fn execute(

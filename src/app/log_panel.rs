@@ -120,6 +120,13 @@ impl LogModel {
         same && rows.len() >= commits.len() && (commits.len() == PAGE || rows.len() == commits.len())
     }
 
+    /// Tells if the commit of this row can be older than the first page of a new list.
+    fn is_below(&self, row: usize, page: &[Commit]) -> bool {
+        // If the last commit of the page is not in the old list, the page can have only new commits.
+        let last = page.last().and_then(|last| self.rows.borrow().iter().position(|(old, _)| old.hash == last.hash));
+        page.len() == PAGE && last.is_none_or(|last| last < row)
+    }
+
     fn hash(&self, row: usize) -> Option<String> {
         self.rows.borrow().get(row).map(|(commit, _)| commit.hash.clone())
     }
@@ -599,8 +606,9 @@ impl App {
             return;
         }
         // Keep the selection on the same commit. The details can also belong to a commit that was not in the list.
-        let selected = rows.hash(ui.get_current_commit() as usize);
-        let was_in_list = selected.is_some();
+        let row = ui.get_current_commit() as usize;
+        let selected = rows.hash(row);
+        let is_gone = selected.is_some() && !(same_source && rows.is_below(row, &commits));
         let shown = self.log.borrow().details.clone().filter(|(_, details)| !details.is_comparison());
         let shown = shown.map(|(hash, _)| hash);
         let current = selected.or(shown).and_then(|hash| commits.iter().position(|commit| commit.hash == hash));
@@ -610,7 +618,7 @@ impl App {
             ui.invoke_reveal_commit(0);
             ui.invoke_reveal_commit(current.unwrap_or(0) as i32);
         }
-        if was_in_list && current.is_none() {
+        if is_gone && current.is_none() {
             self.show_details(None);
         }
     }
@@ -744,6 +752,22 @@ mod tests {
         rows.select(Some(1), 2, Mode::Range);
         rows.replace(list("a"), true);
         assert_eq!(selected(), "");
+    }
+
+    #[test]
+    fn an_old_commit_is_below_the_first_page() {
+        let list = |numbers: std::ops::Range<usize>| numbers.map(|i| commit(&i.to_string())).collect::<Vec<_>>();
+        let rows = LogModel::default();
+        rows.replace(list(10..10 + PAGE + 5), true);
+        // One new commit moves the last row of the page down.
+        let page = list(9..9 + PAGE);
+        assert!(rows.is_below(PAGE - 1, &page) && rows.is_below(PAGE + 4, &page));
+        // These rows have a place in the page, so a missing commit is gone.
+        assert!(!rows.is_below(0, &page) && !rows.is_below(PAGE - 2, &page));
+        // All commits of the page are new.
+        assert!(rows.is_below(0, &list(20_000..20_000 + PAGE)));
+        // An incomplete page has all commits.
+        assert!(!rows.is_below(PAGE + 4, &list(10..20)));
     }
 
     #[test]

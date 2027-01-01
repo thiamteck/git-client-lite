@@ -1,5 +1,5 @@
 use crate::common::TestRepo;
-use git_client_lite::git::{Cancel, EMPTY_TREE, Git, GitError, OpenError};
+use git_client_lite::git::{Cancel, Git, GitError, OpenError};
 use git_client_lite::log::{self, Filter, Scope};
 use git_client_lite::{blame, commit, stash, status};
 use std::collections::HashMap;
@@ -25,12 +25,12 @@ fn rejects_a_folder_that_does_not_exist() {
 }
 
 #[test]
-fn base_without_commits() {
+fn knows_if_there_are_commits() {
     let repo = TestRepo::new();
-    assert_eq!(repo.git.base(), EMPTY_TREE);
+    assert!(!repo.git.has_commits());
     repo.write("a", "a");
     repo.commit_all("one");
-    assert_eq!(repo.git.base(), "HEAD");
+    assert!(repo.git.has_commits());
 }
 
 #[test]

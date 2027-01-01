@@ -1,4 +1,4 @@
-use crate::git::{EMPTY_TREE, Git, GitError};
+use crate::git::{Git, GitError};
 use std::thread;
 
 /// Which commits the log shows.
@@ -88,7 +88,7 @@ pub fn load(git: &Git, scope: &Scope, filter: &Filter, skip: usize) -> Result<Ve
         }
         Scope::All => {
             args.extend(["--branches", "--remotes"]);
-            if git.base() != EMPTY_TREE {
+            if git.has_commits() {
                 args.push("HEAD");
             } else if git.run(&["for-each-ref", "--count=1", "refs/heads", "refs/remotes"])?.is_empty() {
                 return Ok(vec![]);
