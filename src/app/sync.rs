@@ -1,28 +1,20 @@
 //! The push window, the rebase, and the question of how to combine two branches.
 
-use super::log_panel::file_rows;
-use super::view::View;
-use super::{App, PushChoice, PushRow, PushWindow, Reply, Slot, dialog_window, model, set_rows, spawn};
+use super::log_panel::CommitFiles;
+use super::{
+    App, DialogWindow, PushChoice, PushRow, PushWindow, Reply, Slot, dialog_window, item, model, set_rows, spawn,
+};
 use crate::branches::{self, Branch};
-use crate::files::Row;
 use crate::git::{Cancel, Git, GitError};
-use crate::log::{self, Details, PAGE};
+use crate::log::{self, PAGE};
 use crate::push::{self, Outgoing};
 use crate::rebase::{self, Check, Outcome};
+use crate::state::Combine;
 use crate::status;
 use slint::{ComponentHandle, Timer, TimerMode};
 use std::cell::RefCell;
-use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::Duration;
-
-/// The selected commit in the push window.
-#[derive(Default)]
-struct Selected {
-    commit: Option<(String, Details)>,
-    rows: Vec<Row>,
-    closed: HashSet<String>,
-}
 
 fn count(commits: usize) -> String {
     match commits {
@@ -173,43 +165,28 @@ impl App {
         remote: String,
         head: Option<&str>,
     ) -> Option<String> {
-        #[derive(Clone, Copy)]
-        enum Way {
-            Merge,
-            Rebase,
-        }
         let root = self.root();
         let Some(Ok(place)) = self.read(Slot::Message, branches::place).await else { return None };
         if self.root() != root || head.is_some_and(|head| head != place.1) {
             self.error("The update stopped", branches::CHANGED).await;
             return None;
         }
-        let window = dialog_window(heading, text, "Merge");
-        window.set_other("Rebase".into());
-        let reply = Reply::new();
-        window.on_done({
-            let reply = reply.clone();
-            move |accepted| reply.send(accepted.then_some(Way::Merge))
-        });
-        window.on_other_done({
-            let reply = reply.clone();
-            move || reply.send(Some(Way::Rebase))
-        });
-        let size = (window.get_start_width(), window.get_start_height());
-        let way = self.modal(&window, size, false, |window| window.invoke_start(), reply).await;
+        self.read_shared();
+        let remembered = self.state.borrow().combine;
+        let way = if remembered == Combine::Ask { self.ask_combine(heading, text).await } else { remembered };
         if self.root() != root {
             return None;
         }
         let done = match way {
-            None => false,
-            Some(Way::Merge) => {
+            Combine::Ask => false,
+            Combine::Merge => {
                 let job = move |git: &Git, _: &_| {
                     branches::check_place(git, &place)?;
                     branches::merge_remote(git, &remote)
                 };
                 self.write("Merge", job).await
             }
-            Some(Way::Rebase) => {
+            Combine::Rebase => {
                 let name = remote.clone();
                 match self.read(Slot::Message, move |git| rebase::check(git, &name)).await {
                     Some(Ok(check)) if self.root() == root => self.rebase(place, check, remote).await,
@@ -227,6 +204,39 @@ impl App {
             branches::place(git).ok().filter(|_| !is_open).map(|(_, head)| head)
         };
         self.read(Slot::Message, head).await.flatten()
+    }
+
+    /// Returns `Ask` if the user cancels.
+    async fn ask_combine(&self, heading: &str, text: &str) -> Combine {
+        let window = dialog_window(heading, text, "Merge");
+        window.set_other("Rebase".into());
+        window.set_option("Do not ask again".into());
+        window.set_option_on(false);
+        let connect = |window: &DialogWindow, reply: Reply<_>| {
+            let other = reply.clone();
+            window.on_done(move |accepted| reply.send(if accepted { Combine::Merge } else { Combine::Ask }));
+            window.on_other_done(move || other.send(Combine::Rebase));
+        };
+        let way = self.modal(&window, false, connect).await;
+        if way != Combine::Ask && window.get_option_on() {
+            self.remember_combine(way);
+        }
+        way
+    }
+
+    fn remember_combine(&self, combine: Combine) {
+        self.read_shared();
+        self.state.borrow_mut().combine = combine;
+        self.save_state();
+    }
+
+    /// The menu of the Pull button.
+    pub fn pull_menu(self: &Rc<Self>, x: f32, y: f32) {
+        self.read_shared();
+        let current = self.state.borrow().combine;
+        let choices = [("Ask Each Time", Combine::Ask), ("Merge", Combine::Merge), ("Rebase", Combine::Rebase)];
+        let items = choices.map(|(text, choice)| item(text, if choice == current { "✓" } else { "" }));
+        self.menu(x, y, items.into(), false, move |app, i| app.remember_combine(choices[i].1));
     }
 
     /// Gets the new commits after the remote refused a push, combines them, and pushes again.
@@ -301,15 +311,12 @@ impl App {
         };
         window.set_commits(model(outgoing.commits.iter().map(row).collect()));
         window.set_files(model(vec![]));
-        let selected = Rc::new(RefCell::new(Selected::default()));
+        let selected = Rc::new(RefCell::new(CommitFiles::default()));
         let show_files = {
             let (app, window, selected) = (self.clone(), window.as_weak(), selected.clone());
             Rc::new(move || {
-                let (Some(window), mut selected) = (window.upgrade(), selected.borrow_mut()) else { return };
-                let changes = selected.commit.as_ref().map_or(&[][..], |(_, details)| &details.changes);
-                let (rows, shown) = file_rows(changes, app.ui.get_folder_tree(), &selected.closed);
-                set_rows(&window.get_files(), shown);
-                selected.rows = rows;
+                let Some(window) = window.upgrade() else { return };
+                set_rows(&window.get_files(), selected.borrow_mut().show(app.ui.get_folder_tree()));
             })
         };
 
@@ -331,7 +338,7 @@ impl App {
                         let details = app.read(Slot::Push, move |git| log::details(git, &commit)).await;
                         let (Some(details), Some(window)) = (details, window.upgrade()) else { return };
                         let commit = details.ok().map(|details| (hash, details));
-                        *selected.borrow_mut() = Selected { commit, ..Selected::default() };
+                        *selected.borrow_mut() = CommitFiles::new(commit);
                         window.set_current_file(-1);
                         show_files();
                     });
@@ -341,41 +348,23 @@ impl App {
         window.on_fold_file({
             let (selected, show_files) = (selected.clone(), show_files.clone());
             move |row, open| {
-                {
-                    let mut selected = selected.borrow_mut();
-                    let row = selected.rows.get(row as usize).filter(|row| row.folder).cloned();
-                    let Some(row) = row else { return };
-                    if open {
-                        selected.closed.remove(&row.path)
-                    } else {
-                        selected.closed.insert(row.path)
-                    };
+                let changed = selected.borrow_mut().fold(row as usize, open);
+                if changed {
+                    show_files();
                 }
-                show_files();
             }
         });
         window.on_select_file({
             let app = self.clone();
             move |row| {
-                let view = {
-                    let selected = selected.borrow();
-                    let row = selected.rows.get(row as usize).filter(|row| !row.folder);
-                    let (Some(row), Some((hash, details))) = (row, &selected.commit) else { return };
-                    let change = details.changes.iter().find(|change| change.path == row.path);
-                    let Some(change) = change.cloned() else { return };
-                    View::Commit { hash: hash.clone(), parent: details.parent.clone(), change }
-                };
-                app.open_view(view, false);
+                let view = selected.borrow().view(row as usize);
+                if let Some(view) = view {
+                    app.open_view(view, false);
+                }
             }
         });
 
-        let reply = Reply::new();
-        window.on_done({
-            let reply = reply.clone();
-            move |choice| reply.send(choice)
-        });
-        let size = (window.get_start_width(), window.get_start_height());
-        self.modal(&window, size, true, |window| window.invoke_start(), reply).await
+        self.modal(&window, true, |window, reply| window.on_done(move |choice| reply.send(choice))).await
     }
 }
 

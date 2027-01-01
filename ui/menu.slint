@@ -17,7 +17,7 @@ export component MenuWindow inherits Window {
     background: Theme.line;
     default-font-family: Theme.font;
     default-font-size: 13px;
-    out property <length> menu-width: 360px;
+    out property <length> menu-width: 400px;
     out property <length> menu-height: min(root.items.length * Theme.row + (root.filter ? 36px : 0px) + 16px, 480px);
     width: root.menu-width;
     height: root.menu-height;
@@ -55,6 +55,7 @@ export component MenuWindow inherits Window {
                         background: i == root.current && !item.header ? Theme.selection : transparent;
                         accessible-role: list-item;
                         accessible-label: item.text;
+                        accessible-enabled: item.enabled;
                         accessible-action-default => { root.pick(i); }
                         HorizontalLayout {
                             padding-left: item.header ? 6px : 16px;

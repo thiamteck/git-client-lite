@@ -41,11 +41,14 @@ impl App {
         ui.window().on_close_requested(move || {
             let edited = app.merges.borrow().values().any(|draft| draft.edited);
             let busy = app.ui.get_busy();
-            if !edited && busy.is_empty() {
+            if !edited && busy.is_empty() && !app.saving.get() && !app.is_edited() {
                 return slint::CloseRequestResponse::HideWindow;
             }
             let app = app.clone();
             spawn(async move {
+                if !app.settle_edit().await {
+                    return;
+                }
                 let text = format!("{busy} still runs. If you close the app now, it cannot complete all steps.");
                 let can_close = match busy.as_str() {
                     "" => true,
@@ -78,6 +81,7 @@ impl App {
         let file = path.clone();
         let loaded = match self.read(Slot::View, move |git| merge::load(git, &file)).await {
             Some(Ok(Loaded::Merge(merge))) => merge,
+            _ if self.is_edited() => return,
             Some(Ok(Loaded::Notice(text))) => {
                 self.clear_view(&text);
                 self.ui.set_view_title(path.as_str().into());
@@ -107,6 +111,11 @@ impl App {
             Some(Err(error)) => return self.clear_view(&error.to_string()),
             None => return,
         };
+        // The user typed before the merge started.
+        if self.is_edited() {
+            return;
+        }
+        *self.edit.borrow_mut() = None;
         self.shown.set(hash);
         self.ui.set_view_title(format!("{}: Yours | Result | Theirs", key.1).into());
         self.ui.set_notice("".into());
@@ -115,7 +124,7 @@ impl App {
             let texts = [&merge.yours, &merge.result, &merge.theirs];
             let pane = |i: usize| Pane { text: texts[i], side: &sides[i], read_only: i != 1 };
             editor.show(&key.1, &[pane(0), pane(1), pane(2)]);
-            editor.realign(&sides, &merge::blocks(&merge.result));
+            editor.realign(&sides.each_ref(), &merge::blocks(&merge.result));
         }
         *self.merging.borrow_mut() = Some(key.clone());
         let mut merges = self.merges.borrow_mut();
@@ -154,7 +163,7 @@ impl App {
         if let Some(editor) = &mut *self.editor.borrow_mut()
             && current
         {
-            editor.realign(&sides, &merge::blocks(&text));
+            editor.realign(&sides.each_ref(), &merge::blocks(&text));
         }
     }
 

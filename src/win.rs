@@ -9,8 +9,10 @@ use windows_sys::Win32::Globalization::{CP_ACP, MultiByteToWideChar, WideCharToM
 use windows_sys::Win32::Graphics::Dwm::{DWM_BB_ENABLE, DWM_BLURBEHIND, DwmEnableBlurBehindWindow};
 use windows_sys::Win32::Graphics::Gdi::{
     ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
+    ScreenToClient,
 };
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetKeyState, SetFocus};
+use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetKeyState, IsWindowEnabled, SetFocus};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -95,6 +97,8 @@ unsafe extern "system" fn listener_proc(
 
 pub struct WindowEvents {
     pub activated: Rc<dyn Fn()>,
+    /// The user switched to another program.
+    pub deactivated: Rc<dyn Fn()>,
     pub resized: Rc<dyn Fn()>,
 }
 
@@ -113,6 +117,7 @@ pub fn prepare_main_window(hwnd: isize, events: WindowEvents) {
                 // The window does not take the keyboard back from a child window on its own.
                 WM_LBUTTONDOWN | WM_RBUTTONDOWN => focus(hwnd),
                 WM_ACTIVATEAPP if w != 0 => later(&events.activated),
+                WM_ACTIVATEAPP => later(&events.deactivated),
                 WM_SIZE | WM_DPICHANGED => later(&events.resized),
                 _ => {}
             }
@@ -134,6 +139,17 @@ pub fn watch_popup(hwnd: isize, deactivated: Rc<dyn Fn()>) {
     );
 }
 
+/// The time of the day, such as `09:05:00`.
+pub fn local_time() -> String {
+    // SAFETY: An all-zero SYSTEMTIME is valid.
+    let time = unsafe {
+        let mut time = std::mem::zeroed();
+        GetLocalTime(&mut time);
+        time
+    };
+    format!("{:02}:{:02}:{:02}", time.wHour, time.wMinute, time.wSecond)
+}
+
 /// Gives the keyboard to a window of this app.
 pub fn focus(hwnd: isize) {
     // SAFETY: `SetFocus` accepts any value, and it fails for a window that is gone.
@@ -150,6 +166,12 @@ pub fn enable(hwnd: isize, enabled: bool) {
     }
 }
 
+/// Tells if no dialog blocks the window.
+pub fn is_enabled(hwnd: isize) -> bool {
+    // SAFETY: `IsWindowEnabled` accepts any value.
+    unsafe { IsWindowEnabled(hwnd as HWND) != 0 }
+}
+
 /// Tells if a window is not larger than the usable part of its monitor.
 pub fn fits_on_screen(hwnd: isize) -> bool {
     // SAFETY: All pointers are to local values, and `cbSize` has the real size.
@@ -161,6 +183,16 @@ pub fn fits_on_screen(hwnd: isize) -> bool {
         let area = info.rcWork;
         window.right - window.left <= area.right - area.left && window.bottom - window.top <= area.bottom - area.top
     }
+}
+
+/// Changes a screen position to a position in a window.
+pub fn from_screen(hwnd: isize, x: i32, y: i32) -> (i32, i32) {
+    let mut point = POINT { x, y };
+    // SAFETY: The pointer is to a local value.
+    unsafe {
+        ScreenToClient(hwnd as HWND, &mut point);
+    }
+    (point.x, point.y)
 }
 
 /// Changes a position in a window to a screen position at which a popup of this size is fully visible.

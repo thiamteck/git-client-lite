@@ -17,6 +17,6 @@ try {
   'y' | Out-File "$R\other.txt" -Encoding ascii; git -C $R commit -q -m 'Change other' other.txt; Send-Key $h 0x74
   Check 'F5 shows the new commit' { (Log-Rows) -eq 'Change other|Fix login [web]' }
   Click-On 'new.txt' -Right; Shot 'g-new' (Get-Popup 'Menu'); Send-Key (Get-Popup 'Menu') 0x1B
-  Press 'Hide Log'; Click-On 'other.txt' -Right; Pick 'Show History'; Check 'opens the log' { (Find 'Close History') -and (Has 'Change other') }; Shot 'h-last'
+  Press 'Console'; Press 'Hide'; Click-On 'other.txt' -Right; Pick 'Show History'; Check 'opens the log' { (Find 'Close History') -and (Has 'Change other') }; Shot 'h-last'
   Press 'Repository'; Shot 'i-menu' (Get-Popup 'Menu')
 } catch { $script:bad++; "FAIL $_ $($_.ScriptStackTrace)" } finally { Finish }

@@ -1,13 +1,15 @@
 //! What the view area shows, and how it loads it again after a refresh.
 
 use super::commit_tab::commands;
+use super::edit_view::Edit;
 use super::{App, Slot, spawn};
 use crate::blame;
 use crate::diff::{FileDiff, commit_diff, file_at, worktree_diff, worktree_file};
-use crate::git::GitError;
+use crate::edit::{self, Base};
+use crate::git::{Git, GitError};
 use crate::log::Change;
 use crate::part::has_parts;
-use crate::status::Kind;
+use crate::status::{Entry, Kind};
 use crate::text::Content;
 use std::rc::Rc;
 
@@ -26,8 +28,26 @@ pub enum View {
 }
 
 enum Loaded {
-    Diff(FileDiff),
+    /// With the entry and the bytes on disk, the user can edit the file.
+    Diff(FileDiff, Option<Box<(Entry, Base)>>),
     File(Content),
+}
+
+/// Compares a file on disk with the last commit. The user can edit it if both sides are text that the app can write.
+fn editable_diff(git: &Git, mut entry: Entry, ignore_spaces: bool) -> Result<Loaded, GitError> {
+    let mut diff = worktree_diff(git, &entry, ignore_spaces)?;
+    if matches!(entry.kind, Kind::Renamed { .. }) && diff.old == Content::Missing {
+        // A commit completed the rename.
+        entry.kind = Kind::Modified;
+        diff = worktree_diff(git, &entry, ignore_spaces)?;
+    }
+    let base = match (&diff.old, &diff.new) {
+        (Content::Text(_), Content::Text(new)) => {
+            edit::open(git, &entry.path).filter(|(text, _)| text == new).map(|(_, base)| base)
+        }
+        _ => None,
+    };
+    Ok(Loaded::Diff(diff, base.map(|base| Box::new((entry, base)))))
 }
 
 impl App {
@@ -37,14 +57,25 @@ impl App {
 
     /// Opens a view as a diff, or as the plain file.
     pub fn open_view(self: &Rc<Self>, view: View, as_file: bool) {
-        *self.view.borrow_mut() = Some(view);
-        self.ui.set_view_as_file(as_file);
-        self.load_view();
+        self.after_save(move |app| {
+            let same = matches!(&view, View::Worktree { path, .. }
+                if app.edit.borrow().as_ref().is_some_and(|edit| edit.path == *path));
+            if !same || as_file {
+                app.lock_edit(true);
+                *app.edit.borrow_mut() = None;
+            }
+            *app.view.borrow_mut() = Some(view);
+            app.ui.set_view_as_file(as_file);
+            app.load_view();
+        });
     }
 
     pub fn load_view(self: &Rc<Self>) {
-        let Some(view) = self.view.borrow().clone() else { return };
-        let app = self.clone();
+        spawn(self.clone().load_view_now());
+    }
+
+    pub async fn load_view_now(self: Rc<Self>) {
+        let Some(view) = self.view.borrow().clone().filter(|_| !self.is_edited()) else { return };
         let (as_file, ignore_spaces) = (self.ui.get_view_as_file(), self.ui.get_ignore_spaces());
         match view {
             View::Worktree { path, unversioned } => {
@@ -60,26 +91,27 @@ impl App {
                     self.ui.set_view_has_diff(false);
                     self.ui.set_can_annotate(false);
                     *self.shown_blocks.borrow_mut() = None;
-                    return spawn(app.load_merge(path));
+                    return self.load_merge(path).await;
                 }
                 let entry = entry.filter(|entry| entry.kind != Kind::Unversioned);
+                let kind = entry.as_ref().map(|entry| entry.kind.clone());
+                // An edit can take the file out of the list, or out of its rename.
+                let edit = self.edit.borrow().as_ref().filter(|edit| edit.path == path).map(|edit| edit.entry.clone());
+                let entry = entry.or(edit);
                 self.ui.set_view_has_diff(entry.is_some());
                 let title = match entry.as_ref().map(|entry| &entry.kind) {
                     Some(Kind::Renamed { from }) => format!("{from} → {path}"),
                     _ => path.clone(),
                 };
                 // An open operation commits complete files.
-                let kind = entry.as_ref().map(|entry| entry.kind.clone());
                 let kind = kind.filter(|_| !self.commit.borrow().status.is_open());
-                spawn(async move {
-                    let file = path.clone();
-                    let loaded = app.read(Slot::View, move |git| match entry.filter(|_| !as_file) {
-                        Some(entry) => worktree_diff(git, &entry, ignore_spaces).map(Loaded::Diff),
-                        None => Ok(Loaded::File(worktree_file(git, &file))),
-                    });
-                    let loaded = loaded.await;
-                    app.show_loaded(&title, &path, kind, loaded).await;
+                let file = path.clone();
+                let loaded = self.read(Slot::View, move |git| match entry.filter(|_| !as_file) {
+                    Some(entry) => editable_diff(git, entry, ignore_spaces),
+                    None => Ok(Loaded::File(worktree_file(git, &file))),
                 });
+                let loaded = loaded.await;
+                self.show_loaded(&title, &path, kind, loaded).await;
             }
             View::Commit { hash, parent, change } => {
                 self.ui.set_view_has_diff(true);
@@ -88,18 +120,16 @@ impl App {
                     true => format!("{} ({short})", change.path),
                     false => format!("{} → {} ({short})", change.old_path, change.path),
                 };
-                spawn(async move {
-                    let path = change.path.clone();
-                    let loaded = app.read(Slot::View, move |git| {
-                        if as_file {
-                            return Ok(Loaded::File(file_at(git, &hash, &change.path)));
-                        }
-                        commit_diff(git, parent.as_deref(), &hash, &change.old_path, &change.path, ignore_spaces)
-                            .map(Loaded::Diff)
-                    });
-                    let loaded = loaded.await;
-                    app.show_loaded(&title, &path, None, loaded).await;
+                let path = change.path.clone();
+                let loaded = self.read(Slot::View, move |git| {
+                    if as_file {
+                        return Ok(Loaded::File(file_at(git, &hash, &change.path)));
+                    }
+                    commit_diff(git, parent.as_deref(), &hash, &change.old_path, &change.path, ignore_spaces)
+                        .map(|diff| Loaded::Diff(diff, None))
                 });
+                let loaded = loaded.await;
+                self.show_loaded(&title, &path, None, loaded).await;
             }
         }
     }
@@ -112,17 +142,34 @@ impl App {
         kind: Option<Kind>,
         loaded: Option<Result<Loaded, GitError>>,
     ) {
+        // The user typed during the load. The next save loads the view again.
+        if self.is_edited() {
+            return;
+        }
         let one_text = matches!(loaded, Some(Ok(Loaded::File(Content::Text(_)))));
         match loaded {
-            Some(Ok(Loaded::Diff(diff))) => {
-                self.show_diff(title, path, &diff);
+            Some(Ok(Loaded::Diff(diff, editable))) => {
+                let edited = self.unseen_edit().is_some_and(|edited| edited == path);
+                self.show_diff(title, path, &diff, editable.is_some());
+                let saved = if let Content::Text(text) = diff.new { text } else { String::new() };
+                let edit = editable.map(|edit| *edit).map(|(entry, base)| Edit {
+                    path: path.into(),
+                    entry,
+                    base,
+                    saved,
+                    warned: false,
+                    choice: None,
+                });
+                *self.edit.borrow_mut() = edit;
+                self.lock_edit(false);
                 let chosen = kind.is_some_and(|kind| has_parts(&kind, &diff.blocks));
                 if chosen {
-                    self.commit.borrow_mut().carry(path, &diff.blocks);
+                    self.commit.borrow_mut().carry(path, &diff.blocks, edited);
                 }
                 *self.shown_blocks.borrow_mut() = chosen.then(|| (path.into(), diff.blocks));
             }
             Some(Ok(Loaded::File(content))) => {
+                *self.edit.borrow_mut() = None;
                 self.show_file(title, path, &content);
                 *self.shown_blocks.borrow_mut() = None;
             }

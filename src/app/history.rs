@@ -1,6 +1,6 @@
 //! The questions before a change of the history, a reset, and a comparison.
 
-use super::{App, MessageWindow, Reply, ResetWindow, Slot};
+use super::{App, MessageWindow, ResetWindow, Slot};
 use crate::history::{self, Selection};
 use crate::log::{self, Commit};
 use crate::reset::{self, Check, Mode};
@@ -73,13 +73,8 @@ impl App {
         window.set_warning(pushed_warning(selection.pushed).into());
         window.set_action(action.into());
         window.set_value(selection.message.as_str().into());
-        let reply = Reply::new();
-        window.on_done({
-            let reply = reply.clone();
-            move |accepted| reply.send(accepted)
-        });
-        let size = (window.get_start_width(), window.get_start_height());
-        let accepted = self.modal(&window, size, false, |window| window.invoke_start(), reply).await;
+        let accepted =
+            self.modal(&window, false, |window, reply| window.on_done(move |accepted| reply.send(accepted))).await;
         let message = window.get_value().to_string();
         if accepted && self.root() == root && (squash || message != selection.message) {
             self.stop_amend();
@@ -110,13 +105,9 @@ impl App {
         }
         let window = ResetWindow::new().unwrap();
         window.set_text(reset_text(&check, &self.ui.get_branch_name(), &commit).into());
-        let reply = Reply::new();
-        window.on_done({
-            let reply = reply.clone();
-            move |accepted| reply.send(accepted)
-        });
-        let size = (window.get_start_width(), window.get_start_height());
-        if self.modal(&window, size, false, |window| window.invoke_start(), reply).await && self.root() == root {
+        if self.modal(&window, false, |window, reply| window.on_done(move |accepted| reply.send(accepted))).await
+            && self.root() == root
+        {
             let mode = [Mode::Mixed, Mode::Keep, Mode::Hard][window.get_choice() as usize];
             self.stop_amend();
             self.write("Reset", move |git, _| reset::run(git, &check, mode)).await;
@@ -128,7 +119,7 @@ impl App {
         let job = move |git: &_| log::compare(git, (&left.0, &left.1), (&right.0, &right.1));
         match self.read(Slot::Details, job).await {
             Some(Ok(details)) => {
-                self.ui.set_log_open(true);
+                self.open_log();
                 self.show_details(Some(details));
             }
             Some(Err(error)) => self.error("Compare failed", &error.to_string()).await,

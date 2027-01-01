@@ -2,6 +2,8 @@
 
 mod branch_menu;
 mod commit_tab;
+mod console_panel;
+mod edit_view;
 mod files_tab;
 mod history;
 mod log_panel;
@@ -21,6 +23,8 @@ use crate::status;
 use crate::text::Content;
 use crate::win::{self, WindowEvents};
 use commit_tab::CommitTab;
+use console_panel::ConsolePanel;
+use edit_view::Edit;
 use files_tab::FilesTab;
 use log_panel::LogPanel;
 use merge_view::Draft;
@@ -43,6 +47,28 @@ thread_local! {
     /// The main window. All later windows belong to it, so they stay in front and out of the taskbar.
     static OWNER: Cell<Option<isize>> = const { Cell::new(None) };
 }
+
+/// A window that `modal` can show.
+trait Modal: ComponentHandle {
+    fn start_size(&self) -> (f32, f32);
+    /// Gives the keyboard to the first field.
+    fn start(&self);
+}
+
+macro_rules! modal {
+    ($($window:ident),*) => {$(
+        impl Modal for $window {
+            fn start_size(&self) -> (f32, f32) {
+                (self.get_start_width(), self.get_start_height())
+            }
+
+            fn start(&self) {
+                self.invoke_start();
+            }
+        }
+    )*};
+}
+modal!(AboutWindow, CloneWindow, DialogWindow, MessageWindow, PushWindow, RemoteWindow, RemotesWindow, ResetWindow);
 
 /// A value that arrives later, also from another thread.
 struct Reply<T>(Arc<Mutex<(Option<T>, Option<Waker>)>>);
@@ -138,6 +164,10 @@ pub struct App {
     /// A hash of what the editor shows, so that a refresh without a change does not scroll.
     shown: Cell<u64>,
     view: RefCell<Option<View>>,
+    edit: RefCell<Option<Edit>>,
+    /// Set while the app writes the edit to disk, or asks about it.
+    saving: Cell<bool>,
+    save_timer: slint::Timer,
     /// The path and the blocks of the diff in the editor, if the user can choose blocks.
     shown_blocks: RefCell<Option<(String, Vec<Block>)>>,
     commit: RefCell<CommitTab>,
@@ -145,6 +175,7 @@ pub struct App {
     drafts: RefCell<HashMap<PathBuf, String>>,
     files: RefCell<FilesTab>,
     log: RefCell<LogPanel>,
+    console: ConsolePanel,
     stashes: RefCell<StashTab>,
     merges: RefCell<HashMap<merge_view::Key, Draft>>,
     /// The file with conflicts that the view area shows.
@@ -184,7 +215,7 @@ pub fn run(folder: Option<PathBuf>) {
         }
     });
     slint::run_event_loop().unwrap();
-    app.read_recent();
+    app.read_shared();
     app.save_state();
 }
 
@@ -200,11 +231,15 @@ impl App {
             menu: RefCell::default(),
             shown: Cell::default(),
             view: RefCell::default(),
+            edit: RefCell::default(),
+            saving: Cell::default(),
+            save_timer: slint::Timer::default(),
             shown_blocks: RefCell::default(),
             commit: RefCell::default(),
             drafts: RefCell::default(),
             files: RefCell::default(),
             log: RefCell::default(),
+            console: ConsolePanel::default(),
             stashes: RefCell::default(),
             merges: RefCell::default(),
             merging: RefCell::default(),
@@ -234,10 +269,19 @@ impl App {
         app.connect_log();
         app.connect_branches();
         app.connect_merge_view();
+        app.connect_console();
         app.connect_rebase();
         ui.on_next_change(app.handler(|app| app.editor_key(EditorKey::NextChange)));
         ui.on_previous_change(app.handler(|app| app.editor_key(EditorKey::PreviousChange)));
-        ui.on_view_changed(app.handler(App::load_view));
+        ui.on_view_changed(app.handler(|app| {
+            let app = app.clone();
+            spawn(async move {
+                match app.settle_edit().await {
+                    true => app.load_view(),
+                    false => app.ui.set_view_as_file(false),
+                }
+            });
+        }));
         ui.on_annotate_changed(app.handler(|app| {
             app.blame_asked.set(true);
             spawn(app.clone().load_blame());
@@ -299,6 +343,10 @@ impl App {
         OWNER.set(Some(window));
         let events = WindowEvents {
             activated: Rc::new(self.handler(App::refresh)),
+            deactivated: Rc::new(self.handler(|app| {
+                let app = app.clone();
+                spawn(async move { app.autosave().await });
+            })),
             resized: Rc::new(self.handler(App::place_editor)),
         };
         win::prepare_main_window(window, events);
@@ -310,8 +358,10 @@ impl App {
     fn editor_event(self: &Rc<Self>, event: EditorEvent) {
         match event {
             EditorEvent::Key(key) => self.editor_key(key),
-            EditorEvent::Changed => self.result_changed(),
-            EditorEvent::Check(line) => self.choose_block(|editor| editor.block_at(line)),
+            EditorEvent::Changed if self.merging.borrow().is_some() => self.result_changed(),
+            EditorEvent::Changed => self.edit_changed(),
+            EditorEvent::Check { pane, line } => self.choose_block(move |editor| editor.block_at(pane, line)),
+            EditorEvent::Menu { pane, x, y } => self.editor_menu(pane, x, y),
             EditorEvent::Revert(line) => spawn(self.clone().revert_block(line)),
             EditorEvent::Button(line) if self.merging.borrow().is_some() => self.block_button(line),
             EditorEvent::Button(line) => {
@@ -352,9 +402,15 @@ impl App {
         }
     }
 
-    /// Another window of the app can change the list in the file.
-    fn read_recent(&self) {
-        self.state.borrow_mut().recent = state::load().recent;
+    /// Another window of the app can change these values in the file.
+    fn read_shared(&self) {
+        let (mut state, file) = (self.state.borrow_mut(), state::load());
+        (state.recent, state.combine) = (file.recent, file.combine);
+    }
+
+    fn open_log(&self) {
+        self.ui.set_log_open(true);
+        self.ui.set_bottom_tab(0);
     }
 
     fn save_state(&self) {
@@ -425,18 +481,22 @@ impl App {
         job: impl FnOnce(&Git, &Cancel) -> Result<T, GitError> + Send + 'static,
     ) -> Option<Result<T, GitError>> {
         // The buttons are off during a command, but a menu can still be open.
-        if self.writing.borrow().is_some() {
+        if self.writing.borrow().is_some() || !self.settle_edit().await || self.writing.borrow().is_some() {
             return None;
         }
         let cancel = Cancel::default();
         *self.writing.borrow_mut() = Some(cancel.clone());
+        self.lock_edit(true);
         // Drop a status that Git reads right now, for the same reason as in `refresh`.
         let status = &self.reads[Slot::Status as usize];
         status.set(status.get() + 1);
         self.ui.set_busy(title.into());
         self.ui.set_can_cancel(matches!(title, "Fetch" | "Pull" | "Push" | "Push Tag" | "Clone" | "Fetch Remote"));
+        let (git, running) = self.start_action(&git, title);
         let result = background(move || job(&git, &cancel)).await;
+        self.end_action(running, &result);
         *self.writing.borrow_mut() = None;
+        self.lock_edit(false);
         self.ui.set_busy("".into());
         self.refresh();
         Some(result)
@@ -463,6 +523,9 @@ impl App {
                 return;
             }
         };
+        if !self.settle_edit().await {
+            return;
+        }
         // A running action must end in the repository where it started.
         if self.writing.borrow().is_some() {
             let text = "A Git command still runs. Open the folder after it ends.";
@@ -478,7 +541,8 @@ impl App {
         }
         let draft = self.drafts.borrow().get(&root).cloned().unwrap_or_default();
         *self.git.borrow_mut() = Some(git);
-        self.read_recent();
+        self.update_headings();
+        self.read_shared();
         self.state.borrow_mut().add_recent(&root);
         self.show_recent();
         self.save_state();
@@ -532,34 +596,45 @@ impl App {
         spawn(self.clone().refresh_files());
         spawn(self.clone().refresh_branches());
         spawn(self.clone().refresh_stashes());
-        let app = self.clone();
-        spawn(async move {
-            let parts = app.commit.borrow().part_paths();
-            let load = move |git: &Git| {
-                let status = status::load(git)?;
-                let entries =
-                    status.entries.iter().filter(|entry| parts.contains(&entry.path) && entry.kind.has_both_sides());
-                // Another program can lock a file. The other files still need their new status.
-                let blocks = entries.filter_map(|entry| Some((entry.path.clone(), worktree_blocks(git, entry).ok()?)));
-                let blocks: Vec<_> = blocks.collect();
-                Ok::<_, GitError>((status, blocks))
-            };
-            match app.read(Slot::Status, load).await {
-                Some(Ok((status, blocks))) => {
-                    app.ui.set_branch_name(status.head.as_str().into());
-                    app.ui.set_ahead(status.ahead as i32);
-                    app.ui.set_behind(status.behind as i32);
-                    app.update_commit_tab(status, blocks);
-                    app.update_file_rows();
-                    // A file in a commit cannot change.
-                    if !matches!(*app.view.borrow(), Some(View::Commit { .. })) {
-                        app.load_view();
-                    }
+        self.refresh_status();
+    }
+
+    /// Saves the edit, and reads the changed files and the view again.
+    fn refresh_status(self: &Rc<Self>) {
+        spawn(self.clone().load_status());
+    }
+
+    async fn load_status(self: Rc<Self>) {
+        self.autosave().await;
+        // During a commit, a new file looks like an added file for a moment.
+        if self.writing.borrow().is_some() {
+            return;
+        }
+        let parts = self.commit.borrow().part_paths();
+        let load = move |git: &Git| {
+            let status = status::load(git)?;
+            let entries =
+                status.entries.iter().filter(|entry| parts.contains(&entry.path) && entry.kind.has_both_sides());
+            // Another program can lock a file. The other files still need their new status.
+            let blocks = entries.filter_map(|entry| Some((entry.path.clone(), worktree_blocks(git, entry).ok()?)));
+            let blocks: Vec<_> = blocks.collect();
+            Ok::<_, GitError>((status, blocks))
+        };
+        match self.read(Slot::Status, load).await {
+            Some(Ok((status, blocks))) => {
+                self.ui.set_branch_name(status.head.as_str().into());
+                self.ui.set_ahead(status.ahead as i32);
+                self.ui.set_behind(status.behind as i32);
+                self.update_commit_tab(status, blocks);
+                self.update_file_rows();
+                // A file in a commit cannot change.
+                if !matches!(*self.view.borrow(), Some(View::Commit { .. })) {
+                    self.load_view_now().await;
                 }
-                Some(Err(error)) => app.clear_view(&error.to_string()),
-                None => {}
             }
-        });
+            Some(Err(error)) if !self.is_edited() => self.clear_view(&error.to_string()),
+            _ => {}
+        }
     }
 
     /// Empties the view area, and shows a notice in it.
@@ -570,20 +645,22 @@ impl App {
         self.shown.set(0);
         self.blame.borrow_mut().clear();
         *self.shown_blocks.borrow_mut() = None;
+        *self.edit.borrow_mut() = None;
         self.ui.set_can_annotate(false);
         self.leave_merge();
         self.ui.set_view_title("".into());
         self.ui.set_notice(notice.into());
     }
 
-    pub fn show_diff(&self, title: &str, path: &str, diff: &FileDiff) {
+    /// The user can change the right side of an `editable` diff.
+    pub fn show_diff(&self, title: &str, path: &str, diff: &FileDiff, editable: bool) {
         let none = Side::default();
         match (&diff.old, &diff.new) {
             (Content::Text(old), Content::Text(new)) => {
-                self.show_panes(title, path, &[(old, &diff.left), (new, &diff.right)]);
+                self.show_panes(title, path, &[(old, &diff.left), (new, &diff.right)], editable);
             }
             (Content::Missing, Content::Text(text)) | (Content::Text(text), Content::Missing) => {
-                self.show_panes(title, path, &[(text, &none)]);
+                self.show_panes(title, path, &[(text, &none)], false);
             }
             (Content::Missing | Content::Text(_), other) | (other, _) => self.show_notice(title, other),
         }
@@ -591,14 +668,14 @@ impl App {
 
     pub fn show_file(&self, title: &str, path: &str, content: &Content) {
         match content {
-            Content::Text(text) => self.show_panes(title, path, &[(text, &Side::default())]),
+            Content::Text(text) => self.show_panes(title, path, &[(text, &Side::default())], false),
             other => self.show_notice(title, other),
         }
     }
 
-    fn show_panes(&self, title: &str, path: &str, panes: &[(&String, &Side)]) {
+    fn show_panes(&self, title: &str, path: &str, panes: &[(&String, &Side)], editable: bool) {
         let mut hasher = DefaultHasher::new();
-        (title, path).hash(&mut hasher);
+        (title, path, editable).hash(&mut hasher);
         for (text, side) in panes {
             // "Ignore Spaces" can change only the marks.
             (text, side).hash(&mut hasher);
@@ -611,10 +688,20 @@ impl App {
         self.leave_merge();
         self.ui.set_view_title(title.into());
         self.ui.set_notice("".into());
-        let panes: Vec<Pane> = panes.iter().map(|(text, side)| Pane { text, side, read_only: true }).collect();
-        if let Some(editor) = &mut *self.editor.borrow_mut() {
-            editor.show(path, &panes);
+        let Some(editor) = &mut *self.editor.borrow_mut() else { return };
+        // After a save, the editor already has the text. The caret and Undo stay. Another file can have the same text.
+        let same = self.edit.borrow().as_ref().is_some_and(|edit| edit.path == path);
+        if editable
+            && same
+            && editor.is_editable()
+            && panes.iter().enumerate().all(|(i, pane)| editor.pane_text(i) == *pane.0)
+        {
+            let sides: Vec<&Side> = panes.iter().map(|pane| pane.1).collect();
+            return editor.realign(&sides, &[]);
         }
+        let panes = panes.iter().enumerate();
+        let panes = panes.map(|(i, (text, side))| Pane { text, side, read_only: !editable || i == 0 });
+        editor.show(path, &panes.collect::<Vec<_>>());
     }
 
     fn show_notice(&self, title: &str, content: &Content) {
@@ -749,38 +836,27 @@ impl App {
     }
 
     async fn confirm(&self, window: &DialogWindow) -> bool {
-        let reply = Reply::new();
-        window.on_done({
-            let reply = reply.clone();
-            move |accepted| reply.send(accepted)
-        });
-        let size = (window.get_start_width(), window.get_start_height());
-        self.modal(window, size, false, |window| window.invoke_start(), reply).await
+        self.modal(window, false, |window, reply| window.on_done(move |accepted| reply.send(accepted))).await
     }
 
     async fn about(self: Rc<Self>) {
         let window = AboutWindow::new().unwrap();
         window.set_version(env!("CARGO_PKG_VERSION").into());
         window.set_license(include_str!("../scintilla-sys/scintilla/License.txt").into());
-        let reply = Reply::new();
-        window.on_done({
-            let reply = reply.clone();
-            move || reply.send(true)
-        });
-        let size = (window.get_start_width(), window.get_start_height());
-        self.modal(&window, size, false, |window| window.invoke_start(), reply).await;
+        self.modal(&window, false, |window, reply| window.on_done(move || reply.send(true))).await;
     }
 
     /// Shows a window over the main window, and blocks the main window until the reply. A `low` window leaves the view
-    /// area visible. If the user closes the window, the reply is the default value.
-    async fn modal<W: ComponentHandle, T: Default + 'static>(
+    /// area visible. `connect` gives the reply to the buttons. If the user closes the window, the reply is the default
+    /// value.
+    async fn modal<W: Modal, T: Default + 'static>(
         &self,
         window: &W,
-        (width, height): (f32, f32),
         low: bool,
-        start: impl Fn(&W),
-        reply: Reply<T>,
+        connect: impl FnOnce(&W, Reply<T>),
     ) -> T {
+        let reply = Reply::new();
+        connect(window, reply.clone());
         window.window().on_close_requested({
             let reply = reply.clone();
             move || {
@@ -790,6 +866,7 @@ impl App {
         });
         let main = self.ui.window();
         let scale = main.scale_factor();
+        let (width, height) = window.start_size();
         let (position, outer) = (main.position(), main.size());
         let space = outer.height as i32 - (height * scale) as i32;
         window.window().set_position(PhysicalPosition::new(
@@ -797,7 +874,7 @@ impl App {
             position.y + if low { space } else { space / 2 },
         ));
         window.show().unwrap();
-        start(window);
+        window.start();
         let owner = OWNER.get();
         if let Some(owner) = owner {
             win::enable(owner, false);

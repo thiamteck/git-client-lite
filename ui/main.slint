@@ -8,9 +8,10 @@ import { PushWindow, PushRow, PushChoice } from "push.slint";
 import { MessageWindow, ResetWindow } from "history.slint";
 import { CommitTab, CommitRow, Check } from "commit.slint";
 import { FilesTab, StashTab, FileRow } from "files.slint";
+import { ConsolePanel, ConsoleRow } from "console.slint";
 import { LogPanel, LogFilter, BranchRow, LogRow, LogLabel, GraphLine } from "log.slint";
 
-export { CloneWindow, RemoteWindow, RemotesWindow, RemoteRow, RemoteAction, MessageWindow, ResetWindow, MenuWindow, MenuItem, AboutWindow, DialogWindow, PushWindow, PushRow, PushChoice, CommitRow, Check, FileRow, BranchRow, LogRow, LogLabel, GraphLine }
+export { CloneWindow, RemoteWindow, RemotesWindow, RemoteRow, RemoteAction, MessageWindow, ResetWindow, MenuWindow, MenuItem, AboutWindow, DialogWindow, PushWindow, PushRow, PushChoice, CommitRow, Check, FileRow, BranchRow, LogRow, LogLabel, GraphLine, ConsoleRow }
 
 export component Main inherits Window {
     in property <string> repo-name;
@@ -20,6 +21,8 @@ export component Main inherits Window {
     in property <string> busy;
     in property <bool> can-cancel;
     in property <string> view-title;
+    /// The editor has a text that the app cannot save.
+    in property <bool> not-saved;
     /// Shown in place of the editor.
     in property <string> notice;
     in property <[string]> recent;
@@ -71,6 +74,9 @@ export component Main inherits Window {
     in-out property <length> left-width: 340px;
     in-out property <length> log-height: 220px;
     in-out property <bool> log-open: true;
+    /// 0: the log. 1: the console.
+    in-out property <int> bottom-tab;
+    in property <[ConsoleRow]> console-rows <=> console-panel.rows;
     /// The lists of changed files show folders, and not a flat list.
     in-out property <bool> folder-tree: true;
     out property <length> area-x: area.absolute-position.x;
@@ -110,6 +116,7 @@ export component Main inherits Window {
     callback ref-menu <=> log-panel.ref-menu;
     callback commit-menu <=> log-panel.commit-menu;
     callback log-near-end <=> log-panel.near-end;
+    callback clear-console();
     /// The parameter tells if the search starts at once, and not after a pause.
     callback filter-changed(bool);
     callback date-menu(length, length);
@@ -121,6 +128,7 @@ export component Main inherits Window {
     callback branch-menu(length, length);
     callback fetch();
     callback pull();
+    callback pull-menu(length, length);
     callback push();
     callback next-change();
     callback previous-change();
@@ -151,6 +159,8 @@ export component Main inherits Window {
         root.filter-days = 0;
     }
     public function reveal-commit(row: int) { log-panel.reveal(row); }
+    public function console-is-at-end() -> bool { return console-panel.is-at-end(); }
+    public function console-go-to-end() { console-panel.go-to-end(); }
 
     in property <string> window-title;
     title: root.window-title;
@@ -205,6 +215,7 @@ export component Main inherits Window {
                         description: "Pull";
                         enabled: root.busy == "";
                         clicked => { root.pull(); }
+                        context => { root.pull-menu(self.absolute-position.x, self.absolute-position.y + self.height); }
                     }
                     if root.has-repo: Push {
                         text: "Push" + (root.ahead > 0 ? " ↑" + root.ahead : "");
@@ -271,6 +282,10 @@ export component Main inherits Window {
                                 padding-left: 10px;
                                 padding-right: 6px;
                                 Label { text: root.view-title; horizontal-stretch: 1; min-width: 0px; }
+                                if root.not-saved: HorizontalLayout {
+                                    padding-right: 8px;
+                                    Label { text: "Not saved"; color: Theme.error; accessible-role: text; accessible-label: self.text; }
+                                }
                                 if root.can-annotate: HorizontalLayout {
                                     padding-top: 3px;
                                     padding-bottom: 3px;
@@ -356,8 +371,10 @@ export component Main inherits Window {
                         height: 30px;
                         padding: 2px;
                         spacing: 4px;
-                        Push { text: root.log-open ? "Hide Log" : "Show Log"; clicked => { root.log-open = !root.log-open; } }
-                        if root.log-open && root.history-title != "": HorizontalLayout {
+                        Push { text: root.log-open ? "Hide" : "Show"; clicked => { root.log-open = !root.log-open; } }
+                        Push { text: "Log"; selected: root.log-open && root.bottom-tab == 0; clicked => { root.bottom-tab = 0; root.log-open = true; } }
+                        Push { text: "Console"; selected: root.log-open && root.bottom-tab == 1; clicked => { root.bottom-tab = 1; root.log-open = true; } }
+                        if root.log-open && root.bottom-tab == 0 && root.history-title != "": HorizontalLayout {
                             horizontal-stretch: 1;
                             padding-left: 8px;
                             spacing: 4px;
@@ -365,7 +382,7 @@ export component Main inherits Window {
                             Push { text: "×"; description: "Close History"; clicked => { root.close-history(); } }
                             Rectangle { horizontal-stretch: 1; }
                         }
-                        if root.log-open && root.history-title == "": LogFilter {
+                        if root.log-open && root.bottom-tab == 0 && root.history-title == "": LogFilter {
                             horizontal-stretch: 1;
                             text <=> root.filter-text;
                             author <=> root.filter-author;
@@ -375,14 +392,16 @@ export component Main inherits Window {
                             date-menu(x, y) => { root.date-menu(x, y); }
                             clear => { root.clear-filter(); }
                         }
-                        if !root.log-open: Rectangle { horizontal-stretch: 1; }
+                        if !root.log-open || root.bottom-tab == 1: Rectangle { horizontal-stretch: 1; }
+                        if root.log-open && root.bottom-tab == 1: Push { text: "Clear"; clicked => { root.clear-console(); } }
                     }
                     Rectangle {
                         visible: root.log-open;
                         vertical-stretch: 1;
                         min-height: 0px;
                         clip: true;
-                        log-panel := LogPanel { width: 100%; height: 100%; }
+                        log-panel := LogPanel { visible: root.bottom-tab == 0; width: 100%; height: 100%; }
+                        console-panel := ConsolePanel { visible: root.bottom-tab == 1; width: 100%; height: 100%; }
                     }
                 }
             }

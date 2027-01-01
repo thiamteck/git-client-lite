@@ -345,7 +345,7 @@ const SECOND_BLOCK: &str = "0\n1\n2\n3\n4\n5\n6\n7\n8\nend\n9";
 fn second_block(repo: &TestRepo, path: &str) -> HashMap<String, Choice> {
     let entry = status::load(&repo.git).unwrap().entries.into_iter().find(|entry| entry.path == path).unwrap();
     let mut choice = Choice::new(&worktree_blocks(&repo.git, &entry).unwrap(), false);
-    choice.flip(1);
+    choice.flip(1, None);
     HashMap::from([(path.to_string(), choice)])
 }
 

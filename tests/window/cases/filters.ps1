@@ -14,6 +14,6 @@ try {
   Press 'Clear Filters'; Check 'clear' { Has 'Change line five' }; "clear button gone: $(-not (Find 'Clear Filters'))"; Press 'All'
   $hash = git -C $R rev-parse feature; Type-Field 'Search text or hash' $hash.Substring(0, 8); Check 'hash' { (Has 'Work on the feature') -and -not (Has 'Fix login [web]') }
   Send-Key $h 0x74; Start-Sleep 1; "after F5: only the hash $((Has 'Work on the feature') -and -not (Has 'Fix login [web]'))"
-  Press 'Clear Filters'; Click-On 'Change line five'; Start-Sleep 1; Type-Field 'Filter by author' 'bob'; Check 'selection stays' { -not (Has 'Rename to third') -and (((Texts2) -join ' ') -match 'src|second.txt') }; Shot 'g-selected'
-  Press 'Hide Log'; Check 'a closed log has no filters' { -not (Find 'Filter by author') }; Press 'Show Log'; "again: [$(Get-Value 'Filter by author')]"
+  Press 'Clear Filters'; Check 'all rows again' { Has 'Change line five' }; Click-On 'Change line five'; Start-Sleep 1; Type-Field 'Filter by author' 'bob'; Check 'selection stays' { -not (Has 'Rename to third') -and (((Texts2) -join ' ') -match 'src|second.txt') }; Shot 'g-selected'
+  Press 'Hide'; Check 'a closed log has no filters' { -not (Find 'Filter by author') }; Press 'Show'; "again: [$(Get-Value 'Filter by author')]"
 } catch { $script:bad++; "FAIL $_ $($_.ScriptStackTrace)" } finally { Finish }

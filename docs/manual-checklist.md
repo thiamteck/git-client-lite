@@ -65,6 +65,11 @@ Use a merge with these conflicts: a normal text, a file with CRLF line ends and 
 - Open the diff of a changed, a renamed, and a deleted file.
 - Use "Show File at This Commit".
 
+## Console
+
+- Commit, pull, and push, and open the "Console" tab. It shows the commands and their output, with the newest action at the bottom.
+- Fetch from a remote with a password in its URL. The console does not show the password.
+
 ## Find things
 
 - Type in each filter, also `[`, `*`, and `--all`. The list changes after a short pause. Enter searches immediately.
@@ -131,12 +136,28 @@ Use a merge with these conflicts: a normal text, a file with CRLF line ends and 
 - Clear one of three blocks, and commit. The commit has only the other two, and the file on the disk does not change.
 - Look at the dash of the file, its folder, and its group. A click on the dash checks all blocks. A second click clears them.
 - Change the file in another editor while one block is not checked. The choice stays, and a new block is not checked.
+- Edit a checked block in the app while another block is not checked. The edited block stays checked.
 - Delete the first line of a file. Its checkbox is above the first line, and it works.
 - Commit one block while a hook stops the commit. The staged files and the file on the disk stay as they are.
 - Revert one block, and then the last one. The file disappears from the list.
 - Revert a block in a file with Windows and Unix line ends. The other lines do not change, or the app refuses.
 - Change the file while the question about the revert is open. The app refuses.
-- Press F7, and then Space. The checkbox of that block changes.
+- Press F7, and then Ctrl+Space. The checkbox of that block changes. On the left side, Space does the same.
+- Select two lines in the middle of a block, right-click them, and select "Split Chunks and Include Selected Lines into Commit". Only these lines are checked, and the commit has only them.
+- Do the same on the left side with deleted lines. Their checkboxes are on the left side.
+- Select "Join Lines" in a split block. The block has one checkbox again.
+- Right-click at the edge of the screen, and press the menu key. The complete menu is visible both times.
+
+## Edit in the diff
+
+- Type on the right side, and wait. The file on the disk changes, and the blocks and the list follow.
+- Type without a pause in a file with 10,000 lines. The editor does not stop.
+- Type Chinese text with an input method. The save does not stop the input.
+- Type, and click "Commit" immediately. The commit has the edit.
+- Type, and change the same file in another program before the save. The app asks, and no text is lost.
+- Edit a file with Windows line ends. Git shows only the changed lines.
+- Make the file read-only, and type. The title shows "Not saved", and the app asks before it opens another file.
+- Close the window directly after an edit. The file has the edit.
 - Start a merge or a rebase. The diff has no checkboxes and no arrows.
 - Move the window to a monitor with another scale. The checkboxes have the size of the text.
 

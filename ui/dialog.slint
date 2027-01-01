@@ -21,7 +21,7 @@ export component DialogWindow inherits Window {
     default-font-family: Theme.font;
     default-font-size: 13px;
     out property <length> start-width: 520px;
-    out property <length> start-height: root.input ? (root.option != "" ? 210px : 180px) : min(max(body.preferred-height + 76px, 130px), 480px);
+    out property <length> start-height: root.input ? (root.option != "" ? 210px : 180px) : min(max(body.preferred-height + 76px + (root.option != "" ? 30px : 0px), 130px), 480px);
     preferred-width: root.start-width;
     preferred-height: root.start-height;
     min-width: 360px;
@@ -46,7 +46,7 @@ export component DialogWindow inherits Window {
                 text <=> root.value;
                 placeholder-text: root.option != "" ? "Message (optional)" : "";
             }
-            if root.option != "": CheckBox { text: root.option; checked <=> root.option-on; }
+            if root.input && root.option != "": CheckBox { text: root.option; checked <=> root.option-on; }
             ScrollView {
                 vertical-stretch: 1;
                 content-width: self.visible-width;
@@ -60,6 +60,7 @@ export component DialogWindow inherits Window {
                     wrap: word-wrap;
                 }
             }
+            if !root.input && root.option != "": CheckBox { text: root.option; checked <=> root.option-on; }
             HorizontalLayout {
                 alignment: end;
                 spacing: 8px;

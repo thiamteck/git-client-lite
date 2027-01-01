@@ -57,7 +57,7 @@ fn patches<'a>(
         let Some(choice) = parts.get(&entry.path) else { continue };
         let blocks = worktree_blocks(git, entry)?;
         match choice.select(&blocks) {
-            Some(chosen) => patches.push((entry, part::patch(&entry.path, &blocks, &chosen, false))),
+            Some(chosen) => patches.push((entry, part::patch(&entry.path, &chosen, false))),
             None => changed.push(entry.path.as_str()),
         }
     }

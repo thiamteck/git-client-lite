@@ -24,6 +24,10 @@ fn blocks(repo: &TestRepo, path: &str) -> Vec<Block> {
     worktree_blocks(&repo.git, &entry(repo, path)).unwrap()
 }
 
+fn pick(blocks: &[Block], chosen: &[usize]) -> Vec<Block> {
+    chosen.iter().map(|i| blocks[*i].clone()).collect()
+}
+
 fn words(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -42,7 +46,7 @@ fn a_block_lands_at_its_own_line() {
     for (chosen, expected) in cases {
         repo.sh(&["reset", "-q"]);
         let args = ["apply", "--cached", "--unidiff-zero", "-"];
-        repo.git.run_input(&args, patch("f", &blocks, chosen, false)).unwrap();
+        repo.git.run_input(&args, patch("f", &pick(&blocks, chosen), false)).unwrap();
         assert_eq!(words(&repo.sh(&["show", ":f"])), expected, "{chosen:?}");
     }
 }
@@ -56,7 +60,7 @@ fn a_reversed_block_fits_the_file_on_disk() {
     for (i, expected) in cases.into_iter().enumerate() {
         repo.write("f", NEW);
         let args = ["apply", "--reverse", "--unidiff-zero", "-"];
-        repo.git.run_input(&args, patch("f", &blocks, &[i], true)).unwrap();
+        repo.git.run_input(&args, patch("f", &pick(&blocks, &[i]), true)).unwrap();
         assert_eq!(words(&repo.read("f")), expected, "{i}");
     }
 }
@@ -66,7 +70,7 @@ fn a_patch_takes_special_names() {
     for path in ["two words", "中文 [1].txt", "dir/b c"] {
         let repo = changed(path, "a\nb\n", "a\nx\n");
         let args = ["apply", "--cached", "--unidiff-zero", "-"];
-        repo.git.run_input(&args, patch(path, &blocks(&repo, path), &[0], false)).unwrap();
+        repo.git.run_input(&args, patch(path, &blocks(&repo, path), false)).unwrap();
         assert_eq!(repo.sh(&["show", &format!(":{path}")]), "a\nx");
     }
 }
@@ -102,14 +106,19 @@ fn texts(texts: &[&str]) -> Vec<Block> {
     texts.iter().map(|text| Block { hunk, lines: format!("+{text}\n").into_bytes() }).collect()
 }
 
+fn checks(choice: &Choice, blocks: &[Block]) -> Vec<bool> {
+    choice.units(blocks).iter().map(|unit| unit.checked).collect()
+}
+
 /// Tests what a choice becomes after a change of the file.
 fn assert_choice(before: &[(&str, bool)], now: &[&str], carried: &[bool], selected: Option<&[usize]>) {
     let mut choice = Choice::new(&texts(&before.iter().map(|block| block.0).collect::<Vec<_>>()), false);
     for (i, _) in before.iter().enumerate().filter(|(_, block)| block.1) {
-        choice.flip(i);
+        choice.flip(i, None);
     }
-    assert_eq!(choice.carry(&texts(now)).checks(), carried);
-    assert_eq!(choice.select(&texts(now)).as_deref(), selected);
+    let now = texts(now);
+    assert_eq!(checks(&choice, &now), carried);
+    assert_eq!(choice.select(&now), selected.map(|chosen| pick(&now, chosen)));
 }
 
 #[test]
@@ -142,11 +151,12 @@ fn another_equal_block_makes_the_choice_unclear() {
 
 #[test]
 fn a_choice_knows_if_it_is_mixed() {
-    let mut choice = Choice::new(&texts(&["a", "b"]), true);
+    let blocks = texts(&["a", "b"]);
+    let mut choice = Choice::new(&blocks, true);
     assert_eq!(choice.state(), Some(true));
-    choice.flip(0);
-    assert_eq!((choice.state(), choice.checks()), (None, vec![false, true]));
-    choice.flip(1);
+    choice.flip(0, None);
+    assert_eq!((choice.state(), checks(&choice, &blocks)), (None, vec![false, true]));
+    choice.flip(1, None);
     assert_eq!(choice.state(), Some(false));
     assert_eq!(Choice::new(&[], true).state(), Some(false));
 }
@@ -262,7 +272,7 @@ fn a_last_line_without_a_line_end_is_not_the_line_above_it() {
     let repo = changed("f", "x\nb\nb\nb", "X\nb\nb\n");
     let staged = |chosen: &[usize]| {
         repo.sh(&["reset", "-q"]);
-        apply(&repo.git, &[], &["--cached"], patch("f", &blocks(&repo, "f"), chosen, false)).unwrap();
+        apply(&repo.git, &[], &["--cached"], patch("f", &pick(&blocks(&repo, "f"), chosen), false)).unwrap();
         repo.git.run(&["show", ":f"]).unwrap()
     };
     assert_eq!(staged(&[1]), b"x\nb\nb\n");
@@ -276,7 +286,7 @@ fn a_last_line_without_a_line_end_is_not_the_line_above_it() {
 #[test]
 fn a_block_can_be_the_complete_file() {
     let repo = changed("f", "a\nb\n", "");
-    apply(&repo.git, &[], &["--cached"], patch("f", &blocks(&repo, "f"), &[0], false)).unwrap();
+    apply(&repo.git, &[], &["--cached"], patch("f", &blocks(&repo, "f"), false)).unwrap();
     assert_eq!(repo.git.run(&["show", ":f"]).unwrap(), b"");
     repo.sh(&["reset", "-q"]);
     revert_block(&repo, "f", 0).unwrap();

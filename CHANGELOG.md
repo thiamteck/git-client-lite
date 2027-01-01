@@ -2,6 +2,24 @@
 
 This file lists the changes that you can see in each version of Git Client Lite. The newest version is first.
 
+## Not released yet
+
+You can edit a file in the diff, commit single lines, and see the Git commands that the app runs.
+
+### Commit and diff
+
+- Edit a changed file on the right side of the diff. The app saves the edit automatically.
+- Commit single lines of a block with "Split Chunks and Include Selected Lines into Commit" in the right-click menu of the diff.
+- Press Ctrl+Space to change the checkbox at the cursor. On the right side, Space now writes a space.
+
+### Pull and push
+
+- Let the app remember your choice between merge and rebase.
+
+### Console
+
+- See the Git commands of each action, and their output, in the "Console" tab beside the log.
+
 ## 0.5.0 (2027-01-01)
 
 You can change the history of a branch, compare two commits, and clone a repository in the app.

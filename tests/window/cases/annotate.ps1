@@ -11,7 +11,7 @@ try {
   Panes; "width before: $(Width)"; Press 'Annotate'; Check 'annotations' { (Width) -gt 50 }; Shot 'a-on'
   Margin-Click 4; Check 'click shows the commit' { (Texts2) -match 'Bob Ray <' -or (Has 'second.txt') }; Shot 'b-click'
   Margin-Click 8; Start-Sleep 1; Check 'a line that is not committed keeps the details' { Has 'second.txt' }
-  Press 'Hide Log'; Type-Field 'Commit message' 'x'; Margin-Click 0; Check 'opens the log at the first commit' { Has 'first [x].txt' }; Shot 'c-opened'
+  Press 'Hide'; Type-Field 'Commit message' 'x'; Margin-Click 0; Check 'opens the log at the first commit' { Has 'first [x].txt' }; Shot 'c-opened'
   Type-Field 'Filter by author' 'bob'; Check 'filter' { -not (Has 'Rename to third') }; Margin-Click 0; Check 'commit that is not in the list' { Has 'first [x].txt' }; Shot 'd-filtered'
   Press 'Clear Filters'
   Press 'Files'; Check 'files' { Has 'other.txt' }; Click-On 'other.txt'; Check 'stays on in the next file' { (Width) -gt 50 -and (M 2154) -eq 2 }; Shot 'e-other'

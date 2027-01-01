@@ -16,7 +16,7 @@ try {
   Right-Ref 'Better 4'; Pick 'Squash Commits...'; [void](Until { (Get-Popup 'Squash Commits') -ne $z }); $d = Get-Popup 'Squash Commits'; "squash: $((Get-Value 'Commit message' (Get-Root $d)) -replace '\s+', ' ')"; Shot 'squash' $d; Set-Value 'Commit message' 'Both' (Get-Root $d); Press 'Squash' (Get-Root $d)
   Check 'squashed' { (Log) -eq 'Change 6|Both|Change 3|Change 2|Change 1' }; Check 'row Both' { Has 'Both' }
   Mod-Click 'Change 6'; Mod-Click 'Change 3' 0x11; Right-Ref 'Change 3'; Pick 'Drop Commits...'; Dialog 'Drop Commits is not possible' $null 'Close'; "said: $said"
-  Mod-Click 'Both'; Right-Ref 'Both'; Pick 'Drop Commit...'; Dialog 'Drop this commit?' $null 'Drop'; "said: $said"; Check 'dropped' { (Log) -eq 'Change 6|Change 3|Change 2|Change 1' }; "f4: $(Test-Path "$R\f4.txt"), f1: $([IO.File]::ReadAllText("$R\f1.txt").Trim())"; Start-Sleep 1
+  Mod-Click 'Both'; Right-Ref 'Both'; Pick 'Drop Commit...'; Dialog 'Drop this commit?' $null 'Drop'; "said: $said"; Check 'dropped' { (Log) -eq 'Change 6|Change 3|Change 2|Change 1' }; "f4: $(Test-Path "$R\f4.txt"), f1: $([IO.File]::ReadAllText("$R\f1.txt").Trim())"; Check 'idle' { (Find 'Pull').Current.IsEnabled }
   Right-Ref 'Change 2'; Pick 'Reset Current Branch to Here...'; [void](Until { (Get-Popup 'Reset Current Branch') -ne $z }); $d = Get-Popup 'Reset Current Branch'; "reset: $((Texts2 (Get-Root $d)) -join ' / ')"; Shot 'reset' $d; Send-Key $d 0x28; Shot 'reset2' $d; Press 'Reset' (Get-Root $d)
   Check 'reset' { (Log) -eq 'Change 2|Change 1' }; "status: $(G status --porcelain), f3: $(Test-Path "$R\f3.txt")"
   Start-Sleep 1; Right-Ref 'other'; "ref menu: $(Items)"; Pick 'Compare with Current'; Check 'files of the comparison' { Has 'f3.txt' }; Shot 'branches'

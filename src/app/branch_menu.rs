@@ -44,6 +44,8 @@ impl App {
         ui.on_pull(self.handler(|app| spawn(app.clone().pull())));
         ui.on_push(self.handler(|app| spawn(app.clone().push())));
         let app = self.clone();
+        ui.on_pull_menu(move |x, y| app.pull_menu(x, y));
+        let app = self.clone();
         ui.on_branch_menu(move |x, y| {
             let branches = app.log.borrow().branches.clone();
             let (items, positions): (Vec<_>, Vec<_>) = menu_items(&[NEW, MERGE, REBASE], &branches).into_iter().unzip();

@@ -1,10 +1,11 @@
 //! A part of a changed file: the blocks that the user selects for a commit, or takes back.
 
-use crate::diff::{Block, worktree_blocks};
+use crate::diff::{Block, Hunk, worktree_blocks};
 use crate::git::{Git, GitError};
 use crate::status::{Entry, Kind};
 use std::collections::HashMap;
 use std::fs;
+use std::ops::RangeInclusive;
 
 /// Tells if the user can select single blocks. UTF-16 text has NUL bytes, and Git counts its lines in a different way.
 pub fn has_parts(kind: &Kind, blocks: &[Block]) -> bool {
@@ -17,22 +18,24 @@ pub fn apply(git: &Git, config: &[&str], options: &[&str], patch: Vec<u8>) -> Re
     git.run_input(&[config, &["apply"], options, &fixed].concat(), patch).map(drop)
 }
 
-/// Builds a patch of the chosen blocks, for the committed file. A patch for `--reverse` fits the file on disk.
+/// Builds a patch of blocks or rows, for the committed file. A patch for `--reverse` fits the file on disk.
 ///
 /// Git trusts the line numbers. The numbers of the diff are wrong if a block is left out.
-pub fn patch(path: &str, blocks: &[Block], chosen: &[usize], reverse: bool) -> Vec<u8> {
+pub fn patch(path: &str, chosen: &[Block], reverse: bool) -> Vec<u8> {
     // The tab ends a name with spaces. Windows does not allow the characters that Git must quote.
     let mut patch = format!("--- a/{path}\t\n+++ b/{path}\t\n").into_bytes();
     let mut shift = 0;
     // For an empty range, Git gives the line before it. `git apply` starts to search at the new number, so that one
     // must be the exact position. If not, a last line without a line end can fit the equal line above it.
     let first = |start: usize, lines: usize| start as isize + (lines == 0) as isize;
-    for block in chosen.iter().map(|i| &blocks[*i]) {
+    for (i, block) in chosen.iter().enumerate() {
         let mut hunk = block.hunk;
         if reverse {
             hunk.old_start = (first(hunk.new_start, hunk.new_lines) - shift) as usize;
         } else {
             hunk.new_start = (first(hunk.old_start, hunk.old_lines) + shift) as usize;
+            // Git inserts each block with the old line 0 at the start of the file, also above the blocks before it.
+            hunk.old_start = hunk.old_start.max((i > 0) as usize);
         }
         shift += hunk.new_lines as isize - hunk.old_lines as isize;
         let numbers = (hunk.old_start, hunk.old_lines, hunk.new_start, hunk.new_lines);
@@ -55,8 +58,9 @@ pub fn revert(git: &Git, entry: &Entry, block: &Block) -> Result<(), GitError> {
     let old = fs::read(&file).map_err(io_error)?;
     // Git does not refuse a block at the wrong line, so compare the block with the file on disk first.
     let blocks = worktree_blocks(git, entry)?;
-    let position = blocks.iter().position(|other| other == block);
-    let position = position.ok_or_else(changed)?;
+    if !blocks.contains(block) {
+        return Err(changed());
+    }
 
     let mut config = vec!["-c", "core.safecrlf=false"];
     if !old.windows(2).any(|pair| pair == b"\r\n") {
@@ -66,7 +70,7 @@ pub fn revert(git: &Git, entry: &Entry, block: &Block) -> Result<(), GitError> {
         // Git removed the Windows line ends for the diff. With `core.autocrlf=input`, it does not write them back.
         config.extend(["-c", "core.autocrlf=true"]);
     }
-    let patch = patch(&entry.path, &blocks, &[position], true);
+    let patch = patch(&entry.path, std::slice::from_ref(block), true);
     if fs::read(&file).map_err(io_error)? != old {
         return Err(changed());
     }
@@ -96,50 +100,171 @@ pub fn revert(git: &Git, entry: &Entry, block: &Block) -> Result<(), GitError> {
     Ok(())
 }
 
-/// The blocks of a file with their checks, in the order of the file.
-///
-/// A block has no line number here, because an edit moves the blocks below it.
+/// Splits a block into its rows. A row is what the diff shows at one height: an old line, a new line, or both.
+/// Returns nothing if a line has no line end, because Git then joins it with the next line.
+pub fn rows(block: &Block) -> Option<Vec<Block>> {
+    let lines: Vec<&[u8]> = block.lines.split_inclusive(|byte| *byte == b'\n').collect();
+    if lines.iter().any(|line| line[0] == b'\\') {
+        return None;
+    }
+    let hunk = block.hunk;
+    let (old, new) = lines.split_at(hunk.old_lines);
+    // For an empty range, Git gives the line before it.
+    let range = |start: usize, count: usize, i: usize| match i < count {
+        true => (start + i, 1),
+        false => (start + count.saturating_sub(1), 0),
+    };
+    let row = |i: usize| {
+        let (old_start, old_lines) = range(hunk.old_start, hunk.old_lines, i);
+        let (new_start, new_lines) = range(hunk.new_start, hunk.new_lines, i);
+        let lines = [old.get(i), new.get(i)].into_iter().flatten().copied().collect::<Vec<_>>().concat();
+        Block { hunk: Hunk { old_start, old_lines, new_start, new_lines }, lines }
+    };
+    Some((0..row_count(block)).map(row).collect())
+}
+
+fn row_count(block: &Block) -> usize {
+    block.hunk.old_lines.max(block.hunk.new_lines)
+}
+
+/// The side of a diff.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Half {
+    Old,
+    New,
+}
+
+/// Returns the block and the row of each of these lines. Lines start at 1.
+pub fn rows_at(blocks: &[Block], half: Half, lines: RangeInclusive<usize>) -> Vec<(usize, usize)> {
+    let rows = blocks.iter().enumerate().flat_map(|(i, block)| {
+        let (start, count) = match half {
+            Half::Old => (block.hunk.old_start, block.hunk.old_lines),
+            Half::New => (block.hunk.new_start, block.hunk.new_lines),
+        };
+        (0..count).map(move |row| (start + row, (i, row)))
+    });
+    rows.filter(|(line, _)| lines.contains(line)).map(|(_, place)| place).collect()
+}
+
+/// A block, or a row of a split block, with its own checkbox.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Choice(Vec<(Vec<u8>, bool)>);
+pub struct Unit {
+    pub block: usize,
+    pub row: Option<usize>,
+    pub hunk: Hunk,
+    pub checked: bool,
+}
+
+/// The blocks of a file with their checks, in the order of the file. A split block has one check for each row.
+///
+/// The text tells which block it is, because an edit moves the blocks below it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Choice(Vec<(Block, Vec<bool>)>);
 
 impl Choice {
     pub fn new(blocks: &[Block], checked: bool) -> Choice {
-        Choice(blocks.iter().map(|block| (block.lines.clone(), checked)).collect())
+        Choice(blocks.iter().map(|block| (block.clone(), vec![checked])).collect())
     }
 
-    pub fn flip(&mut self, i: usize) {
-        self.0[i].1 ^= true;
+    pub fn flip(&mut self, block: usize, row: Option<usize>) {
+        self.0[block].1[row.unwrap_or(0)] ^= true;
     }
 
-    pub fn checks(&self) -> Vec<bool> {
-        self.0.iter().map(|block| block.1).collect()
+    /// Checks or unchecks everything. Split blocks stay split.
+    pub fn set_all(&mut self, checked: bool) {
+        self.0.iter_mut().for_each(|block| block.1.fill(checked));
+    }
+
+    /// Splits the blocks of these rows, and checks the rows. Returns false, and changes nothing, if one of the blocks
+    /// cannot split.
+    pub fn include(&mut self, blocks: &[Block], rows: &[(usize, usize)]) -> bool {
+        let mut chosen: Vec<&Block> = rows.iter().map(|(i, _)| &blocks[*i]).collect();
+        chosen.dedup_by_key(|block| std::ptr::from_ref(*block));
+        if chosen.iter().any(|block| row_count(block) > 1 && self::rows(block).is_none()) {
+            return false;
+        }
+        for (i, row) in rows {
+            let checks = &mut self.0[*i].1;
+            if checks.len() != row_count(&blocks[*i]) {
+                *checks = vec![false; row_count(&blocks[*i])];
+            }
+            checks[*row] = true;
+        }
+        true
+    }
+
+    /// Makes one block of its rows again. It is checked if all rows were checked.
+    pub fn join(&mut self, block: usize) {
+        let checks = &mut self.0[block].1;
+        *checks = vec![checks.iter().all(|checked| *checked)];
+    }
+
+    pub fn is_split(&self) -> bool {
+        self.0.iter().any(|block| block.1.len() > 1)
     }
 
     /// Tells if all blocks or no blocks are checked. A mix gives nothing.
     pub fn state(&self) -> Option<bool> {
-        let checked = self.0.iter().filter(|block| block.1).count();
-        if checked == 0 { Some(false) } else { (checked == self.0.len()).then_some(true) }
+        let mut checks = self.0.iter().flat_map(|block| &block.1);
+        let first = checks.next().copied().unwrap_or(false);
+        checks.all(|checked| *checked == first).then_some(first)
     }
 
     /// Returns the choice after a change of the file. New blocks, and blocks with an unclear choice, are not checked.
-    pub fn carry(&self, blocks: &[Block]) -> Choice {
-        let (old, new) = (positions(self.0.iter().map(|block| &block.0)), positions(blocks.iter().map(|b| &b.lines)));
+    ///
+    /// If the user edited the file in the app, a block stays checked when it only takes the place of checked blocks.
+    pub fn carry(&self, blocks: &[Block], edited: bool) -> Choice {
+        let (old, new) =
+            (positions(self.0.iter().map(|block| &block.0.lines)), positions(blocks.iter().map(|b| &b.lines)));
         let mut choice = Choice::new(blocks, false);
+        for (block, checks) in choice.0.iter_mut().filter(|_| edited) {
+            let (start, end) = committed_range(block);
+            let first = self.0.partition_point(|(old, _)| committed_range(old).1 < start);
+            let mut before = self.0[first..].iter().take_while(|(old, _)| committed_range(old).0 <= end).peekable();
+            checks[0] = before.peek().is_some() && before.all(|(_, checks)| checks.iter().all(|checked| *checked));
+        }
         for (text, now) in &new {
             // Only with the same number of equal blocks does their order tell which one the user checked.
             if let Some(before) = old.get(text).filter(|before| before.len() == now.len()) {
-                now.iter().zip(before).for_each(|(now, before)| choice.0[*now].1 = self.0[*before].1);
+                now.iter().zip(before).for_each(|(now, before)| choice.0[*now].1 = self.0[*before].1.clone());
             }
         }
         choice
     }
 
-    /// Returns the positions of the checked blocks for a commit, or nothing if one of them is gone or unclear.
-    pub fn select(&self, blocks: &[Block]) -> Option<Vec<usize>> {
-        let checks = self.carry(blocks).checks();
-        let selected: Vec<usize> = (0..blocks.len()).filter(|i| checks[*i]).collect();
-        (selected.len() == self.0.iter().filter(|block| block.1).count()).then_some(selected)
+    /// Returns all blocks, with the rows in place of each split block.
+    pub fn units(&self, blocks: &[Block]) -> Vec<Unit> {
+        self.split(blocks).into_iter().map(|(unit, _)| unit).collect()
     }
+
+    fn split(&self, blocks: &[Block]) -> Vec<(Unit, Block)> {
+        let mut units = vec![];
+        for (i, (block, (_, checks))) in blocks.iter().zip(self.carry(blocks, false).0).enumerate() {
+            let rows = rows(block).filter(|_| checks.len() > 1);
+            let split = rows.is_some();
+            for (row, part) in rows.unwrap_or_else(|| vec![block.clone()]).into_iter().enumerate() {
+                let unit = Unit { block: i, row: split.then_some(row), hunk: part.hunk, checked: checks[row] };
+                units.push((unit, part));
+            }
+        }
+        units
+    }
+
+    /// Returns the checked blocks and rows for a commit, or nothing if one of them is gone or unclear.
+    pub fn select(&self, blocks: &[Block]) -> Option<Vec<Block>> {
+        let selected: Vec<Block> =
+            self.split(blocks).into_iter().filter(|(unit, _)| unit.checked).map(|(_, block)| block).collect();
+        let checked = self.0.iter().flat_map(|block| &block.1).filter(|checked| **checked).count();
+        (selected.len() == checked).then_some(selected)
+    }
+}
+
+/// Returns the number of committed lines above a block, and at its end. An edit does not change them.
+fn committed_range(block: &Block) -> (usize, usize) {
+    let hunk = block.hunk;
+    // For an empty range, Git gives the line before it.
+    let start = hunk.old_start - (hunk.old_lines > 0) as usize;
+    (start, start + hunk.old_lines)
 }
 
 /// Returns where each text is.

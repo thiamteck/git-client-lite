@@ -1,6 +1,6 @@
 //! The dialogs that clone and create repositories, and that manage remotes.
 
-use super::{App, CloneWindow, RemoteAction, RemoteRow, RemoteWindow, RemotesWindow, Reply, Slot};
+use super::{App, CloneWindow, RemoteAction, RemoteRow, RemoteWindow, RemotesWindow, Slot};
 use super::{background, display, model, spawn};
 use crate::git::{CANCELED, Cancel, Git};
 use crate::remotes::{self, Remote, hide_password};
@@ -62,13 +62,7 @@ impl App {
                     });
                 }
             });
-            let reply = Reply::new();
-            window.on_done({
-                let reply = reply.clone();
-                move |accepted| reply.send(accepted)
-            });
-            let size = (window.get_start_width(), window.get_start_height());
-            if !self.modal(&window, size, false, |window| window.invoke_start(), reply).await {
+            if !self.modal(&window, false, |window, reply| window.on_done(move |accepted| reply.send(accepted))).await {
                 return;
             }
             (url, folder, name) = (window.get_url().into(), window.get_folder().into(), window.get_name().into());
@@ -143,13 +137,8 @@ impl App {
             let window = RemotesWindow::new().unwrap();
             window.set_rows(model(list.iter().map(row).collect()));
             window.set_current(current.min(list.len() as i32 - 1));
-            let reply = Reply::new();
-            window.on_done({
-                let reply = reply.clone();
-                move |action| reply.send(action)
-            });
-            let size = (window.get_start_width(), window.get_start_height());
-            let action = self.modal(&window, size, false, |window| window.invoke_start(), reply).await;
+            let action =
+                self.modal(&window, false, |window, reply| window.on_done(move |action| reply.send(action))).await;
             // Another repository can finish its start while the list is open.
             if self.root() != root {
                 return;
@@ -178,13 +167,8 @@ impl App {
             window.set_heading(heading.into());
             window.set_name(name.into());
             window.set_url(url.into());
-            let reply = Reply::new();
-            window.on_done({
-                let reply = reply.clone();
-                move |accepted| reply.send(accepted)
-            });
-            let size = (window.get_start_width(), window.get_start_height());
-            let accepted = self.modal(&window, size, false, |window| window.invoke_start(), reply).await;
+            let accepted =
+                self.modal(&window, false, |window, reply| window.on_done(move |accepted| reply.send(accepted))).await;
             if !accepted || self.root() != root {
                 return;
             }

@@ -53,17 +53,22 @@ These features only read the repository.
 - [x] Clone and create a repository
 - [x] Manage remotes
 
+## 0.6.0: Edit in the diff, and commit lines
+
+- [x] Edit the file in the diff
+- [x] Commit single lines
+- [x] Remember merge or rebase for a pull
+- [x] Show the Git commands that the app runs
+
 ## Not in a release yet
 
 ### Commit
 
-- [ ] Commit single lines
 - [ ] Set the author and the sign-off line
 - [ ] Changelists
 
 ### Diff
 
-- [ ] Edit the file in the diff
 - [ ] One-column view
 - [ ] Create and apply a patch file
 
@@ -75,7 +80,6 @@ These features only read the repository.
 
 - [ ] Favorite branches
 - [ ] Change the list of branches that do not allow a force push
-- [ ] Remember merge or rebase for a pull
 
 ### Repositories
 
@@ -84,7 +88,6 @@ These features only read the repository.
 
 ### Other
 
-- [ ] Show the Git commands that the app runs
 - [ ] Light theme
 
 ### Commit messages from a coding agent

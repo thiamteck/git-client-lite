@@ -25,7 +25,7 @@ public static class U {
   [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32")] static extern bool EnumWindows(CB c, IntPtr l);
   [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
-  [DllImport("user32")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32")] public static extern bool IsWindowEnabled(IntPtr h);
   public static int[] ToClient(IntPtr h, int x, int y) { POINT p; p.X = x; p.Y = y; ScreenToClient(h, ref p); return new[] { p.X, p.Y }; }
   public static List<string> Windows(int pid) { var l = new List<string>(); EnumWindows((h, _) => { uint p; GetWindowThreadProcessId(h, out p); if (p == pid && IsWindowVisible(h)) { var s = new StringBuilder(300); GetWindowText(h, s, 300); l.Add(h.ToInt64() + "|" + s); } return true; }, IntPtr.Zero); return l; }
@@ -117,7 +117,8 @@ function Mod-Click($name, $mod = 0) { $e = Row $name; if (-not $e) { Fail "no ro
 function Send-Text($handle, $text) { foreach ($c in $text.ToCharArray()) { [void][S]::PostMessage($handle, 0x102, [IntPtr][int]$c, [IntPtr]1) }; Start-Sleep -Milliseconds 300 }
 function Send-Key($handle, $vk) { [T]::Key($handle, $vk); Start-Sleep -Milliseconds 300 }
 function Type-Field($field, $text) { Click-On $field; [T]::Type($h, $text.ToLower()) }
-function Pick($entry) { $m = Wait-Popup 'Menu'; if ($m -ne $z) { Press $entry (Get-Root $m) } }
+# Windows refuses Invoke for an entry that is off, so click it with the mouse.
+function Pick($entry) { $m = Wait-Popup 'Menu'; if ($m -eq $z) { return }; $e = Find $entry (Get-Root $m); if ($e -and -not $e.Current.IsEnabled) { Send-Click $e 20 -handle $m } else { Press $entry (Get-Root $m) } }
 # Keeps the text of the dialog in $said.
 function Dialog($title, $text, $button) { $d = Wait-Popup $title; if ($d -eq $z) { return }; if ($text) { [T]::Type($d, $text); Start-Sleep -Milliseconds 300 }; $script:said = (Texts2 (Get-Root $d)) + (Texts $d) -join ' '; Press $button (Get-Root $d) }
 
