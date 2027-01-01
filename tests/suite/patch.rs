@@ -39,7 +39,8 @@ fn files(repo: &TestRepo) -> Files {
 }
 
 fn state(repo: &TestRepo) -> (Vec<u8>, String, String) {
-    (fs::read(repo.git.git_path("index")).unwrap(), repo.sh(&["status", "--porcelain"]), repo.sh(&["reflog"]))
+    let status = repo.sh(&["--no-optional-locks", "status", "--porcelain"]);
+    (fs::read(repo.git.git_path("index")).unwrap(), status, repo.sh(&["reflog"]))
 }
 
 fn lines(change: &str) -> String {
@@ -57,6 +58,7 @@ fn a_patch_makes_the_same_files() {
     repo.write("中文/文件.txt", "一\n");
     repo.commit_all("base");
     let clone = TestRepo::clone_of(repo.git.root());
+    let commit_time = fs::metadata(repo.git.root().join("中文/文件.txt")).unwrap().modified().unwrap();
 
     repo.write("windows.txt", "one\r\nTWO\r\n");
     repo.write("no end.txt", "one\nTWO");
@@ -68,6 +70,11 @@ fn a_patch_makes_the_same_files() {
     repo.write("fresh.txt", "fresh\n");
     for (name, value) in SETTINGS {
         repo.sh(&["config", name, value]);
+    }
+    // With an edit in the second of the commit and the same size, `git status` writes to the index. This happens by chance
+    // on a fast computer.
+    for file in [repo.git.root().join("中文/文件.txt"), repo.git.git_path("index")] {
+        fs::File::options().write(true).open(file).unwrap().set_modified(commit_time).unwrap();
     }
     let before = state(&repo);
     let patch = of_changes(&repo.git, &status::load(&repo.git).unwrap().entries, &HashMap::new()).unwrap();
