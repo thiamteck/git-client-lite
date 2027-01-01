@@ -75,8 +75,8 @@ These features only read the repository.
 
 ## 0.9.0: Worktrees, and a diff in one column
 
-- [ ] Create, open, and delete a worktree
-- [ ] One-column view of a diff, with editing
+- [x] Create, open, and delete a worktree
+- [x] One-column view of a diff, with editing
 
 ## Not in a release yet
 

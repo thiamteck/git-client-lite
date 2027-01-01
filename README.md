@@ -17,9 +17,10 @@ Private memory belongs to the app alone. The working set also counts Windows fil
 
 The [user guide](docs/guide.md) explains each feature, with more pictures.
 
-- Commit: check files, blocks, or single lines, and commit them. You can also edit the file in the diff.
+- Commit: check files, blocks, or single lines, and commit them. You can also edit the file in the diff, in two columns or in one.
 - Push and pull: see the commits before a push, and select merge or rebase for a pull. A safe force push is possible.
 - Branches and tags: create, compare, and delete them. Favorite branches come first.
+- Worktrees: work on two branches at the same time, each in its own folder and window.
 - Stash: put your open changes away, and bring them back later.
 - Log: filter by text, author, path, and date. See the history of a file or of some lines, and who changed each line.
 - Merge and rebase: solve conflicts in three panes, with yours, the result, and theirs.

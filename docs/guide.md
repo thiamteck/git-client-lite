@@ -8,6 +8,7 @@ The features that you use most often come first. For the installation, see the [
 - [Push and pull](#push-and-pull)
 - [Branches, commits, and stash](#branches-commits-and-stash)
 - [Find things](#find-things)
+- [Worktrees](#worktrees)
 - [Merge a branch](#merge-a-branch)
 - [Rebase a branch](#rebase-a-branch)
 - [Changelists](#changelists)
@@ -61,6 +62,15 @@ If another program changed the file in the meantime, the app asks which text to 
 
 To hide changes of spaces and empty lines, click "Ignore Spaces" above the diff. While it is on, you cannot select blocks. A commit still has all changes that you checked before.
 
+### One column
+
+To see a diff in one column, click "One Column" above it. The old lines are gray, and the new ones are below them. You can edit, select blocks, and revert blocks as in two columns. The gray lines are not a part of the text, so you cannot select or copy them. The app remembers your choice.
+
+![A diff in one column](images/one-column.png)
+
+- If you can edit the file and its first line changed, the old lines are below the new ones there.
+- If a block is split into lines, the app shows this file in two columns. A note above the diff tells you so.
+
 ## Push and pull
 
 ![The push window with two commits and the files of one of them](images/push.png)
@@ -97,6 +107,26 @@ If one of these actions has conflicts, solve them in the Commit tab, as after a 
 - To see who changed each line, right-click the file and select "Annotate". Click an annotation to see its commit.
 
 ![Order.java with annotations, and its history in the log](images/annotate.png)
+
+## Worktrees
+
+A worktree is a second folder of the same repository, with its own branch. You can work on two branches at the same time, and you do not need a second clone.
+
+1. In the list beside the log, right-click a branch, and select "New Worktree...".
+2. To start a new branch there, type its name. If the branch is free, you can leave the field empty, and the worktree uses the branch itself.
+3. Select the parent folder, and click "Create and Open". The worktree opens in a new window.
+
+If the repository has submodules, their folders are empty in a new worktree. To fill them, run `git submodule update --init` there.
+
+Git allows a branch in only one worktree. If you switch to a branch that another worktree uses, the app offers to open that worktree.
+
+To see all worktrees, click the name of the repository, and select "Worktrees...". There you can also delete one. The branch and its commits stay.
+
+- If a worktree has changes that are not in a commit, the app does not delete it. The same is true for commits that no branch has, for a merge or a rebase that is not complete, and for submodules.
+- If the worktree has files that Git ignores, the app shows their names first. You cannot get them back.
+- If a folder is missing, the app removes only its entry. Perhaps the folder is on a drive that is not connected, so look at the path first.
+
+All worktrees share the favorite branches, the protected branches, and the choice for the sign-off line. Each one has its own changelists.
 
 ## Merge a branch
 

@@ -1,6 +1,6 @@
 # Privacy policy of Git Client Lite
 
-Last change: 2027-01-01. This policy applies to all versions of the app.
+Last change: 2027-01-02. This policy applies to all versions of the app.
 
 Git Client Lite does not collect personal data. The author of the app gets no data from it. The app has no account, no advertisements, no usage statistics, no crash reports, and no update check.
 
@@ -26,7 +26,9 @@ From version 0.7.0, the app can store a second file, `git-client-lite.txt`, in t
 - your choice for the sign-off line
 - from version 0.8.0, the names of the protected branches, if you change them
 
-Git does not commit this file, and it stays on your computer. You can delete it at any time.
+From version 0.9.0, the worktrees of a repository share one file for the branches and the sign-off line. It is in the `.git` folder of the main folder. Each worktree has its own file for its changelists.
+
+Git does not commit these files, and they stay on your computer. You can delete them at any time.
 
 If you commit, Git stores your message, your name, and your email address in your repository. Git takes the name and the email address from your Git configuration. The app has no second copy of your messages. The list of earlier messages comes from the repository.
 

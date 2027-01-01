@@ -2,6 +2,21 @@
 
 This file lists the changes that you can see in each version of Git Client Lite. The newest version is first.
 
+## Not released yet
+
+You can work on two branches at the same time with worktrees, and see a diff in one column.
+
+### Worktrees
+
+- Create a worktree from a branch in the list beside the log. It opens in a new window.
+- See, open, and delete worktrees with "Worktrees..." in the repository menu. The app does not delete your changes, and it names the ignored files first.
+- If you switch to a branch that another worktree uses, the app offers to open that worktree.
+- All worktrees of a repository share the favorite branches, the protected branches, and the sign-off line.
+
+### Commit and diff
+
+- See and edit a diff in one column with "One Column" above the diff.
+
 ## 0.8.0 (2027-01-01)
 
 You can see the history of some lines, create and apply patch files, protect your own branches, and use a light theme.

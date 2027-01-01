@@ -160,6 +160,7 @@ Use a merge with these conflicts: a normal text, a file with CRLF line ends and 
 - Close the window directly after an edit. The file has the edit.
 - Start a merge or a rebase. The diff has no checkboxes and no arrows.
 - Move the window to a monitor with another scale. The checkboxes have the size of the text.
+- Do the same with "One Column". The old lines have the size of the text, and the symbols are beside their blocks.
 
 ## Conflicts of other operations
 
@@ -195,6 +196,7 @@ Use a merge with these conflicts: a normal text, a file with CRLF line ends and 
 - Clone a large repository, and cancel. The new folder is gone.
 - Create a repository in a folder with files, and in a folder inside another repository.
 - Add a remote, change its name, and remove it.
+- Create a worktree on a removable drive, and disconnect the drive. The list of worktrees says "missing". Connect the drive again without a delete: the worktree works.
 
 ## Settings
 
