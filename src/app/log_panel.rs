@@ -269,11 +269,8 @@ pub struct LogPanel {
     /// The source and the refs that the rows belong to.
     loaded: Option<(Source, String)>,
     loading: bool,
-    /// The commit that the user selected, and its details.
-    details: Option<(String, Details)>,
-    /// The visible rows of the changed files, and the closed folders.
-    files: Vec<Row>,
-    closed: HashSet<String>,
+    /// The commit that the user selected.
+    files: CommitFiles,
     settle: Timer,
     /// Runs after a pause in the typing.
     typing: Timer,
@@ -291,9 +288,7 @@ impl Default for LogPanel {
             changes: vec![],
             loaded: None,
             loading: false,
-            details: None,
-            files: vec![],
-            closed: HashSet::new(),
+            files: CommitFiles::default(),
             settle: Timer::default(),
             typing: Timer::default(),
         }
@@ -309,30 +304,55 @@ pub fn status_color(status: char) -> i32 {
     }
 }
 
-/// Builds the visible rows of the changed files of a commit, for the code and for the window.
-pub fn file_rows(changes: &[Change], tree: bool, closed: &HashSet<String>) -> (Vec<Row>, Vec<FileRow>) {
-    let kinds: HashMap<&str, i32> =
-        changes.iter().map(|change| (change.path.as_str(), status_color(change.status))).collect();
-    let paths: Vec<&str> = changes.iter().map(|change| change.path.as_str()).collect();
-    let rows = files::change_rows(&paths, tree, &|folder| closed.contains(folder));
-    let shown = rows.iter().map(|row| FileRow {
-        depth: row.depth as i32,
-        name: row.name.as_str().into(),
-        detail: if tree { "".into() } else { folder_of(&row.path).into() },
-        folder: row.folder,
-        open: row.open,
-        kind: kinds.get(row.path.as_str()).copied().unwrap_or(0),
-    });
-    let shown = shown.collect();
-    (rows, shown)
+/// The changed files of a selected commit, in the log and in the push window.
+#[derive(Default)]
+pub struct CommitFiles {
+    pub commit: Option<(String, Details)>,
+    /// The visible rows, and the closed folders.
+    rows: Vec<Row>,
+    closed: HashSet<String>,
 }
 
-impl LogPanel {
-    /// Returns the commit and the changed file of a row. A folder has none.
-    fn change(&self, row: usize) -> Option<(&String, &Details, &Change)> {
-        let row = self.files.get(row).filter(|row| !row.folder)?;
-        let (hash, details) = self.details.as_ref()?;
-        Some((hash, details, details.changes.iter().find(|change| change.path == row.path)?))
+impl CommitFiles {
+    pub fn new(commit: Option<(String, Details)>) -> CommitFiles {
+        CommitFiles { commit, ..CommitFiles::default() }
+    }
+
+    /// Builds the visible rows again, and returns them for the window.
+    pub fn show(&mut self, tree: bool) -> Vec<FileRow> {
+        let changes = self.commit.as_ref().map_or(&[][..], |(_, details)| &details.changes);
+        let kinds: HashMap<&str, i32> =
+            changes.iter().map(|change| (change.path.as_str(), status_color(change.status))).collect();
+        let paths: Vec<&str> = changes.iter().map(|change| change.path.as_str()).collect();
+        self.rows = files::change_rows(&paths, tree, &|folder| self.closed.contains(folder));
+        let shown = self.rows.iter().map(|row| FileRow {
+            depth: row.depth as i32,
+            name: row.name.as_str().into(),
+            detail: if tree { "".into() } else { folder_of(&row.path).into() },
+            folder: row.folder,
+            open: row.open,
+            kind: kinds.get(row.path.as_str()).copied().unwrap_or(0),
+        });
+        shown.collect()
+    }
+
+    /// Opens or closes a folder. Returns false if the row is no folder.
+    pub fn fold(&mut self, row: usize, open: bool) -> bool {
+        let Some(row) = self.rows.get(row).filter(|row| row.folder) else { return false };
+        if open {
+            self.closed.remove(&row.path);
+        } else {
+            self.closed.insert(row.path.clone());
+        }
+        true
+    }
+
+    /// Returns the view of a changed file. A folder has none.
+    pub fn view(&self, row: usize) -> Option<View> {
+        let row = self.rows.get(row).filter(|row| !row.folder)?;
+        let (hash, details) = self.commit.as_ref()?;
+        let change = details.changes.iter().find(|change| change.path == row.path)?;
+        Some(View::Commit { hash: hash.clone(), parent: details.parent.clone(), change: change.clone() })
     }
 }
 
@@ -419,14 +439,15 @@ impl App {
         ui.on_log_near_end(self.handler(|app| spawn(app.clone().load_more())));
         let app = self.clone();
         ui.on_select_commit_file(move |row| {
-            if let Some(view) = app.commit_view(row as usize) {
+            let view = app.log.borrow().files.view(row as usize);
+            if let Some(view) = view {
                 app.open_view(view, false);
             }
         });
         let app = self.clone();
         ui.on_commit_file_menu(move |row, x, y| {
             // Another commit can load while the menu is open, so the menu keeps its file.
-            let Some(view) = app.commit_view(row as usize) else { return };
+            let Some(view) = app.log.borrow().files.view(row as usize) else { return };
             let View::Commit { hash, change, .. } = view.clone() else { return };
             let on = change.status != 'D';
             let commands = [("Show File at This Commit", on), (HISTORY, true), (ANNOTATE, on)];
@@ -439,16 +460,10 @@ impl App {
         });
         let app = self.clone();
         ui.on_fold_commit_file(move |row, open| {
-            {
-                let mut log = app.log.borrow_mut();
-                let Some(row) = log.files.get(row as usize).filter(|row| row.folder).cloned() else { return };
-                if open {
-                    log.closed.remove(&row.path)
-                } else {
-                    log.closed.insert(row.path)
-                };
+            let changed = app.log.borrow_mut().files.fold(row as usize, open);
+            if changed {
+                app.update_commit_files();
             }
-            app.update_commit_files();
         });
     }
 
@@ -609,7 +624,7 @@ impl App {
         let row = ui.get_current_commit() as usize;
         let selected = rows.hash(row);
         let is_gone = selected.is_some() && !(same_source && rows.is_below(row, &commits));
-        let shown = self.log.borrow().details.clone().filter(|(_, details)| !details.is_comparison());
+        let shown = self.log.borrow().files.commit.clone().filter(|(_, details)| !details.is_comparison());
         let shown = shown.map(|(hash, _)| hash);
         let current = selected.or(shown).and_then(|hash| commits.iter().position(|commit| commit.hash == hash));
         ui.set_current_commit(current.map_or(-1, |row| row as i32));
@@ -664,34 +679,18 @@ impl App {
             false => format!("{}\n\n{hash}\n{}\n{}", details.message, details.author, details.date),
         });
         self.ui.set_commit_message(message.unwrap_or_default().into());
-        {
-            let mut log = self.log.borrow_mut();
-            log.details = details;
-            log.closed.clear();
-            log.files.clear();
-        }
+        self.log.borrow_mut().files = CommitFiles::new(details);
         self.update_commit_files();
     }
 
     pub fn update_commit_files(&self) {
-        let mut log = self.log.borrow_mut();
-        let changes = log.details.as_ref().map_or(&[][..], |(_, details)| &details.changes);
-        let (rows, shown) = file_rows(changes, self.ui.get_folder_tree(), &log.closed);
+        let files = &mut self.log.borrow_mut().files;
         // Keep the selection on the same file.
-        let current = log.files.get(self.ui.get_current_commit_file() as usize);
-        let current = current.and_then(|old| rows.iter().position(|row| row.path == old.path));
+        let current = files.rows.get(self.ui.get_current_commit_file() as usize).map(|row| row.path.clone());
+        let shown = files.show(self.ui.get_folder_tree());
+        let current = current.and_then(|path| files.rows.iter().position(|row| row.path == path));
         self.ui.set_current_commit_file(current.map_or(-1, |row| row as i32));
         set_rows(&self.ui.get_commit_files(), shown);
-        log.files = rows;
-    }
-
-    /// Returns the view of a changed file in the selected commit.
-    fn commit_view(&self, row: usize) -> Option<View> {
-        self.log.borrow().change(row).map(|(hash, details, change)| View::Commit {
-            hash: hash.clone(),
-            parent: details.parent.clone(),
-            change: change.clone(),
-        })
     }
 }
 
@@ -768,6 +767,30 @@ mod tests {
         assert!(rows.is_below(0, &list(20_000..20_000 + PAGE)));
         // An incomplete page has all commits.
         assert!(!rows.is_below(PAGE + 4, &list(10..20)));
+    }
+
+    #[test]
+    fn folds_and_finds_the_files_of_a_commit() {
+        let change = |path: &str| Change { status: 'M', old_path: path.into(), path: path.into() };
+        let details = Details {
+            message: String::new(),
+            author: "Ann".into(),
+            date: String::new(),
+            parent: None,
+            changes: vec![change("src/a.rs"), change("b.rs")],
+        };
+        let mut files = CommitFiles { commit: Some(("c1".into(), details)), ..CommitFiles::default() };
+        let names = |files: &mut CommitFiles| {
+            files.show(true).iter().map(|row| row.name.to_string()).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(names(&mut files), "src a.rs b.rs");
+        assert!(files.fold(0, false) && !files.fold(1, false) && !files.fold(9, false));
+        assert_eq!(names(&mut files), "src b.rs");
+        assert!(files.view(0).is_none());
+        let Some(View::Commit { hash, change, .. }) = files.view(1) else { panic!("no view") };
+        assert_eq!((hash.as_str(), change.path.as_str()), ("c1", "b.rs"));
+        assert!(files.fold(0, true));
+        assert_eq!(names(&mut files), "src a.rs b.rs");
     }
 
     #[test]

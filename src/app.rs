@@ -44,6 +44,28 @@ thread_local! {
     static OWNER: Cell<Option<isize>> = const { Cell::new(None) };
 }
 
+/// A window that `modal` can show.
+trait Modal: ComponentHandle {
+    fn start_size(&self) -> (f32, f32);
+    /// Gives the keyboard to the first field.
+    fn start(&self);
+}
+
+macro_rules! modal {
+    ($($window:ident),*) => {$(
+        impl Modal for $window {
+            fn start_size(&self) -> (f32, f32) {
+                (self.get_start_width(), self.get_start_height())
+            }
+
+            fn start(&self) {
+                self.invoke_start();
+            }
+        }
+    )*};
+}
+modal!(AboutWindow, CloneWindow, DialogWindow, MessageWindow, PushWindow, RemoteWindow, RemotesWindow, ResetWindow);
+
 /// A value that arrives later, also from another thread.
 struct Reply<T>(Arc<Mutex<(Option<T>, Option<Waker>)>>);
 
@@ -749,38 +771,27 @@ impl App {
     }
 
     async fn confirm(&self, window: &DialogWindow) -> bool {
-        let reply = Reply::new();
-        window.on_done({
-            let reply = reply.clone();
-            move |accepted| reply.send(accepted)
-        });
-        let size = (window.get_start_width(), window.get_start_height());
-        self.modal(window, size, false, |window| window.invoke_start(), reply).await
+        self.modal(window, false, |window, reply| window.on_done(move |accepted| reply.send(accepted))).await
     }
 
     async fn about(self: Rc<Self>) {
         let window = AboutWindow::new().unwrap();
         window.set_version(env!("CARGO_PKG_VERSION").into());
         window.set_license(include_str!("../scintilla-sys/scintilla/License.txt").into());
-        let reply = Reply::new();
-        window.on_done({
-            let reply = reply.clone();
-            move || reply.send(true)
-        });
-        let size = (window.get_start_width(), window.get_start_height());
-        self.modal(&window, size, false, |window| window.invoke_start(), reply).await;
+        self.modal(&window, false, |window, reply| window.on_done(move || reply.send(true))).await;
     }
 
     /// Shows a window over the main window, and blocks the main window until the reply. A `low` window leaves the view
-    /// area visible. If the user closes the window, the reply is the default value.
-    async fn modal<W: ComponentHandle, T: Default + 'static>(
+    /// area visible. `connect` gives the reply to the buttons. If the user closes the window, the reply is the default
+    /// value.
+    async fn modal<W: Modal, T: Default + 'static>(
         &self,
         window: &W,
-        (width, height): (f32, f32),
         low: bool,
-        start: impl Fn(&W),
-        reply: Reply<T>,
+        connect: impl FnOnce(&W, Reply<T>),
     ) -> T {
+        let reply = Reply::new();
+        connect(window, reply.clone());
         window.window().on_close_requested({
             let reply = reply.clone();
             move || {
@@ -790,6 +801,7 @@ impl App {
         });
         let main = self.ui.window();
         let scale = main.scale_factor();
+        let (width, height) = window.start_size();
         let (position, outer) = (main.position(), main.size());
         let space = outer.height as i32 - (height * scale) as i32;
         window.window().set_position(PhysicalPosition::new(
@@ -797,7 +809,7 @@ impl App {
             position.y + if low { space } else { space / 2 },
         ));
         window.show().unwrap();
-        start(window);
+        window.start();
         let owner = OWNER.get();
         if let Some(owner) = owner {
             win::enable(owner, false);
