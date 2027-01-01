@@ -117,7 +117,8 @@ function Mod-Click($name, $mod = 0) { $e = Row $name; if (-not $e) { Fail "no ro
 function Send-Text($handle, $text) { foreach ($c in $text.ToCharArray()) { [void][S]::PostMessage($handle, 0x102, [IntPtr][int]$c, [IntPtr]1) }; Start-Sleep -Milliseconds 300 }
 function Send-Key($handle, $vk) { [T]::Key($handle, $vk); Start-Sleep -Milliseconds 300 }
 function Type-Field($field, $text) { Click-On $field; [T]::Type($h, $text.ToLower()) }
-function Pick($entry) { $m = Wait-Popup 'Menu'; if ($m -ne $z) { Press $entry (Get-Root $m) } }
+# Windows refuses Invoke for an entry that is off, so click it with the mouse.
+function Pick($entry) { $m = Wait-Popup 'Menu'; if ($m -eq $z) { return }; $e = Find $entry (Get-Root $m); if ($e -and -not $e.Current.IsEnabled) { Send-Click $e 20 -handle $m } else { Press $entry (Get-Root $m) } }
 # Keeps the text of the dialog in $said.
 function Dialog($title, $text, $button) { $d = Wait-Popup $title; if ($d -eq $z) { return }; if ($text) { [T]::Type($d, $text); Start-Sleep -Milliseconds 300 }; $script:said = (Texts2 (Get-Root $d)) + (Texts $d) -join ' '; Press $button (Get-Root $d) }
 
