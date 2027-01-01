@@ -149,6 +149,21 @@ fn stops_if_something_changed_or_is_open() {
 }
 
 #[test]
+fn only_a_hard_reset_discards_a_staged_version() {
+    let repo = repo();
+    repo.write("a", "staged\n");
+    repo.sh(&["add", "a"]);
+    repo.write("a", "on disk\n");
+    for mode in [Mode::Mixed, Mode::Keep] {
+        let error = reset(&repo, "HEAD~1", mode).unwrap_err();
+        assert!(error.contains("partly staged") && error.ends_with(":\na"), "{error}");
+        assert_eq!([repo.sh(&["show", ":a"]), repo.read("a")], ["staged", "on disk\n"]);
+    }
+    reset(&repo, "HEAD~1", Mode::Hard).unwrap();
+    assert_eq!(repo.read("a"), "2\n");
+}
+
+#[test]
 fn a_new_name_with_other_letters_is_the_same_file() {
     for mode in [Mode::Mixed, Mode::Keep, Mode::Hard] {
         let repo = TestRepo::new();

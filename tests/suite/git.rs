@@ -106,19 +106,19 @@ fn texts_are_utf_8_with_other_settings_of_the_user() {
     for key in ["i18n.commitEncoding", "i18n.logOutputEncoding"] {
         repo.sh(&["config", key, "GBK"]);
     }
-    repo.sh(&["config", "user.name", "Jörg"]);
+    repo.sh(&["config", "user.name", "王芳"]);
     repo.write("a", "one\n");
     let entries = status::load(&repo.git).unwrap().entries;
-    commit::commit(&repo.git, &entries, &HashMap::new(), "Größe", false).unwrap();
+    commit::commit(&repo.git, &entries, &HashMap::new(), "修复订单", false).unwrap();
     assert!(!repo.sh(&["cat-file", "commit", "HEAD"]).contains("\nencoding "));
-    assert_eq!(commit::last_message(&repo.git), "Größe");
+    assert_eq!(commit::last_message(&repo.git), "修复订单");
     let commits = log::load(&repo.git, &Scope::All, &Filter::default(), 0).unwrap();
-    assert_eq!((commits[0].author.as_str(), commits[0].subject.as_str()), ("Jörg", "Größe"));
-    assert_eq!(log::details(&repo.git, &commits[0].hash).unwrap().message, "Größe");
-    assert_eq!(blame::load(&repo.git, None, "a").unwrap()[0].author, "Jörg");
+    assert_eq!((commits[0].author.as_str(), commits[0].subject.as_str()), ("王芳", "修复订单"));
+    assert_eq!(log::details(&repo.git, &commits[0].hash).unwrap().message, "修复订单");
+    assert_eq!(blame::load(&repo.git, None, "a").unwrap()[0].author, "王芳");
     repo.write("a", "two\n");
-    stash::push(&repo.git, "Maß", false).unwrap();
-    assert_eq!(stash::list(&repo.git).unwrap()[0].message, "Maß");
+    stash::push(&repo.git, "临时", false).unwrap();
+    assert_eq!(stash::list(&repo.git).unwrap()[0].message, "临时");
 }
 
 #[test]

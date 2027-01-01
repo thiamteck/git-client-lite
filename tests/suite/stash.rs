@@ -35,7 +35,7 @@ fn restores_new_files_also_with_conflicts() {
     assert_eq!(repo.read("dir/n [1].txt"), "new\n");
     assert_eq!(status_text(&repo), "UU a;?? \"dir/n [1].txt\";");
     assert_eq!(list(&repo.git).unwrap().len(), 1);
-    assert!(apply(&repo.git, &first(&repo)).is_err());
+    assert_eq!(apply(&repo.git, &first(&repo)).unwrap_err().output, "Finish the open operation first.");
 }
 
 #[test]

@@ -76,10 +76,12 @@ fn a_link_is_not_an_empty_folder() {
 #[test]
 fn a_failed_clone_leaves_no_folder() {
     let parent = tempfile::tempdir().unwrap();
-    let missing = "https://sam:secret@127.0.0.1:1/missing";
-    let error = clone(missing, parent.path(), "a", &Cancel::default()).unwrap_err();
-    assert!(!error.to_string().contains("secret"), "{error}");
-    assert!(is_empty(parent.path()));
+    // Git itself hides only the first password in its output.
+    for url in ["https://sam:secret@127.0.0.1:1/missing", "https://sam:x/secret@127.0.0.1:1/missing"] {
+        let error = clone(url, parent.path(), "a", &Cancel::default()).unwrap_err();
+        assert!(!error.to_string().contains("secret"), "{error}");
+        assert!(is_empty(parent.path()));
+    }
 }
 
 #[test]
