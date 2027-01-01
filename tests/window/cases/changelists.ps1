@@ -30,7 +30,8 @@ try {
   Send-Click (Row 'notes.txt') 200 -Right; Pick 'Move to Another Changelist...'; Pick 'Changes'; Check 'moved back' { (Tab) -eq 'Login fix (active)+ Login.java+ Changes- notes.txt- Unversioned Files- new.txt-' }
   Send-Click (Row 'Changes') 200 -Right; Pick 'Rename Changelist...'; Name-List 'Rename Changelist' 'Work' 'Rename'; Check 'renamed' { Has 'Work' }
   Send-Click (Row 'Work') 200 -Right; Pick 'Set Active Changelist'; Check 'Work is active' { (Tab) -eq 'Work (active)+ notes.txt+ Login fix- Login.java- Unversioned Files- new.txt-' }; Commit-It 'work'; Check 'only notes' { (Files-Of) -eq 'notes.txt' }
-  Toggle 'Include Login fix'; Commit-It 'last'; Check 'a commit removes the empty list' { (Tab) -eq 'Unversioned Files- new.txt-' }
+  # A new list replaces the rows, and a click on an old row is lost.
+  Check 'the list after the commit' { (Tab) -like 'Work (active)- Login fix-*' }; Toggle 'Include Login fix'; Commit-It 'last'; Check 'a commit removes the empty list' { (Tab) -eq 'Unversioned Files- new.txt-' }
   Put 'notes.txt' "five`n"; Put 'Login.java' "five`n"; Send-Key $h 0x74; Check 'both' { Has 'Login.java' }; Send-Click (Row 'notes.txt') 200 -Right; Pick 'Move to Another Changelist...'; Pick 'New Changelist...'; Name-List 'New Changelist' 'Tmp' 'Create'; Check 'Tmp' { Has 'Tmp' }
   # A damaged file hides no change.
   [IO.File]::WriteAllText($file, ([IO.File]::ReadAllText($file) -replace 'list=1 ', "list`0")); Send-Key $h 0x74; Check 'all changes are visible' { (Has 'Login.java') -and (Has 'notes.txt') -and -not (Has 'Tmp') }
