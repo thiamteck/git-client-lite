@@ -1,15 +1,19 @@
-//! Makes patches, for a file or for the clipboard.
+//! Makes and applies patches, with a file or the clipboard.
 
 use super::{App, background, display, spawn};
 use crate::git::{Git, GitError};
 use crate::patch;
 use crate::status::{Kind, Status};
+use crate::win;
 use slint::ComponentHandle;
 use std::fs;
 use std::rc::Rc;
 
 pub const CREATE: &str = "Create Patch...";
 pub const COPY: &str = "Copy as Patch to Clipboard";
+
+pub const APPLY: &str = "Apply Patch...";
+pub const APPLY_CLIPBOARD: &str = "Apply Patch from Clipboard";
 
 /// What a patch contains.
 pub enum Source {
@@ -31,6 +35,26 @@ impl App {
         let tab = self.commit.borrow();
         let checked = tab.checked();
         can_create(&tab.status) && !checked.is_empty() && checked.iter().all(|entry| entry.kind != Kind::Conflicted)
+    }
+
+    pub async fn apply_patch(self: Rc<Self>) {
+        let dialog = rfd::AsyncFileDialog::new().set_parent(&self.ui.window().window_handle());
+        let dialog = dialog.add_filter("Patch", &["patch", "diff"]).add_filter("All files", &["*"]);
+        let Some(file) = dialog.pick_file().await else { return };
+        let path = file.path().to_path_buf();
+        let job = move |git: &Git, _: &_| {
+            let bytes = fs::read(&path)
+                .map_err(|error| GitError { command: format!("Read {}", display(&path)), output: error.to_string() })?;
+            patch::apply(git, bytes)
+        };
+        self.write("Apply Patch", job).await;
+    }
+
+    pub async fn apply_clipboard(self: Rc<Self>) {
+        let Some(text) = win::clipboard_text() else {
+            return self.error("No patch", "The clipboard has no patch.").await;
+        };
+        self.write("Apply Patch", move |git, _| patch::apply(git, text.into_bytes())).await;
     }
 
     /// Makes a patch. `name` is the start of the suggested file name.

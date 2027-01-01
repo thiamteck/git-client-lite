@@ -11,6 +11,8 @@ use windows_sys::Win32::Graphics::Gdi::{
     ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
     ScreenToClient,
 };
+use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetKeyState, IsWindowEnabled, SetFocus};
@@ -160,6 +162,34 @@ pub fn watch_popup(hwnd: isize, deactivated: Rc<dyn Fn()>) {
             false
         }),
     );
+}
+
+/// Returns the text on the clipboard.
+pub fn clipboard_text() -> Option<String> {
+    const CF_UNICODETEXT: u32 = 13;
+    let mut tries = 0;
+    // Another program can use the clipboard for a moment.
+    // SAFETY: A null window is valid.
+    while unsafe { OpenClipboard(null_mut()) } == 0 {
+        tries += 1;
+        if tries == 10 {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // SAFETY: The clipboard is open. The handle and its memory are valid until it closes.
+    unsafe {
+        let handle = GetClipboardData(CF_UNICODETEXT);
+        let data = if handle.is_null() { null() } else { GlobalLock(handle).cast::<u16>() };
+        let text = (!data.is_null()).then(|| {
+            let text = std::slice::from_raw_parts(data, GlobalSize(handle) / 2);
+            let text = String::from_utf16_lossy(text.split(|unit| *unit == 0).next().unwrap_or_default());
+            GlobalUnlock(handle);
+            text
+        });
+        CloseClipboard();
+        text.filter(|text| !text.is_empty())
+    }
 }
 
 /// The time of the day, such as `09:05:00`.

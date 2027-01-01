@@ -405,6 +405,8 @@ impl App {
                 (REMOTES, idle),
                 (CREATE_CHECKED, idle && this.can_create_checked()),
                 (patches::COPY, idle && this.can_create_checked()),
+                (patches::APPLY, idle),
+                (patches::APPLY_CLIPBOARD, idle),
                 (SETTINGS, true),
             ];
             let mut items: Vec<_> =
@@ -428,6 +430,8 @@ impl App {
                     let name = if name.is_empty() { "changes" } else { name };
                     app.make_patch(patches::Source::Checked, name.into(), command);
                 }
+                Some((patches::APPLY, _)) => spawn(app.clone().apply_patch()),
+                Some((patches::APPLY_CLIPBOARD, _)) => spawn(app.clone().apply_clipboard()),
                 Some(_) => spawn(app.clone().settings()),
                 None if i == about => spawn(app.clone().about()),
                 None => app.open_recent(i - recent),
