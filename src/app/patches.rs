@@ -105,6 +105,9 @@ impl App {
             if let Some(editor) = &*self.editor.borrow() {
                 editor.copy_text(&text);
             }
+            if win::clipboard_text().as_ref() != Some(&text) {
+                return self.error("No patch on the clipboard", "Another program uses the clipboard. Try again.").await;
+            }
             return;
         }
         let dialog = rfd::AsyncFileDialog::new().set_parent(&self.ui.window().window_handle());

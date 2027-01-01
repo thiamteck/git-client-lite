@@ -21,7 +21,7 @@ try {
   Press 'Accept Theirs'; Dialog 'Discard your result?' $null 'Cancel'; Start-Sleep 1; Check 'the result stays' { (M 2006) -eq $size }
   Press 'Apply'; Check 'Order.java is solved' { (Status) -match 'M  src/shop/Order.java' }; Check 'with the typed text' { [IO.File]::ReadAllText($order).Contains('abc') }
   Check 'a diff without the merge steps' { -not [U]::IsWindowVisible($b[2]) -and (M 2174) -eq 0 }
-  Press 'messages.properties'; Start-Sleep 1; Press-Block 1; Press 'Apply'; Check 'CRLF and Chinese text do not change' { (Status) -notmatch 'messages' -and -not (G diff HEAD -- src/shop/messages.properties) }
+  Press 'messages.properties'; Check 'the file again' { (Lines) -eq '4 10 4' -and (Aligned) }; Press-Block 1; Press 'Apply'; Check 'CRLF and Chinese text do not change' { (Status) -notmatch 'messages' -and -not (G diff HEAD -- src/shop/messages.properties) }
   # A solved file leaves the list, and the rows below it move.
   Check 'messages left the list' { -not (Has 'messages.properties') }; Press 'notes.txt'; Start-Sleep 1; Press 'Accept Yours'; Check 'the deleted file stays deleted' { -not (Test-Path "$R\docs\notes.txt") -and (Status) -notmatch 'notes' }; Check 'idle' { (Find 'Pull').Current.IsEnabled }; Check 'notes left the list' { -not (Has 'notes.txt') }
   Press 'logo.png'; Check 'buttons of the picture' { Find 'Accept Theirs' }; 'edited' | Out-File "$R\docs\logo.png" -Encoding ascii; Press 'Accept Theirs'; Dialog 'Replace the file on disk?' $null 'Replace'

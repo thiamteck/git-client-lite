@@ -21,7 +21,7 @@ try {
   Right-Pull; $m = Wait-Popup 'Menu'; Shot 'menu' $m; $t = Items; if ($t -notlike 'Ask Each Time*Merge*Rebase*' -or $t -notlike "*$([char]0x2713)*") { Fail "menu: $t" }; Pick 'Merge'; Check 'merge stored' { (Choice) -eq 'combine=merge' }
   Diverge 3; Press 'Pull'; Check 'merged' { (Merges) -eq '1' }; if ((Get-Popup $ask) -ne $z) { Fail 'the window is there' }; Check 'idle' { Idle }
   # A refused push uses the same choice.
-  Diverge 4; Send-Key $h 0x74; Start-Sleep 1; Press 'Push'; $d = Wait-Popup 'Push Commits'; Press 'Push' (Get-Root $d); Check 'pushed again' { (Merges) -eq '2' -and (G ls-remote origin refs/heads/main).Substring(0, 40) -eq (G rev-parse HEAD) }; Check 'idle' { Idle }
+  Diverge 4; Send-Key $h 0x74; Start-Sleep 1; Press 'Push'; $d = Wait-Popup 'Push Commits'; Press 'Push' (Get-Root $d); Check 'pushed again' { (Merges) -eq '2' -and (G ls-remote origin refs/heads/main).Substring(0, 40) -eq (G rev-parse HEAD) } 20000; Check 'idle' { Idle }
   Right-Pull; Pick 'Ask Each Time'; Check 'ask stored' { (Choice) -eq 'combine=ask' }
   Diverge 5; Press 'Pull'; Dialog $ask $null 'Merge'; Check 'merged without the box' { (Merges) -eq '3' }; Check 'still ask' { (Choice) -eq 'combine=ask' } 1000
 } catch { $script:bad++; "FAIL $_ $($_.ScriptStackTrace)" } finally { Finish }

@@ -28,8 +28,9 @@ impl App {
             self.read_shared();
             self.state.borrow_mut().theme = chosen;
             self.save_state();
-            self.apply_theme();
         }
+        // Another window of the app can have changed the theme in the file.
+        self.apply_theme();
         let protected = window.get_protected();
         if protected != notes.protected() && self.root() == root {
             self.change_notes(|notes| notes.protected = Some(protected.trim().into())).await;
