@@ -223,14 +223,13 @@ impl App {
         let job = move |git: &Git, name: &str| {
             branches::rename(git, &branch, name)?;
             // The next refresh removes the star of a branch that is gone, so move it now.
-            let mut notes = notes::load(git);
-            match notes.stars.remove(&format!("refs/heads/{branch}")) {
-                Some(on) => {
-                    notes.stars.insert(format!("refs/heads/{name}"), on);
-                    notes::save(git, &notes)
-                }
-                None => Ok(()),
+            let mut notes = notes::load(git)?;
+            let star = notes.stars.remove(&format!("refs/heads/{branch}"));
+            if let Some(on) = star.or(branches::has_default_star(&branch).then_some(true)) {
+                notes.stars.insert(format!("refs/heads/{name}"), on);
+                notes::save(git, &notes)?;
             }
+            Ok(())
         };
         if let Some(new) = self.ask_name(("Rename Branch", &text, "Rename"), old.clone(), job).await {
             self.follow_rename(&old, &new);

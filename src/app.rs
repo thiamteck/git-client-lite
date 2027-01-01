@@ -630,8 +630,10 @@ impl App {
         let parts = self.commit.borrow().part_paths();
         let load = move |git: &Git| {
             let status = status::load(git)?;
-            let notes = notes::load(git);
-            let is_part = |path| parts.contains(path) || notes.lists.is_split(path);
+            // Without a read, the tab keeps its lists. A later write stops with the error.
+            let notes = notes::load(git).ok();
+            let is_split = |path| notes.as_ref().is_some_and(|notes| notes.lists.is_split(path));
+            let is_part = |path| parts.contains(path) || is_split(path);
             let entries = status.entries.iter().filter(|entry| is_part(&entry.path) && entry.kind.has_both_sides());
             // Another program can lock a file. The other files still need their new status.
             let blocks = entries.filter_map(|entry| file_blocks(git, entry).ok());
@@ -640,6 +642,11 @@ impl App {
         };
         match self.read(Slot::Status, load).await {
             Some(Ok((status, blocks, notes))) => {
+                let notes = notes.unwrap_or_else(|| notes::Notes {
+                    sign_off: self.ui.get_sign_off(),
+                    lists: self.commit.borrow().lists.clone(),
+                    ..Default::default()
+                });
                 self.ui.set_sign_off(notes.sign_off);
                 self.ui.set_branch_name(status.head.as_str().into());
                 self.ui.set_ahead(status.ahead as i32);

@@ -87,11 +87,17 @@ pub fn place(before: &Split, base: &str, now: &[Block]) -> Vec<Place> {
         }
     }
 
-    // Another text in the place of earlier blocks. Without the same committed file, the lines tell nothing.
-    for (i, now) in now.iter().enumerate().filter(|(i, _)| same_base && open[*i]) {
+    // Another text in the place of earlier blocks. After a commit, each block is a part of an earlier one, because the
+    // file on the disk is the same. If both files changed, the lines tell nothing.
+    let has = |old: &Spot, now: &Spot| old.new.0 <= now.new.0 && now.new.1 <= old.new.1;
+    let same_disk = !same_base && now.iter().all(|now| before.spots.iter().any(|old| has(old, now)));
+    for (i, now) in now.iter().enumerate().filter(|(i, _)| (same_base || same_disk) && open[*i]) {
         let old = before.spots.iter().enumerate().filter(|(i, _)| free[*i]).map(|(_, spot)| spot);
-        let lists: HashSet<usize> =
-            old.filter(|old| old.old.0 <= now.old.1 && old.old.1 >= now.old.0).map(|old| old.list).collect();
+        let touches = |old: &&Spot| match same_base {
+            true => old.old.0 <= now.old.1 && old.old.1 >= now.old.0,
+            false => has(old, now),
+        };
+        let lists: HashSet<usize> = old.filter(touches).map(|old| old.list).collect();
         places[i] = match lists.len() {
             0 => Place::New,
             1 => Place::List(lists.into_iter().next().unwrap_or(0)),
@@ -140,8 +146,9 @@ impl Lists {
         self.names[0] == name
     }
 
-    fn find(&self, name: &str) -> usize {
-        self.names.iter().position(|other| other == name).unwrap_or(0)
+    /// Another window can rename or delete a list at any time.
+    fn find(&self, name: &str) -> Option<usize> {
+        self.names.iter().position(|other| other == name)
     }
 
     /// Returns the reason why a list cannot have this name. A rename gives the old name too.
@@ -163,16 +170,14 @@ impl Lists {
     }
 
     pub fn rename(&mut self, old: &str, new: &str) {
-        let i = self.find(old);
-        self.names[i] = new.into();
+        if let Some(i) = self.find(old) {
+            self.names[i] = new.into();
+        }
     }
 
     /// Deletes a list. Its changes go to the default list.
     pub fn remove(&mut self, name: &str) {
-        let gone = self.find(name);
-        if gone == 0 {
-            return;
-        }
+        let Some(gone) = self.find(name).filter(|gone| *gone > 0) else { return };
         self.names.remove(gone);
         let spots = self.splits.values_mut().flat_map(|split| &mut split.spots).map(|spot| &mut spot.list);
         for list in self.files.values_mut().chain(spots).chain([&mut self.active]) {
@@ -184,14 +189,14 @@ impl Lists {
     /// New changes go into this list. An old active list without changes disappears.
     pub fn activate(&mut self, name: &str) {
         let old = self.active().to_string();
-        self.active = self.find(name);
+        self.active = self.find(name).unwrap_or(self.active);
         if self.active() != old && self.is_empty(&old) {
             self.remove(&old);
         }
     }
 
     pub fn is_empty(&self, name: &str) -> bool {
-        let list = self.find(name);
+        let Some(list) = self.find(name) else { return true };
         !self.files.values().any(|file| *file == list)
             && !self.splits.values().any(|split| split.spots.iter().any(|spot| spot.list == list))
     }
@@ -230,11 +235,6 @@ impl Lists {
         self.splits.contains_key(path)
     }
 
-    /// Returns the files with blocks in more than one list.
-    pub fn split_paths(&self) -> impl Iterator<Item = &String> {
-        self.splits.keys()
-    }
-
     /// Returns the lists of a file. A file that the app does not know yet is a new change.
     pub fn lists_of(&self, path: &str) -> Vec<&str> {
         let lists = match self.splits.get(path) {
@@ -270,9 +270,11 @@ impl Lists {
 
     /// Moves a file, or its blocks that are in the list `from`.
     pub fn move_file(&mut self, path: &str, from: &str, to: &str) {
-        let (from, to) = (self.find(from), self.find(to));
+        let (from, to) = (self.find(from), self.find(to).unwrap_or(0));
         match self.splits.get_mut(path) {
-            Some(split) => split.spots.iter_mut().filter(|spot| spot.list == from).for_each(|spot| spot.list = to),
+            Some(split) => {
+                split.spots.iter_mut().filter(|spot| Some(spot.list) == from).for_each(|spot| spot.list = to)
+            }
             None => drop(self.files.insert(path.into(), to)),
         }
         self.unify();
@@ -280,8 +282,8 @@ impl Lists {
 
     /// Moves some blocks of a file.
     pub fn move_blocks(&mut self, path: &str, base: &str, blocks: &[Block], chosen: &[usize], to: &str) {
-        let (lists, to) = (self.block_lists(path, blocks), self.find(to));
-        let list = |i: usize| if chosen.contains(&i) { to } else { self.find(lists[i]) };
+        let (lists, to) = (self.block_lists(path, blocks), self.find(to).unwrap_or(0));
+        let list = |i: usize| if chosen.contains(&i) { to } else { self.find(lists[i]).unwrap_or(0) };
         let spots = blocks.iter().enumerate().map(|(i, block)| Spot::new(block, list(i))).collect();
         self.files.remove(path);
         self.splits.insert(path.into(), Split { base: base.into(), spots });
@@ -333,7 +335,9 @@ impl Lists {
             let pair = value.split_once(' ').filter(|(_, text)| !text.is_empty());
             let numbered = pair.and_then(|(number, text)| Some((number.parse::<usize>().ok()?, text)));
             match (key, numbered) {
-                ("list", Some((0, name))) if lists.refuses(name, Some(DEFAULT)).is_none() => lists.rename_first(name),
+                ("list", Some((0, name))) if lists.refuses(name, Some(DEFAULT)).is_none() => {
+                    lists.names[0] = name.into()
+                }
                 ("list", Some((number, name))) if number > 0 && lists.refuses(name, None).is_none() => {
                     numbers.insert(number, lists.names.len());
                     lists.add(name);
@@ -353,6 +357,9 @@ impl Lists {
                     {
                         let (old, new) = ((a as usize, b as usize), (c as usize, d as usize));
                         split.spots.push(Spot { old, new, hash, list: list as usize });
+                    } else if let Some(path) = split.take() {
+                        lists.splits.remove(path);
+                        lists.files.insert(path.into(), 0);
                     }
                 }
                 _ => {}
@@ -364,10 +371,6 @@ impl Lists {
         lists.splits.values_mut().flat_map(|split| &mut split.spots).for_each(|spot| spot.list = list(&spot.list));
         lists.unify();
         lists
-    }
-
-    fn rename_first(&mut self, name: &str) {
-        self.names[0] = name.into();
     }
 }
 
@@ -487,6 +490,26 @@ mod tests {
         // One block becomes two.
         let now = [(10, 1, 10, 1, "p"), (11, 1, 11, 1, "q"), (30, 1, 30, 1, "r")];
         assert_eq!(find(&before, "b", &now), [Place::List(1), Place::List(1), Place::New]);
+    }
+
+    #[test]
+    fn the_rest_of_a_committed_block_stays_in_its_list() {
+        let before = [((5, 0, 6, 1, "a"), 1), ((12, 0, 14, 2, "b c"), 2)];
+        // A commit of one line does not move the lines on the disk.
+        assert_eq!(find(&before, "c", &[(5, 0, 6, 1, "a"), (13, 0, 15, 1, "c")]), [Place::List(1), Place::List(2)]);
+        assert_eq!(find(&before, "c", &[(6, 0, 14, 1, "b")]), [Place::List(2)]);
+        // A new block on the disk means that the lines tell nothing.
+        assert_eq!(find(&before, "c", &[(13, 0, 15, 1, "c"), (30, 0, 33, 1, "d")]), [Place::New; 2]);
+    }
+
+    #[test]
+    fn an_unknown_name_changes_nothing() {
+        let before = lists(&[("a", "Fix")]);
+        let mut after = before.clone();
+        after.rename("gone", "New");
+        after.activate("gone");
+        after.remove("gone");
+        assert!(after == before && after.is_empty("gone"));
     }
 
     #[test]

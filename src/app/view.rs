@@ -8,6 +8,7 @@ use crate::diff::{FileBlocks, FileDiff, commit_diff, file_at, worktree_diff, wor
 use crate::edit::{self, Base};
 use crate::git::{Git, GitError};
 use crate::log::Change;
+use crate::notes;
 use crate::part::has_parts;
 use crate::status::{Entry, Kind};
 use crate::text::Content;
@@ -171,6 +172,10 @@ impl App {
                 let chosen = kind.is_some_and(|kind| has_parts(&kind, &diff.blocks));
                 let file = FileBlocks { path: path.into(), base: diff.base, blocks: diff.blocks };
                 if chosen {
+                    // Another window can change the lists before this window has a refresh.
+                    if let Some(Ok(notes)) = self.git.borrow().as_ref().map(notes::load) {
+                        self.commit.borrow_mut().lists = notes.lists;
+                    }
                     let old = self.commit.borrow().lists.clone();
                     if self.commit.borrow_mut().carry(&file, edited) {
                         self.note_joined(old.active());

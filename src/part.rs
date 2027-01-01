@@ -257,8 +257,14 @@ impl Choice {
             checks[0] = before.peek().is_some() && before.all(|(_, checks)| checks.iter().all(|checked| *checked));
         }
         for (text, now) in &new {
-            // Only with the same number of equal blocks does their order tell which one the user checked.
-            if let Some(before) = old.get(text).filter(|before| before.len() == now.len()) {
+            // Of several equal blocks, each one must also be at one of its lines. An edit does not move the committed
+            // lines, and a commit does not move the lines on the disk.
+            let is_same = |(now, before): (&usize, &usize)| {
+                let (now, before) = (blocks[*now].hunk, self.0[*before].0.hunk);
+                now.old_range().0 == before.old_range().0 || now.new_range().0 == before.new_range().0
+            };
+            let same = |before: &&Vec<usize>| before.len() == 1 || now.iter().zip(*before).all(is_same);
+            if let Some(before) = old.get(text).filter(|before| before.len() == now.len()).filter(same) {
                 now.iter().zip(before).for_each(|(now, before)| choice.0[*now].1 = self.0[*before].1.clone());
             }
         }

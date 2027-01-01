@@ -61,11 +61,15 @@ pub fn list(git: &Git) -> Result<Vec<Branch>, GitError> {
     Ok(text.lines().filter_map(branch).collect())
 }
 
+pub fn has_default_star(name: &str) -> bool {
+    ["main", "master"].contains(&name)
+}
+
 /// Sets `favorite` from the choices of the user, and puts the favorites first in "Local" and in each remote.
 pub fn mark_favorites(branches: &mut [Branch], stars: &BTreeMap<String, bool>) {
     for branch in &mut *branches {
-        let main = ["main", "master"].contains(&branch.name.as_str());
-        branch.favorite = stars.get(&branch.full_ref()).copied().unwrap_or(main);
+        let default = has_default_star(&branch.name);
+        branch.favorite = stars.get(&branch.full_ref()).copied().unwrap_or(default);
     }
     for group in branches.chunk_by_mut(|a, b| a.remote == b.remote) {
         group.sort_by_key(|branch| !branch.favorite);

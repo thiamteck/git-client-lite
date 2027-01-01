@@ -4,6 +4,8 @@ use crate::git::{Git, GitError};
 use crate::lists::Lists;
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::{Error, ErrorKind};
+use std::path::Path;
 
 const FILE: &str = "git-client-lite.txt";
 
@@ -38,14 +40,21 @@ pub fn format(notes: &Notes) -> String {
     text + &notes.lists.format()
 }
 
-pub fn load(git: &Git) -> Notes {
-    fs::read_to_string(git.git_path(FILE)).map_or_else(|_| Notes::default(), |text| parse(&text))
+pub fn load(git: &Git) -> Result<Notes, GitError> {
+    let file = git.git_path(FILE);
+    match fs::read(&file) {
+        Ok(bytes) => Ok(parse(&String::from_utf8_lossy(&bytes))),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(Notes::default()),
+        Err(error) => Err(failed("read", &file, error)),
+    }
 }
 
 /// Writes a new file first, so that a crash leaves no half file.
 pub fn save(git: &Git, notes: &Notes) -> Result<(), GitError> {
     let (file, new) = (git.git_path(FILE), git.git_path("git-client-lite.txt.new"));
-    fs::write(&new, format(notes))
-        .and_then(|()| fs::rename(&new, &file))
-        .map_err(|error| GitError { command: format!("write {}", file.display()), output: error.to_string() })
+    fs::write(&new, format(notes)).and_then(|()| fs::rename(&new, &file)).map_err(|error| failed("write", &file, error))
+}
+
+fn failed(action: &str, file: &Path, error: Error) -> GitError {
+    GitError { command: format!("{action} {}", file.display()), output: error.to_string() }
 }

@@ -132,6 +132,21 @@ fn a_block_stays_in_its_list() {
 }
 
 #[test]
+fn a_commit_of_all_blocks_leaves_out_a_later_one() {
+    let repo = TestRepo::new();
+    let text = |new: &str| format!("one\n2\n3\n4\n5\n{new}");
+    repo.write("f0", &text("").replace("one", "1"));
+    repo.commit_all("base");
+    repo.write("f0", &text(""));
+    let FileBlocks { path, blocks, .. } = blocks(&repo, 0);
+    let parts = HashMap::from([(path, Choice::new(&blocks, true))]);
+    let entries = status::load(&repo.git).unwrap().entries;
+    repo.write("f0", &text("later\n"));
+    commit(&repo.git, &entries, &parts, "first", &Options::default()).unwrap();
+    assert_eq!(repo.sh(&["show", "HEAD:f0"]) + "\n", text(""));
+}
+
+#[test]
 fn commits_the_blocks_of_one_list() {
     let repo = TestRepo::new();
     let text = |new: &[usize]| {
@@ -154,6 +169,11 @@ fn commits_the_blocks_of_one_list() {
     repo.write("f0", &text(&[5, 12]).replacen("same", "other", 1));
     let error = commit(&repo.git, &entries, &parts, "first", &Options::default()).unwrap_err();
     assert!(error.to_string().contains("f0"), "{error}");
+    assert_eq!(repo.sh(&["rev-parse", "HEAD"]), head);
+
+    // It moves the same text to other lines.
+    repo.write("f0", &text(&[12, 17]));
+    commit(&repo.git, &entries, &parts, "first", &Options::default()).unwrap_err();
     assert_eq!(repo.sh(&["rev-parse", "HEAD"]), head);
 
     repo.write("f0", &text(&[5, 12]));

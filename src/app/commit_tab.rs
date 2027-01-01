@@ -252,6 +252,30 @@ impl CommitTab {
         parts.map(|(path, choice)| (path.clone(), choice.clone())).collect()
     }
 
+    /// The choices of blocks for a commit. A block that appears in a split file now has no list yet, so the commit
+    /// never takes the complete file.
+    fn commit_parts(&self) -> HashMap<String, Choice> {
+        let mut parts = self.active_parts();
+        let split = self
+            .parts
+            .iter()
+            .filter(|(path, choice)| self.shown_lists().is_split(path) && choice.state() == Some(true));
+        parts.extend(split.map(|(path, choice)| (path.clone(), choice.clone())));
+        parts
+    }
+
+    /// Returns the blocks that a revert in this row takes back, or nothing for the complete file.
+    fn reverted_blocks(&self, path: &str, list: Option<&str>) -> Result<Option<Vec<Block>>, String> {
+        let Some(list) = list.filter(|_| self.shown_lists().is_split(path)) else { return Ok(None) };
+        let Some(choice) = self.parts.get(path) else {
+            return Err(format!(
+                "{path}\n\nThe app does not know the blocks of this file yet. Press F5, and try again."
+            ));
+        };
+        let blocks = choice.blocks();
+        Ok(Some(self.blocks_in(path, &blocks, list).into_iter().map(|i| blocks[i].clone()).collect()))
+    }
+
     /// The lists that the user sees now.
     pub fn shown_lists(&self) -> &Lists {
         if self.status.is_open() { &self.no_lists } else { &self.lists }
@@ -304,6 +328,12 @@ impl CommitTab {
         }
         let old_status = std::mem::replace(&mut self.status, status);
         if self.status.is_open() {
+            // The app can start during an operation. Only the active list is checked after it.
+            for path in self.status.entries.iter().map(|entry| &entry.path).filter(|path| !old.contains_key(*path)) {
+                if self.lists.knows(path) && !self.lists.lists_of(path).contains(&self.lists.active()) {
+                    self.checks.insert(path.clone(), false);
+                }
+            }
             return old_status;
         }
         let changed = self.changed_paths();
@@ -322,6 +352,16 @@ impl CommitTab {
             }
         }
         old_status
+    }
+
+    /// Removes the lists that a commit emptied.
+    fn finish_commit(&mut self) {
+        if let Some(before) = self.committing.take() {
+            // The file in the editor is in the commit too.
+            let changed = self.status.entries.iter().filter(|entry| entry.kind != Kind::Unversioned);
+            self.lists.update(changed.map(|entry| entry.path.as_str()));
+            self.lists.drop_emptied(&before);
+        }
     }
 
     /// Returns the files with a choice of blocks.
@@ -680,9 +720,7 @@ impl App {
                     self.note_joined(tab.lists.active());
                 }
             }
-            if let Some(before) = tab.committing.take() {
-                tab.lists.drop_emptied(&before);
-            }
+            tab.finish_commit();
             has_fixed_files(&old)
         };
         self.save_lists(&lists);
@@ -874,7 +912,7 @@ impl App {
         }
         let (entries, parts, operation) = {
             let tab = self.commit.borrow();
-            (tab.checked(), tab.active_parts(), tab.status.operation)
+            (tab.checked(), tab.commit_parts(), tab.status.operation)
         };
         let (message, amend) = (self.ui.get_message().to_string(), self.ui.get_amend());
         let author = Some(self.ui.get_author().to_string()).filter(|author| !author.is_empty());
@@ -988,13 +1026,10 @@ impl App {
 
     /// Of a file with blocks in several lists, this takes back only the blocks in one list.
     async fn revert(self: Rc<Self>, entry: Entry, list: Option<String>) {
-        let blocks = {
-            let tab = self.commit.borrow();
-            let choice = tab.parts.get(&entry.path).filter(|_| tab.shown_lists().is_split(&entry.path));
-            choice.zip(list.as_ref()).map(|(choice, list)| {
-                let blocks = choice.blocks();
-                tab.blocks_in(&entry.path, &blocks, list).into_iter().map(|i| blocks[i].clone()).collect::<Vec<_>>()
-            })
+        let blocks = self.commit.borrow().reverted_blocks(&entry.path, list.as_deref());
+        let blocks = match blocks {
+            Ok(blocks) => blocks,
+            Err(text) => return self.error("Revert failed", &text).await,
         };
         let text = match entry.kind {
             _ if blocks.is_some() => format!(
@@ -1553,6 +1588,38 @@ mod tests {
         assert!(!tab.checks["a"]);
     }
 
+    #[test]
+    fn a_start_during_a_merge_does_not_check_other_lists() {
+        let mut tab = tab_with_lists();
+        tab.move_files(&files(&["a"], "Changes"), "Fix");
+        let mut next = CommitTab { lists: tab.lists.clone(), ..CommitTab::default() };
+        next.set_status(Status { operation: Operation::Merge, ..tab.status.clone() });
+        assert_eq!(shown(&mut next)[0], "+Changes 3");
+        next.set_status(tab.status.clone());
+        assert_eq!((next.checks["a"], next.checks["b"]), (false, true));
+    }
+
+    #[test]
+    fn a_commit_removes_a_list_while_its_file_is_open() {
+        let mut tab = tab_with_lists();
+        tab.move_files(&files(&["a"], "Changes"), "Fix");
+        tab.keep_checks(Some("a"));
+        tab.committing = Some(tab.lists.clone());
+        let entries = vec![entry("b", Kind::Modified)];
+        tab.set_status(Status { entries, ..Status::default() });
+        tab.finish_commit();
+        assert_eq!(tab.lists.names(), ["Changes", "Idea"]);
+    }
+
+    #[test]
+    fn a_revert_needs_the_blocks_of_a_file_in_two_lists() {
+        let (mut tab, file) = tab_with_split();
+        assert_eq!(tab.reverted_blocks("a", Some("Fix")), Ok(Some(vec![file.blocks[1].clone()])));
+        assert_eq!(tab.reverted_blocks("b", Some("Changes")), Ok(None));
+        tab.parts.clear();
+        assert!(tab.reverted_blocks("a", Some("Fix")).is_err());
+    }
+
     /// The file "a" with three blocks. The second one is in the list "Fix".
     fn tab_with_split() -> (CommitTab, FileBlocks) {
         let mut tab = tab_with_lists();
@@ -1573,8 +1640,9 @@ mod tests {
         // A click changes only the blocks of its row.
         tab.toggle(6);
         assert_eq!(shown(&mut tab)[3..7], ["+a 2 of 3 blocks", "+b", "+Fix 1", "+a 1 of 3 blocks"]);
-        // The commit takes the complete file now.
+        // The commit takes all of these blocks, but no block that comes later.
         assert!(tab.active_parts().is_empty() && tab.checks["a"]);
+        assert_eq!(tab.commit_parts()["a"].state(), Some(true));
         tab.toggle(3);
         assert_eq!(shown(&mut tab)[3..7], ["-a 2 of 3 blocks", "+b", "+Fix 1", "+a 1 of 3 blocks"]);
 

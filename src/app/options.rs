@@ -24,7 +24,7 @@ impl App {
 
     pub fn store_notes(&self, change: impl FnOnce(&mut Notes)) -> Result<(), GitError> {
         let Some(git) = self.git.borrow().clone() else { return Ok(()) };
-        let mut notes = notes::load(&git);
+        let mut notes = notes::load(&git)?;
         change(&mut notes);
         let saved = notes::save(&git, &notes);
         self.ui.set_sign_off(notes.sign_off);

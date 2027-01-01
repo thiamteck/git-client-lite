@@ -543,7 +543,11 @@ impl App {
         let refs = self.read(Slot::Branches, |git| {
             std::thread::scope(|scope| {
                 let tags = scope.spawn(|| tags::list(git));
-                Ok::<_, GitError>((branches::list(git)?, tags.join().unwrap()?, notes::load(git).stars))
+                Ok::<_, GitError>((
+                    branches::list(git)?,
+                    tags.join().unwrap()?,
+                    notes::load(git).unwrap_or_default().stars,
+                ))
             })
         });
         let Some(Ok((mut branches, tags, stars))) = refs.await else { return };

@@ -43,8 +43,27 @@ fn a_damaged_list_hides_no_change() {
     let lists = parse(&text.replace("list=1 ", "list=x ")).lists;
     let of = |path| lists.lists_of(path).join("+");
     assert_eq!(["a=b", "dir/two words", "z"].map(of), ["My 1 = work+文", "文", "My 1 = work"]);
-    let lists = parse(&text.replace("block=", "block=x")).lists;
-    assert_eq!((lists.is_split("a=b"), lists.lists_of("a=b")), (false, vec!["文"]));
+    // Without all its blocks, nobody knows the list of the other ones.
+    for count in [1, 2] {
+        let lists = parse(&text.replacen("block=", "block=x", count)).lists;
+        assert_eq!((lists.is_split("a=b"), lists.lists_of("a=b")), (false, vec!["My 1 = work"]));
+    }
+}
+
+#[test]
+fn a_damaged_file_keeps_its_other_lines() {
+    let repo = TestRepo::new();
+    save(&repo.git, &notes()).unwrap();
+    let path = repo.git.git_path("git-client-lite.txt");
+    let bytes = [std::fs::read(&path).unwrap(), b"file=0 \xff\n".to_vec()].concat();
+    std::fs::write(&path, bytes).unwrap();
+    let loaded = load(&repo.git).unwrap();
+    assert_eq!((loaded.sign_off, &loaded.stars), (true, &notes().stars));
+    assert_eq!(loaded.lists.lists_of("z"), ["Fix"]);
+    // Without the right to read it, the app cannot replace it.
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    assert!(load(&repo.git).is_err());
 }
 
 #[test]
@@ -52,15 +71,15 @@ fn each_worktree_has_its_own_notes() {
     let repo = TestRepo::new();
     repo.write("a", "a\n");
     repo.commit_all("base");
-    assert_eq!(load(&repo.git), Notes::default());
+    assert_eq!(load(&repo.git).unwrap(), Notes::default());
     let folder = tempfile::tempdir().unwrap();
     let other = folder.path().join("w");
     repo.sh(&["worktree", "add", "-q", other.to_str().unwrap()]);
     let other = Git::open(&other).unwrap();
     save(&repo.git, &notes()).unwrap();
-    assert_eq!((load(&repo.git), load(&other)), (notes(), Notes::default()));
+    assert_eq!((load(&repo.git).unwrap(), load(&other).unwrap()), (notes(), Notes::default()));
     // A second save replaces the file.
     save(&repo.git, &Notes::default()).unwrap();
-    assert_eq!(load(&repo.git), Notes::default());
+    assert_eq!(load(&repo.git).unwrap(), Notes::default());
     assert_eq!(repo.sh(&["status", "--short"]), "");
 }
