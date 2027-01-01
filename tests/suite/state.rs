@@ -1,4 +1,4 @@
-use git_client_lite::state::{State, format, parse};
+use git_client_lite::state::{Combine, State, format, parse};
 use std::path::{Path, PathBuf};
 
 #[test]
@@ -12,9 +12,18 @@ fn keeps_all_values() {
         log_open: false,
         folder_tree: false,
         ignore_spaces: true,
+        combine: Combine::Rebase,
     };
     assert_eq!(parse(&format(&state)), state);
     assert!(State::default().folder_tree && !State::default().ignore_spaces);
+}
+
+#[test]
+fn remembers_merge_or_rebase() {
+    let combine = |text: &str| parse(text).combine;
+    assert_eq!([combine("combine=merge"), combine("combine=rebase")], [Combine::Merge, Combine::Rebase]);
+    // A file of an older version has no such line.
+    assert_eq!([combine("combine=ask"), combine("combine=x"), combine("width=900")], [Combine::Ask; 3]);
 }
 
 #[test]

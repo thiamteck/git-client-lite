@@ -121,6 +121,7 @@ export component Main inherits Window {
     callback branch-menu(length, length);
     callback fetch();
     callback pull();
+    callback pull-menu(length, length);
     callback push();
     callback next-change();
     callback previous-change();
@@ -205,6 +206,7 @@ export component Main inherits Window {
                         description: "Pull";
                         enabled: root.busy == "";
                         clicked => { root.pull(); }
+                        context => { root.pull-menu(self.absolute-position.x, self.absolute-position.y + self.height); }
                     }
                     if root.has-repo: Push {
                         text: "Push" + (root.ahead > 0 ? " ↑" + root.ahead : "");

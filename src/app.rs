@@ -206,7 +206,7 @@ pub fn run(folder: Option<PathBuf>) {
         }
     });
     slint::run_event_loop().unwrap();
-    app.read_recent();
+    app.read_shared();
     app.save_state();
 }
 
@@ -374,9 +374,10 @@ impl App {
         }
     }
 
-    /// Another window of the app can change the list in the file.
-    fn read_recent(&self) {
-        self.state.borrow_mut().recent = state::load().recent;
+    /// Another window of the app can change these values in the file.
+    fn read_shared(&self) {
+        let (mut state, file) = (self.state.borrow_mut(), state::load());
+        (state.recent, state.combine) = (file.recent, file.combine);
     }
 
     fn save_state(&self) {
@@ -500,7 +501,7 @@ impl App {
         }
         let draft = self.drafts.borrow().get(&root).cloned().unwrap_or_default();
         *self.git.borrow_mut() = Some(git);
-        self.read_recent();
+        self.read_shared();
         self.state.borrow_mut().add_recent(&root);
         self.show_recent();
         self.save_state();

@@ -56,6 +56,8 @@ export component Push inherits Rectangle {
     in property <bool> arrow;
     in property <string> description: text;
     callback clicked();
+    /// A right-click.
+    callback context();
     horizontal-stretch: 0;
     height: 26px;
     border-radius: 4px;
@@ -76,6 +78,9 @@ export component Push inherits Rectangle {
     touch := TouchArea {
         enabled: root.enabled;
         clicked => { root.clicked(); }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.up && event.button == PointerEventButton.right) { root.context(); }
+        }
     }
 }
 

@@ -1,12 +1,15 @@
 //! The push window, the rebase, and the question of how to combine two branches.
 
 use super::log_panel::CommitFiles;
-use super::{App, DialogWindow, PushChoice, PushRow, PushWindow, Reply, Slot, dialog_window, model, set_rows, spawn};
+use super::{
+    App, DialogWindow, PushChoice, PushRow, PushWindow, Reply, Slot, dialog_window, item, model, set_rows, spawn,
+};
 use crate::branches::{self, Branch};
 use crate::git::{Cancel, Git, GitError};
 use crate::log::{self, PAGE};
 use crate::push::{self, Outgoing};
 use crate::rebase::{self, Check, Outcome};
+use crate::state::Combine;
 use crate::status;
 use slint::{ComponentHandle, Timer, TimerMode};
 use std::cell::RefCell;
@@ -162,38 +165,28 @@ impl App {
         remote: String,
         head: Option<&str>,
     ) -> Option<String> {
-        #[derive(Clone, Copy)]
-        enum Way {
-            Merge,
-            Rebase,
-        }
         let root = self.root();
         let Some(Ok(place)) = self.read(Slot::Message, branches::place).await else { return None };
         if self.root() != root || head.is_some_and(|head| head != place.1) {
             self.error("The update stopped", branches::CHANGED).await;
             return None;
         }
-        let window = dialog_window(heading, text, "Merge");
-        window.set_other("Rebase".into());
-        let connect = |window: &DialogWindow, reply: Reply<_>| {
-            let other = reply.clone();
-            window.on_done(move |accepted| reply.send(accepted.then_some(Way::Merge)));
-            window.on_other_done(move || other.send(Some(Way::Rebase)));
-        };
-        let way = self.modal(&window, false, connect).await;
+        self.read_shared();
+        let remembered = self.state.borrow().combine;
+        let way = if remembered == Combine::Ask { self.ask_combine(heading, text).await } else { remembered };
         if self.root() != root {
             return None;
         }
         let done = match way {
-            None => false,
-            Some(Way::Merge) => {
+            Combine::Ask => false,
+            Combine::Merge => {
                 let job = move |git: &Git, _: &_| {
                     branches::check_place(git, &place)?;
                     branches::merge_remote(git, &remote)
                 };
                 self.write("Merge", job).await
             }
-            Some(Way::Rebase) => {
+            Combine::Rebase => {
                 let name = remote.clone();
                 match self.read(Slot::Message, move |git| rebase::check(git, &name)).await {
                     Some(Ok(check)) if self.root() == root => self.rebase(place, check, remote).await,
@@ -211,6 +204,39 @@ impl App {
             branches::place(git).ok().filter(|_| !is_open).map(|(_, head)| head)
         };
         self.read(Slot::Message, head).await.flatten()
+    }
+
+    /// Returns `Ask` if the user cancels.
+    async fn ask_combine(&self, heading: &str, text: &str) -> Combine {
+        let window = dialog_window(heading, text, "Merge");
+        window.set_other("Rebase".into());
+        window.set_option("Do not ask again".into());
+        window.set_option_on(false);
+        let connect = |window: &DialogWindow, reply: Reply<_>| {
+            let other = reply.clone();
+            window.on_done(move |accepted| reply.send(if accepted { Combine::Merge } else { Combine::Ask }));
+            window.on_other_done(move || other.send(Combine::Rebase));
+        };
+        let way = self.modal(&window, false, connect).await;
+        if way != Combine::Ask && window.get_option_on() {
+            self.remember_combine(way);
+        }
+        way
+    }
+
+    fn remember_combine(&self, combine: Combine) {
+        self.read_shared();
+        self.state.borrow_mut().combine = combine;
+        self.save_state();
+    }
+
+    /// The menu of the Pull button.
+    pub fn pull_menu(self: &Rc<Self>, x: f32, y: f32) {
+        self.read_shared();
+        let current = self.state.borrow().combine;
+        let choices = [("Ask Each Time", Combine::Ask), ("Merge", Combine::Merge), ("Rebase", Combine::Rebase)];
+        let items = choices.map(|(text, choice)| item(text, if choice == current { "✓" } else { "" }));
+        self.menu(x, y, items.into(), false, move |app, i| app.remember_combine(choices[i].1));
     }
 
     /// Gets the new commits after the remote refused a push, combines them, and pushes again.
