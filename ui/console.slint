@@ -1,0 +1,45 @@
+import { ListView } from "std-widgets.slint";
+import { Theme, Label } from "theme.slint";
+
+/// An action of the user, with its Git commands.
+export struct ConsoleRow { heading: string, text: string, failed: bool }
+
+export component ConsolePanel inherits Rectangle {
+    in property <[ConsoleRow]> rows;
+    background: Theme.editor;
+
+    public function is-at-end() -> bool {
+        return list.content-height + list.content-y <= list.visible-height + 2 * Theme.row;
+    }
+    public function go-to-end() {
+        list.content-y = min(0px, list.visible-height - list.content-height);
+    }
+
+    list := ListView {
+        for row in root.rows: VerticalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-bottom: 8px;
+            Label {
+                height: Theme.row;
+                text: row.heading;
+                color: row.failed ? Theme.error : Theme.text;
+                font-weight: 700;
+                accessible-role: text;
+                accessible-label: row.heading;
+            }
+            TextInput {
+                text: row.text;
+                color: row.failed ? Theme.error : Theme.text;
+                selection-background-color: Theme.selection;
+                font-family: "Consolas";
+                read-only: true;
+                single-line: false;
+                wrap: word-wrap;
+                accessible-role: text-input;
+                accessible-label: row.heading;
+                accessible-value: row.text;
+            }
+        }
+    }
+}

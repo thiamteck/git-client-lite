@@ -483,7 +483,7 @@ impl App {
     /// Shows the details of a commit, and selects it if it is in the list.
     pub fn show_commit(self: &Rc<Self>, hash: String) {
         let row = self.log.borrow().rows.rows.borrow().iter().position(|(commit, _)| commit.hash == hash);
-        self.ui.set_log_open(true);
+        self.open_log();
         self.ui.set_current_commit(row.map_or(-1, |row| row as i32));
         if let Some(row) = row {
             self.log.borrow().rows.select(None, row, Mode::One);
@@ -495,7 +495,7 @@ impl App {
     /// Shows the commits that changed a file. Without a start commit, it starts at `HEAD`.
     pub fn show_history(self: &Rc<Self>, start: Option<&str>, path: &str) {
         self.set_history(Some((start.unwrap_or("HEAD").into(), path.into())));
-        self.ui.set_log_open(true);
+        self.open_log();
         spawn(self.clone().refresh_log());
     }
 

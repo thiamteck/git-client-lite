@@ -2,6 +2,7 @@
 
 mod branch_menu;
 mod commit_tab;
+mod console_panel;
 mod files_tab;
 mod history;
 mod log_panel;
@@ -21,6 +22,7 @@ use crate::status;
 use crate::text::Content;
 use crate::win::{self, WindowEvents};
 use commit_tab::CommitTab;
+use console_panel::ConsolePanel;
 use files_tab::FilesTab;
 use log_panel::LogPanel;
 use merge_view::Draft;
@@ -167,6 +169,7 @@ pub struct App {
     drafts: RefCell<HashMap<PathBuf, String>>,
     files: RefCell<FilesTab>,
     log: RefCell<LogPanel>,
+    console: ConsolePanel,
     stashes: RefCell<StashTab>,
     merges: RefCell<HashMap<merge_view::Key, Draft>>,
     /// The file with conflicts that the view area shows.
@@ -227,6 +230,7 @@ impl App {
             drafts: RefCell::default(),
             files: RefCell::default(),
             log: RefCell::default(),
+            console: ConsolePanel::default(),
             stashes: RefCell::default(),
             merges: RefCell::default(),
             merging: RefCell::default(),
@@ -256,6 +260,7 @@ impl App {
         app.connect_log();
         app.connect_branches();
         app.connect_merge_view();
+        app.connect_console();
         app.connect_rebase();
         ui.on_next_change(app.handler(|app| app.editor_key(EditorKey::NextChange)));
         ui.on_previous_change(app.handler(|app| app.editor_key(EditorKey::PreviousChange)));
@@ -380,6 +385,11 @@ impl App {
         (state.recent, state.combine) = (file.recent, file.combine);
     }
 
+    fn open_log(&self) {
+        self.ui.set_log_open(true);
+        self.ui.set_bottom_tab(0);
+    }
+
     fn save_state(&self) {
         let ui = &self.ui;
         let mut state = self.state.borrow_mut();
@@ -458,7 +468,9 @@ impl App {
         status.set(status.get() + 1);
         self.ui.set_busy(title.into());
         self.ui.set_can_cancel(matches!(title, "Fetch" | "Pull" | "Push" | "Push Tag" | "Clone" | "Fetch Remote"));
+        let (git, running) = self.start_action(&git, title);
         let result = background(move || job(&git, &cancel)).await;
+        self.end_action(running, &result);
         *self.writing.borrow_mut() = None;
         self.ui.set_busy("".into());
         self.refresh();
@@ -501,6 +513,7 @@ impl App {
         }
         let draft = self.drafts.borrow().get(&root).cloned().unwrap_or_default();
         *self.git.borrow_mut() = Some(git);
+        self.update_headings();
         self.read_shared();
         self.state.borrow_mut().add_recent(&root);
         self.show_recent();

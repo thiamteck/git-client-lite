@@ -119,7 +119,7 @@ impl App {
         let job = move |git: &_| log::compare(git, (&left.0, &left.1), (&right.0, &right.1));
         match self.read(Slot::Details, job).await {
             Some(Ok(details)) => {
-                self.ui.set_log_open(true);
+                self.open_log();
                 self.show_details(Some(details));
             }
             Some(Err(error)) => self.error("Compare failed", &error.to_string()).await,

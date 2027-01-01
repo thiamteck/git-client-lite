@@ -10,6 +10,7 @@ use windows_sys::Win32::Graphics::Dwm::{DWM_BB_ENABLE, DWM_BLURBEHIND, DwmEnable
 use windows_sys::Win32::Graphics::Gdi::{
     ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
 };
+use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetKeyState, SetFocus};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -132,6 +133,17 @@ pub fn watch_popup(hwnd: isize, deactivated: Rc<dyn Fn()>) {
             false
         }),
     );
+}
+
+/// The time of the day, such as `09:05:00`.
+pub fn local_time() -> String {
+    // SAFETY: An all-zero SYSTEMTIME is valid.
+    let time = unsafe {
+        let mut time = std::mem::zeroed();
+        GetLocalTime(&mut time);
+        time
+    };
+    format!("{:02}:{:02}:{:02}", time.wHour, time.wMinute, time.wSecond)
 }
 
 /// Gives the keyboard to a window of this app.

@@ -6,7 +6,7 @@ function Margin-Click($line) { $m = { param($a, $c, $d) [S]::SendMessage($b[0], 
 function Y($name) { (Find $name).Current.BoundingRectangle.Y }
 try {
   "width=1150`nheight=580`nlog_height=200`nlog_open=false`n" | Out-File "$env:APPDATA\git-client-lite\state.txt" -Encoding ascii
-  Start-Lite $R; Press 'Show Log'; Check '2 the first row is in view after a start with a closed log' { (Has 'Special files') -and [math]::Abs((Y 'Special files') - (Y 'All')) -lt 3 } 3000; Shot 'a'
+  Start-Lite $R; Press 'Show'; Check '2 the first row is in view after a start with a closed log' { (Has 'Special files') -and [math]::Abs((Y 'Special files') - (Y 'All')) -lt 3 } 3000; Shot 'a'
   Click-On 'third.txt'; Start-Sleep 1; Press 'File'; Panes; Press 'Annotate'; Start-Sleep 1; Type-Field 'Filter by author' 'bob'; Check 'filter' { -not (Has 'Rename to third') }
   Margin-Click 0; Check 'details' { Has 'first [x].txt' }; git -C $R commit -q --allow-empty --author 'Bob Ray <bob@example.invalid>' -m 'Bob again'; Send-Key $h 0x74; Check 'new commit' { Has 'Bob again' }; Start-Sleep 1
   Check '4 the details stay after a refresh' { Has 'first [x].txt' } 1000
