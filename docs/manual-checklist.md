@@ -196,6 +196,10 @@ Use a merge with these conflicts: a normal text, a file with CRLF line ends and 
 - Create a repository in a folder with files, and in a folder inside another repository.
 - Add a remote, change its name, and remove it.
 
+## Settings
+
+- Select the theme "Sync with Windows". While the app is open, change the mode for apps in the Windows settings. All colors and the title bar change.
+
 ## Right-click menu
 
 - Import the install file as [development.md](development.md) shows.

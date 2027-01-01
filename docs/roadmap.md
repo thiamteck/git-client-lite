@@ -68,10 +68,10 @@ These features only read the repository.
 
 ## 0.8.0: History of lines, patch files, and a light theme
 
-- [ ] History of selected lines
-- [ ] Create and apply a patch file
-- [ ] Change the list of branches that do not allow a force push
-- [ ] Light theme
+- [x] History of selected lines
+- [x] Create and apply a patch file
+- [x] Change the list of branches that do not allow a force push
+- [x] Light theme
 
 ## Not in a release yet
 

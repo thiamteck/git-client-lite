@@ -13,21 +13,24 @@ The app shows the Git repositories that you open. They contain file contents, br
 The app stores one file of its own, `%APPDATA%\git-client-lite\state.txt`. It contains:
 
 - the size of the window and its parts
-- your choices in the app, such as the folder tree
+- your choices in the app, such as the folder tree and the theme
 - the paths of the last 10 repositories that you opened
 
 The uninstaller does not delete this file. You can delete it at any time.
 
-From version 0.7.0, the app can store a second file, `git-client-lite.txt`, in the `.git` folder of a repository. It exists only if you use changelists, favorite branches, or the sign-off line there. It contains:
+From version 0.7.0, the app can store a second file, `git-client-lite.txt`, in the `.git` folder of a repository. It exists only if you use changelists, favorite branches, or the sign-off line there, or if you change the protected branches. It contains:
 
 - the names of your changelists, which one is active, and the paths of the files in them
 - line numbers and hashes of changed blocks, and the Git ID of the committed file, but no content of files
 - the names of branches with a star, or from which you removed it
 - your choice for the sign-off line
+- from version 0.8.0, the names of the protected branches, if you change them
 
 Git does not commit this file, and it stays on your computer. You can delete it at any time.
 
 If you commit, Git stores your message, your name, and your email address in your repository. Git takes the name and the email address from your Git configuration. The app has no second copy of your messages. The list of earlier messages comes from the repository.
+
+If you create a patch, the app writes it to the file that you select, or to the clipboard of Windows. The patch of a commit contains the name and the email address of its author. The app reads the clipboard only when you select "Apply Patch from Clipboard", or when you paste.
 
 If you select the right-click entry during the install, the installer adds it to the Windows registry. The uninstaller removes it.
 

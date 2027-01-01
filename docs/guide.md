@@ -12,9 +12,11 @@ The features that you use most often come first. For the installation, see the [
 - [Rebase a branch](#rebase-a-branch)
 - [Changelists](#changelists)
 - [Change the history](#change-the-history)
+- [Patch files](#patch-files)
 - [Ignore files](#ignore-files)
 - [Author and sign-off](#author-and-sign-off)
 - [Repositories and remotes](#repositories-and-remotes)
+- [Settings](#settings)
 - [See the Git commands](#see-the-git-commands)
 
 ## Commit
@@ -67,7 +69,7 @@ To hide changes of spaces and empty lines, click "Ignore Spaces" above the diff.
 
 "Push" shows the commits before they go out. Click a file to see its diff in the main window. Then click "Push" again.
 
-If the remote branch has commits that your branch does not have, you can select "Force Push...". It replaces those commits, for example after a rebase. If another person pushed in the meantime, Git refuses. The branches `main` and `master` do not allow a force push.
+If the remote branch has commits that your branch does not have, you can select "Force Push...". It replaces those commits, for example after a rebase. If another person pushed in the meantime, Git refuses. The protected branches do not allow a force push. At the start, these are `main` and `master`, and you can change them in the [settings](#settings).
 
 ### Pull
 
@@ -91,6 +93,7 @@ If one of these actions has conflicts, solve them in the Commit tab, as after a 
 
 - To find a commit, type in the fields above the log. The first field accepts a part of the message or a hash.
 - To see all commits of a file, right-click the file and select "Show History". The list also has the commits before a rename.
+- To see the commits that changed some lines, select the lines in the file or in a diff. Then right-click them and select "Show History for Selection". The title shows the commit that the line numbers belong to.
 - To see who changed each line, right-click the file and select "Annotate". Click an annotation to see its commit.
 
 ![Order.java with annotations, and its history in the log](images/annotate.png)
@@ -165,13 +168,30 @@ To select several commits, hold Ctrl or Shift, and click them.
 
 Before a squash, you can edit the text of all messages.
 
-If a commit is already on a remote branch, the app warns you, because you then need a force push. The app does not change commits that `main` or `master` on the remote has. It also does not change the commits before a merge commit.
+If a commit is already on a remote branch, the app warns you, because you then need a force push. The app does not change commits that a [protected branch](#settings) on the remote has. It also does not change the commits before a merge commit.
 
 If a drop has conflicts, solve them as in a rebase.
 
 ### Compare
 
 To compare two commits, select both, and then select "Compare" in the right-click menu. To compare a branch or a tag with the current branch, right-click it and select "Compare with Current". The details beside the log show the different files.
+
+## Patch files
+
+A patch is a text that describes changes. Use it to give a change to another person, or to move it to another copy of the repository, without a push.
+
+To create a patch, right-click one of these, and select "Create Patch...":
+
+- a file, a folder, or a changelist in the Commit tab
+- a commit in the log
+
+To create a patch of everything that is checked, open the menu with the name of the repository. Then select "Create Patch from Checked Changes...".
+
+"Copy as Patch to Clipboard" is next to each of these entries. Use it to paste the patch into a chat or an email.
+
+To apply a patch, open the same menu, and select "Apply Patch..." or "Apply Patch from Clipboard". The changes go to the active changelist, and the app does not commit them. If one part of the patch does not fit, no file changes.
+
+The patch of a commit contains the name and the email address of its author.
 
 ## Ignore files
 
@@ -193,6 +213,17 @@ These commands are in the menu with the name of the repository, at the top left.
 - "Manage Remotes..." shows the remotes. You can add, edit, and remove them. The app fetches from each new URL.
 
 If you cancel a clone, the app deletes the new folder.
+
+## Settings
+
+To open the settings, open the menu with the name of the repository, and select "Settings...".
+
+- "Theme" changes the colors of the app. "Sync with Windows" follows the mode that Windows uses for apps.
+- "Protected branches" are the branches that a force push cannot replace. Put `;` between the names. `*` stands for any text, so `release/*` protects all release branches. An empty field protects no branch.
+
+The theme applies to all repositories. The protected branches apply only to the open repository.
+
+![The light theme](images/light.png)
 
 ## See the Git commands
 

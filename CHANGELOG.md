@@ -2,6 +2,24 @@
 
 This file lists the changes that you can see in each version of Git Client Lite. The newest version is first.
 
+## Not released yet
+
+You can see the history of some lines, create and apply patch files, protect your own branches, and use a light theme.
+
+### Log
+
+- See the commits that changed some lines with "Show History for Selection" in the right-click menu of a file or a diff.
+
+### Patch files
+
+- Create a patch from a file, a folder, a changelist, the checked changes, or a commit. Save it, or copy it to the clipboard.
+- Apply a patch from a file or from the clipboard. The app applies the complete patch or nothing.
+
+### Settings
+
+- Select a dark theme, a light theme, or the mode of Windows.
+- Change the list of branches that do not allow a force push. Before, these were always `main` and `master`.
+
 ## 0.7.0 (2027-01-01)
 
 You can put changes into changelists, edit a file in the diff, commit single lines, and see the Git commands that the app runs.

@@ -21,12 +21,14 @@ The [user guide](docs/guide.md) explains each feature, with more pictures.
 - Push and pull: see the commits before a push, and select merge or rebase for a pull. A safe force push is possible.
 - Branches and tags: create, compare, and delete them. Favorite branches come first.
 - Stash: put your open changes away, and bring them back later.
-- Log: filter by text, author, path, and date. See the history of one file, and who changed each line.
+- Log: filter by text, author, path, and date. See the history of a file or of some lines, and who changed each line.
 - Merge and rebase: solve conflicts in three panes, with yours, the result, and theirs.
 - Changelists: keep two pieces of work apart, also in the same file.
 - History: cherry-pick, revert, squash, drop, and undo commits, and edit older messages.
 - Files: open every file, also files without changes, with the editor engine of Notepad++.
+- Patches: create and apply patch files, also through the clipboard.
 - Repositories: clone, create, and manage remotes.
+- Settings: select a dark or a light theme, and protect branches from a force push.
 
 ## Install
 
