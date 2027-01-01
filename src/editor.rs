@@ -434,6 +434,17 @@ impl Editor {
         self.blocks.iter().position(|symbols| symbols.pane == pane && symbols.line == line)
     }
 
+    /// The number of texts next to each other.
+    pub fn panes(&self) -> usize {
+        self.visible
+    }
+
+    /// Scrolls to a line of the last text. Lines start at 1.
+    pub fn go_to_line(&self, line: usize) {
+        let pane = self.panes[self.visible.saturating_sub(1)];
+        self.go_to(send(pane, SCI_VISIBLEFROMDOCLINE, (line + self.shift).saturating_sub(1), 0));
+    }
+
     /// Returns the block that has its arrow at this line.
     pub fn arrow_at(&self, line: usize) -> Option<usize> {
         self.arrows.iter().find(|arrow| arrow.0 == line).map(|arrow| arrow.1)

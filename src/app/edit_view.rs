@@ -1,12 +1,15 @@
 //! The edit in the right side of a diff, and its save.
 
 use super::lists::{MOVE, Moved};
-use super::{App, DialogWindow, MenuItem, OWNER, Reply, background, dialog_window, item, spawn};
-use crate::diff::FileBlocks;
+use super::log_panel::History;
+use super::view::View;
+use super::{App, DialogWindow, MenuItem, OWNER, Reply, Slot, background, dialog_window, item, spawn};
+use crate::diff::{FileBlocks, lines_for_history};
 use crate::edit::{self, Base, Saved};
 use crate::editor::Editor;
+use crate::git::{Git, GitError};
 use crate::part::{Choice, Half, rows_at};
-use crate::status::Entry;
+use crate::status::{Entry, Kind};
 use crate::win;
 use slint::ComponentHandle;
 use std::rc::Rc;
@@ -28,6 +31,17 @@ pub struct Edit {
 
 const SPLIT: &str = "Split Chunks and Include Selected Lines into Commit";
 const JOIN: &str = "Join Lines";
+const LINE_HISTORY: &str = "Show History for Selection";
+
+/// Where the lines of a pane come from.
+struct LineSource {
+    /// Without a commit, the file is on the disk.
+    commit: Option<String>,
+    /// The path in the commit, or in the last commit.
+    path: String,
+    /// The file on the disk.
+    entry: Entry,
+}
 
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Answer {
@@ -204,6 +218,7 @@ impl App {
         let (x, y) = win::from_screen(owner, x, y);
         let scale = self.ui.window().scale_factor();
         let mut items = vec![];
+        let mut own = vec![];
         if self.shown_blocks.borrow().is_some() {
             let rows = self.selected_rows(pane);
             let splits = self.split_blocks(&rows);
@@ -211,19 +226,75 @@ impl App {
             items.push(MenuItem { enabled: self.is_stale() || !rows.is_empty(), ..item(SPLIT, "") });
             items.push(MenuItem { enabled: self.is_stale() || !splits.is_empty(), ..item(JOIN, "") });
             items.push(MenuItem { enabled: self.is_stale() || !rows.is_empty(), ..item(MOVE, "") });
+            own.extend([SPLIT, JOIN, MOVE]);
+        }
+        if self.merging.borrow().is_none() {
+            items.push(MenuItem { enabled: self.line_source(pane).is_some(), ..item(LINE_HISTORY, "") });
+            own.push(LINE_HISTORY);
         }
         let first = items.len();
         items.extend(commands.iter().map(|(text, _, enabled)| MenuItem { enabled: *enabled, ..item(text, "") }));
         let (x, y) = (x as f32 / scale, y as f32 / scale);
-        self.menu(x, y, items, false, move |app, i| match i.checked_sub(first) {
-            Some(i) => {
+        self.menu(x, y, items, false, move |app, i| match own.get(i) {
+            None => {
                 if let Some(editor) = &*app.editor.borrow() {
-                    editor.command(pane, commands[i].1);
+                    editor.command(pane, commands[i - first].1);
                 }
             }
-            None if i == 2 => spawn(app.clone().move_selected(pane, x, y)),
-            None => spawn(app.clone().split_or_join(pane, i == 0)),
+            Some(&LINE_HISTORY) => spawn(app.clone().show_line_history(pane)),
+            Some(&MOVE) => spawn(app.clone().move_selected(pane, x, y)),
+            Some(command) => spawn(app.clone().split_or_join(pane, *command == SPLIT)),
         });
+    }
+
+    /// Returns what a pane shows, if it has committed lines.
+    fn line_source(&self, pane: usize) -> Option<LineSource> {
+        let is_left = self.editor.borrow().as_ref()?.panes() == 2 && pane == 0;
+        match self.view.borrow().clone()? {
+            View::Worktree { path, unversioned, .. } => {
+                let commit = self.commit.borrow();
+                let mut entries = commit.status.entries.iter().filter(|entry| entry.path == path);
+                // The Files tab opens an unversioned file without this mark.
+                let entry = entries.clone().find(|entry| (entry.kind == Kind::Unversioned) == unversioned);
+                let entry = entry.or_else(|| entries.next()).cloned();
+                let kind = entry.as_ref().map(|entry| &entry.kind);
+                if matches!(kind, Some(Kind::Unversioned | Kind::Added)) {
+                    return None;
+                }
+                let is_old = is_left || kind == Some(&Kind::Deleted);
+                let entry = entry.unwrap_or(Entry { path, kind: Kind::Modified, on_disk: true });
+                let path = entry.committed_path().to_string();
+                Some(LineSource { commit: is_old.then(|| "HEAD".into()), path, entry })
+            }
+            View::Commit { hash, parent, change, .. } => {
+                let (commit, path) = match is_left || change.status == 'D' {
+                    true => (parent?, change.old_path),
+                    false => (hash, change.path),
+                };
+                let entry = Entry { path: path.clone(), kind: Kind::Modified, on_disk: true };
+                Some(LineSource { commit: Some(commit), path, entry })
+            }
+        }
+    }
+
+    async fn show_line_history(self: Rc<Self>, pane: usize) {
+        let Some(lines) = self.editor.borrow().as_ref().map(|editor| editor.selected_lines(pane)) else { return };
+        let Some(LineSource { commit, path, entry }) = self.line_source(pane) else { return };
+        if !self.settle_edit().await {
+            return;
+        }
+        let load = move |git: &Git| -> Result<_, GitError> {
+            // The lines belong to this commit, also after the next one.
+            let start = git.text(&["rev-parse", commit.as_deref().unwrap_or("HEAD")])?;
+            let lines = lines_for_history(git, commit.as_deref(), &path, &entry, lines)?;
+            Ok(lines.map(|lines| History { start, path, lines: Some(lines) }))
+        };
+        match self.read(Slot::Lines, load).await {
+            Some(Ok(Some(history))) => self.open_history(history),
+            Some(Ok(None)) => self.error("No history", "These lines are not committed yet.").await,
+            Some(Err(error)) => self.error("No history", &error.to_string()).await,
+            None => {}
+        }
     }
 
     /// Returns the block and the row of each selected line that is a change.

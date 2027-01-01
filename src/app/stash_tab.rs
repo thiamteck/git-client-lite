@@ -66,7 +66,7 @@ impl App {
         ui.on_select_stash_file(move |row| {
             let file = app.stashes.borrow().file(row as usize).cloned();
             if let Some(File { commit, parent, change }) = file {
-                app.open_view(View::Commit { hash: commit, parent, change }, false);
+                app.open_view(View::Commit { hash: commit, parent, change, line: None }, false);
             }
         });
         let app = self.clone();

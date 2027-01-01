@@ -222,6 +222,7 @@ pub enum Slot {
     Branches,
     Align,
     Blame,
+    Lines,
     Stashes,
     StashFiles,
     Push,
@@ -232,7 +233,7 @@ pub struct App {
     editor: RefCell<Option<Editor>>,
     state: RefCell<State>,
     git: RefCell<Option<Git>>,
-    reads: [Cell<u64>; 15],
+    reads: [Cell<u64>; 16],
     /// Set while a command that changes the repository runs.
     writing: RefCell<Option<Cancel>>,
     menu: RefCell<Option<MenuWindow>>,

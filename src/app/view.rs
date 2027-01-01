@@ -27,6 +27,8 @@ pub enum View {
         hash: String,
         parent: Option<String>,
         change: Change,
+        /// The line that the view shows first. Without it, this is the first change.
+        line: Option<usize>,
     },
 }
 
@@ -120,7 +122,7 @@ impl App {
                 let loaded = loaded.await;
                 self.show_loaded(&title, &path, kind, loaded).await;
             }
-            View::Commit { hash, parent, change } => {
+            View::Commit { hash, parent, change, line } => {
                 self.ui.set_view_has_diff(true);
                 let short = &hash[..8];
                 let title = match change.old_path == change.path {
@@ -136,7 +138,11 @@ impl App {
                         .map(|diff| Loaded::Diff(Box::new(diff), None))
                 });
                 let loaded = loaded.await;
-                self.show_loaded(&title, &path, None, loaded).await;
+                let is_shown = loaded.is_some();
+                self.clone().show_loaded(&title, &path, None, loaded).await;
+                if let (true, Some(line), Some(editor)) = (is_shown, line, &*self.editor.borrow()) {
+                    editor.go_to_line(line);
+                }
             }
         }
     }

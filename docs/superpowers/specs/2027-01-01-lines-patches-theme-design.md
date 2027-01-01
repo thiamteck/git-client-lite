@@ -87,7 +87,7 @@ The repository menu at the top left gets the entry "Settings...". It opens this 
 ## History of selected lines
 
 - The right-click menu of the editor gets "Show History for Selection". It works in a file, in a diff, and in the view of an old commit. Without a selection, it uses the current line.
-- The log panel opens with the title "History of Order.java:14-18". For lines of an old commit, the title also has the hash, as today.
+- The log panel opens with the title "History of Order.java:14-18 at 3f2a9c1d". The line numbers belong to this commit, so a later commit does not change the list (call).
 - The list has the commits that changed these lines, the newest first. Git follows the lines through edits above them, and through renames.
 - A click on a commit opens its diff of the file, at these lines.
 - "Show History" for the complete file stays as it is.
@@ -104,7 +104,7 @@ The app uses the range from the first to the last line that it found. If it find
 
 On the left side of a diff, the lines are already committed. In the diff of a commit, the left side starts at the parent of the commit.
 
-The entry is not in the view of a conflict. It is off for a new file, and for a file with line ends that Git and the editor count in a different way (call).
+The entry is not in the view of a conflict. It is off for a new file. If Git and the editor count the line ends of a file in a different way, the app says so (call).
 
 ## Patch files
 

@@ -13,6 +13,7 @@ use crate::win;
 use slint::{Model, ModelNotify, ModelRc, ModelTracker, Timer, TimerMode};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::ops::RangeInclusive;
 use std::rc::Rc;
 use std::time::Duration;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_SHIFT};
@@ -189,20 +190,35 @@ impl Model for LogModel {
 enum Source {
     Log(Scope, Filter),
     /// The commits that changed one file, from a start commit back.
-    History {
-        start: String,
-        path: String,
-    },
+    History(History),
 }
+
+/// A file from a start commit back, or some of its lines there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct History {
+    pub start: String,
+    pub path: String,
+    pub lines: Option<RangeInclusive<usize>>,
+}
+
+/// The changed file of a row, and the first of the lines in it.
+type FileChange = (Change, Option<usize>);
 
 impl Source {
     /// Returns the commits, and for a history also the changed file of each commit.
-    fn load(&self, git: &Git, skip: usize) -> Result<(Vec<Commit>, Vec<Change>), GitError> {
+    fn load(&self, git: &Git, skip: usize) -> Result<(Vec<Commit>, Vec<FileChange>), GitError> {
         match self {
             Source::Log(scope, filter) => Ok((log::load(git, scope, filter, skip)?, vec![])),
             // This has all commits, so there is no next page.
-            Source::History { .. } if skip > 0 => Ok((vec![], vec![])),
-            Source::History { start, path } => Ok(log::history(git, start, path)?.into_iter().unzip()),
+            Source::History(_) if skip > 0 => Ok((vec![], vec![])),
+            Source::History(History { start, path, lines: None }) => {
+                let history = log::history(git, start, path)?.into_iter();
+                Ok(history.map(|(commit, change)| (commit, (change, None))).unzip())
+            }
+            Source::History(History { start, path, lines: Some(lines) }) => {
+                let history = log::line_history(git, start, path, lines.clone())?.into_iter();
+                Ok(history.map(|(commit, change, line)| (commit, (change, line))).unzip())
+            }
         }
     }
 
@@ -263,11 +279,11 @@ pub struct LogPanel {
     /// The target of each row in the branch list.
     targets: Vec<Option<Target>>,
     scope: Scope,
-    /// The start and the path of an open file history. It hides the log with its scope and filters.
-    history: Option<(String, String)>,
+    /// The open history of a file. It hides the log with its scope and filters.
+    history: Option<History>,
     rows: Rc<LogModel>,
     /// The changed file of each row of a history.
-    changes: Vec<Change>,
+    changes: Vec<FileChange>,
     /// The source and the refs that the rows belong to.
     loaded: Option<(Source, String)>,
     loading: bool,
@@ -354,7 +370,7 @@ impl CommitFiles {
         let row = self.rows.get(row).filter(|row| !row.folder)?;
         let (hash, details) = self.commit.as_ref()?;
         let change = details.changes.iter().find(|change| change.path == row.path)?;
-        Some(View::Commit { hash: hash.clone(), parent: details.parent.clone(), change: change.clone() })
+        Some(View::Commit { hash: hash.clone(), parent: details.parent.clone(), change: change.clone(), line: None })
     }
 }
 
@@ -496,17 +512,25 @@ impl App {
 
     /// Shows the commits that changed a file. Without a start commit, it starts at `HEAD`.
     pub fn show_history(self: &Rc<Self>, start: Option<&str>, path: &str) {
-        self.set_history(Some((start.unwrap_or("HEAD").into(), path.into())));
+        self.open_history(History { start: start.unwrap_or("HEAD").into(), path: path.into(), lines: None });
+    }
+
+    pub fn open_history(self: &Rc<Self>, history: History) {
+        self.set_history(Some(history));
         self.open_log();
         spawn(self.clone().refresh_log());
     }
 
-    fn set_history(&self, history: Option<(String, String)>) {
-        let title = match &history {
-            None => String::new(),
-            Some((start, path)) if start == "HEAD" => format!("History of {path}"),
-            Some((start, path)) => format!("History of {path} at {}", &start[..8]),
-        };
+    fn set_history(&self, history: Option<History>) {
+        let title = history.as_ref().map_or(String::new(), |History { start, path, lines }| {
+            let lines = match lines.as_ref().map(|lines| (lines.start(), lines.end())) {
+                None => String::new(),
+                Some((first, last)) if first == last => format!(":{first}"),
+                Some((first, last)) => format!(":{first}-{last}"),
+            };
+            let at = if start == "HEAD" { String::new() } else { format!(" at {}", &start[..8]) };
+            format!("History of {path}{lines}{at}")
+        });
         self.ui.set_history_title(title.into());
         self.log.borrow_mut().history = history;
     }
@@ -517,10 +541,11 @@ impl App {
             let log = self.log.borrow();
             let rows = log.rows.rows.borrow();
             let row = rows.iter().zip(&log.changes).find(|((commit, _), _)| commit.hash == hash);
-            row.map(|((commit, _), change)| View::Commit {
+            row.map(|((commit, _), (change, line))| View::Commit {
                 hash: commit.hash.clone(),
                 parent: commit.parents.first().cloned(),
                 change: change.clone(),
+                line: *line,
             })
         };
         if let Some(view) = view {
@@ -590,7 +615,7 @@ impl App {
             // The next page belongs to the old list, and must not replace this read.
             log.loading = true;
             let source = match log.history.clone() {
-                Some((start, path)) => Source::History { start, path },
+                Some(history) => Source::History(history),
                 None => Source::Log(log.scope.clone(), filter),
             };
             (source, log.loaded.clone())

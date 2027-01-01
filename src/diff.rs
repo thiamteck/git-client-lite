@@ -348,6 +348,34 @@ fn worktree_bytes(git: &Git, path: &str) -> Result<Vec<u8>, Content> {
     }
 }
 
+/// Returns the committed lines for lines of a file in a commit, or on the disk.
+pub fn lines_for_history(
+    git: &Git,
+    commit: Option<&str>,
+    path: &str,
+    entry: &Entry,
+    lines: RangeInclusive<usize>,
+) -> Result<Option<RangeInclusive<usize>>, GitError> {
+    let error = |output: &str| GitError { command: format!("git log -L {path}"), output: output.into() };
+    let bytes = match commit {
+        Some(commit) => bytes_at(git, commit, path),
+        None => worktree_bytes(git, &entry.path),
+    };
+    let bytes = bytes.map_err(|_| error("The app cannot read this file."))?;
+    if !has_git_lines(&bytes) {
+        return Err(error("Git counts the lines of this file in another way."));
+    }
+    // The editor has one more line after the last line end, and can have an empty line at the top.
+    let count = bytes.split_inclusive(|byte| *byte == b'\n').count();
+    let lines = (*lines.start()).max(1)..=(*lines.end()).min(count);
+    if lines.is_empty() || commit.is_some() {
+        return Ok(Some(lines).filter(|lines| !lines.is_empty()));
+    }
+    // The file can have a change that the app did not see yet.
+    let blocks = worktree_blocks(git, entry)?;
+    Ok(committed_lines(&blocks.iter().map(|block| block.hunk).collect::<Vec<_>>(), lines))
+}
+
 fn bytes_at(git: &Git, commit: &str, path: &str) -> Result<Vec<u8>, Content> {
     git.run(&["cat-file", "blob", &format!("{commit}:{path}")]).map_err(|_| Content::Missing)
 }
