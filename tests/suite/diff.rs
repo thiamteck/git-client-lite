@@ -247,3 +247,47 @@ fn hides_spaces_in_a_text_with_other_line_numbers() {
     assert_eq!(diff.new, text("上上上上\r\nend 2\r\n"));
     assert!(diff.blocks.is_empty());
 }
+
+#[test]
+fn lines_before_the_commit() {
+    // Line 2 is deleted, lines 5 and 6 are one line now, and two new lines are after line 8.
+    let hunks = [hunk(2, 1, 1, 0), hunk(5, 2, 4, 1), hunk(8, 0, 7, 2)];
+    let lines = |lines| committed_lines(&hunks, lines);
+    assert_eq!([lines(1..=1), lines(2..=2), lines(4..=4)], [Some(1..=1), Some(3..=3), Some(5..=6)]);
+    assert_eq!([lines(3..=5), lines(7..=8), lines(7..=9)], [Some(4..=7), None, Some(9..=9)]);
+    assert_eq!([lines(1..=20), committed_lines(&[], 3..=4)], [Some(1..=20), Some(3..=4)]);
+}
+
+#[test]
+fn finds_the_same_committed_lines_as_git() {
+    let repo = TestRepo::new();
+    repo.write("a", &lines(1..41));
+    repo.commit_all("base");
+    let mut random = crate::lists::Random(3);
+    for _ in 0..60 {
+        let mut text: Vec<String> = lines(1..41).lines().map(String::from).collect();
+        for _ in 0..1 + random.below(5) {
+            let at = random.below(text.len());
+            match random.below(3) {
+                0 => drop(text.remove(at)),
+                1 => text.insert(at, "new".into()),
+                _ => text[at] = "changed".into(),
+            }
+        }
+        repo.write("a", &(text.join("\n") + "\n"));
+        let hunks: Vec<Hunk> = match status::load(&repo.git).unwrap().entries.first() {
+            Some(entry) => worktree_blocks(&repo.git, entry).unwrap().iter().map(|block| block.hunk).collect(),
+            None => vec![],
+        };
+        // Each entry starts with the hash, the committed line, and the line on the disk.
+        let blame = repo.sh(&["blame", "--line-porcelain", "a"]);
+        let committed = blame.lines().filter_map(|line| {
+            let fields: Vec<&str> = line.split(' ').collect();
+            let is_header = fields[0].len() == 40 && fields.len() >= 3 && !fields[0].starts_with("000000");
+            is_header.then(|| (fields[1].parse().unwrap(), fields[2].parse().unwrap()))
+        });
+        for (old, new) in committed.collect::<Vec<(usize, usize)>>() {
+            assert_eq!(committed_lines(&hunks, new..=new), Some(old..=old), "{hunks:?}");
+        }
+    }
+}

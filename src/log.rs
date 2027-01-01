@@ -1,4 +1,6 @@
+use crate::diff::parse_hunks;
 use crate::git::{Git, GitError};
+use std::ops::RangeInclusive;
 use std::thread;
 
 /// Which commits the log shows.
@@ -171,6 +173,50 @@ fn changed_file(record: &str) -> Option<(Commit, Change)> {
     let old_path = fields.next()?.to_string();
     let path = fields.next_back().map_or_else(|| old_path.clone(), String::from);
     Some((commit, Change { status, old_path, path }))
+}
+
+/// Returns the commits that changed some lines of a file, across its renames. The last value is the first of these lines
+/// in the new file. Git shows no change for a merge, so a merge has no line.
+pub fn line_history(
+    git: &Git,
+    start: &str,
+    path: &str,
+    lines: RangeInclusive<usize>,
+) -> Result<Vec<(Commit, Change, Option<usize>)>, GitError> {
+    let (format, range) = (record_format(), format!("-L{},{}:{path}", lines.start(), lines.end()));
+    let options = ["--topo-order", "--decorate=full", DATE, &format, &range, "-M", "--no-color", "--no-show-signature"];
+    let diff = ["--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", start];
+    let out = git.run(&[&["-c", "core.quotePath=false", "log"], &options[..], &diff].concat())?;
+    let out = String::from_utf8_lossy(&out);
+    let mut path = path.to_string();
+    let mut history = vec![];
+    // Each line of a diff has a sign before its text, so only the mark of a commit is at the start of a line.
+    for record in out.trim_start_matches('\x1e').split("\n\x1e") {
+        let mut lines = record.lines();
+        let Some(commit) = lines.next().and_then(parse) else { continue };
+        let (mut change, mut line) = (Change { status: 'M', old_path: path.clone(), path: path.clone() }, None);
+        for text in lines {
+            // Git puts a tab after a name with a space.
+            if let Some(name) = text.strip_prefix("--- a/") {
+                change.old_path = name.trim_end_matches('\t').into();
+            } else if let Some(name) = text.strip_prefix("+++ b/") {
+                change.path = name.trim_end_matches('\t').into();
+            } else if text == "--- /dev/null" {
+                change.status = 'A';
+            } else if let Some(hunk) = parse_hunks(text.as_bytes()).first() {
+                line = Some(hunk.new_start);
+                break;
+            }
+        }
+        if change.status == 'A' {
+            change.old_path = change.path.clone();
+        } else if change.old_path != change.path {
+            change.status = 'R';
+        }
+        path = change.old_path.clone();
+        history.push((commit, change, line));
+    }
+    Ok(history)
 }
 
 fn parse(record: &str) -> Option<Commit> {

@@ -7,10 +7,10 @@ use git_client_lite::status::{self, Entry, Kind};
 use std::collections::HashMap;
 
 /// Simple random numbers, the same in each run.
-struct Random(u64);
+pub struct Random(pub u64);
 
 impl Random {
-    fn below(&mut self, end: usize) -> usize {
+    pub fn below(&mut self, end: usize) -> usize {
         self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         (self.0 >> 33) as usize % end
     }

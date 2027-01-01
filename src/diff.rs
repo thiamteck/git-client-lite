@@ -2,7 +2,7 @@ use crate::git::{Git, GitError};
 use crate::status::{Entry, Kind};
 use crate::text::{Content, MAX_SIZE, decode};
 use crate::words;
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 use std::{fs, thread};
 
 /// A changed block. Line numbers start at 1, as in the output of Git.
@@ -30,6 +30,26 @@ impl Hunk {
 fn range(start: usize, lines: usize) -> (usize, usize) {
     let above = start - (lines > 0) as usize;
     (above, above + lines)
+}
+
+/// Finds the committed lines for lines on the disk. A changed line stands for all old lines of its block, and a new line
+/// for none.
+pub fn committed_lines(hunks: &[Hunk], lines: RangeInclusive<usize>) -> Option<RangeInclusive<usize>> {
+    let (start, end) = (lines.start() - 1, *lines.end());
+    let mut found = vec![];
+    // The first lines after the last block.
+    let (mut old, mut new) = (0, 0);
+    for hunk in hunks {
+        let ((old_start, old_end), (new_start, new_end)) = (hunk.old_range(), hunk.new_range());
+        found.push((old + start.max(new) - new, (old + end.min(new_start)).saturating_sub(new)));
+        if start < new_end && new_start < end {
+            found.push((old_start, old_end));
+        }
+        (old, new) = (old_end, new_end);
+    }
+    found.push((old + start.max(new) - new, (old + end).saturating_sub(new)));
+    found.retain(|(start, end)| start < end);
+    Some(found.first()?.0 + 1..=found.last()?.1)
 }
 
 /// A changed block with its text: the lines after the `@@` line, as Git writes them.

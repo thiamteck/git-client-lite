@@ -405,3 +405,80 @@ fn compares_two_branches() {
     assert_eq!(details.changes.iter().map(|change| change.path.as_str()).collect::<Vec<_>>(), ["a"]);
     assert!(details.message.contains("Left: main") && details.message.contains("Right: side"), "{}", details.message);
 }
+
+/// One line of the history: the subject, the change, and the first line.
+fn line_rows(repo: &TestRepo, start: &str, path: &str, line: usize) -> Vec<(String, Change, Option<usize>)> {
+    let history = line_history(&repo.git, start, path, line..=line).unwrap();
+    history.into_iter().map(|(commit, change, line)| (commit.subject, change, line)).collect()
+}
+
+/// The line 10 changes in several commits, and the file gets another name.
+fn changed_line() -> TestRepo {
+    let repo = TestRepo::new();
+    let mut lines: Vec<String> = (1..=30).map(|i| format!("line {i}")).collect();
+    let save = |name: &str, lines: &[String], message: &str| {
+        repo.write(name, &(lines.join("\n") + "\n"));
+        repo.commit_all(message);
+    };
+    save("a 文.txt", &lines, "first");
+    lines[9] = "\x1e--- a/x".into();
+    save("a 文.txt", &lines, "edit");
+    lines.insert(0, "new".into());
+    lines[20] = "other".into();
+    save("a 文.txt", &lines, "above and below");
+    repo.sh(&["mv", "a 文.txt", "b 文.txt"]);
+    lines[10] = "ten".into();
+    save("b 文.txt", &lines, "rename");
+    repo.sh(&["switch", "-q", "-c", "side"]);
+    lines[10] = "side".into();
+    save("b 文.txt", &lines, "side");
+    repo.sh(&["switch", "-q", "main"]);
+    lines[10] = "main".into();
+    save("b 文.txt", &lines, "main");
+    assert!(repo.git.run(&["merge", "side"]).is_err());
+    lines[10] = "both".into();
+    save("b 文.txt", &lines, "merge");
+    repo
+}
+
+#[test]
+fn follows_a_line() {
+    let repo = changed_line();
+    let (a, b) = ("a 文.txt", "b 文.txt");
+    let expected = [
+        ("merge", change('M', b, b), None),
+        ("side", change('M', b, b), Some(11)),
+        ("main", change('M', b, b), Some(11)),
+        ("rename", change('R', a, b), Some(11)),
+        ("edit", change('M', a, a), Some(10)),
+        ("first", change('A', a, a), Some(10)),
+    ]
+    .map(|(subject, change, line)| (subject.to_string(), change, line));
+    let mut rows = line_rows(&repo, "HEAD", b, 11);
+    // Both sides have the same time.
+    if rows[1].0 == "main" {
+        rows.swap(1, 2);
+    }
+    assert_eq!(rows, expected);
+    assert_eq!(line_rows(&repo, "HEAD~3", a, 11), expected[4..]);
+    assert!(line_history(&repo.git, "HEAD", b, 99..=99).is_err());
+}
+
+#[test]
+fn settings_do_not_change_the_history_of_a_line() {
+    let repo = changed_line();
+    let before = line_rows(&repo, "HEAD", "b 文.txt", 11);
+    for (name, value) in [
+        ("diff.noprefix", "true"),
+        ("diff.mnemonicPrefix", "true"),
+        ("diff.external", "false"),
+        ("diff.renames", "false"),
+        ("color.ui", "always"),
+        ("log.showSignature", "true"),
+        ("core.quotePath", "true"),
+        ("diff.context", "0"),
+    ] {
+        repo.sh(&["config", name, value]);
+        assert_eq!(line_rows(&repo, "HEAD", "b 文.txt", 11), before, "{name}");
+    }
+}
