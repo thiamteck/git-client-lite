@@ -12,6 +12,7 @@ mod merge_view;
 mod options;
 mod ref_actions;
 mod repositories;
+mod settings;
 mod stash_tab;
 mod sync;
 mod view;
@@ -45,6 +46,13 @@ use std::time::Duration;
 use view::View;
 
 slint::include_modules!();
+
+/// The commands of the repository menu.
+const OPEN: &str = "Open...";
+const CLONE: &str = "Clone...";
+const CREATE: &str = "Create Repository...";
+const REMOTES: &str = "Manage Remotes...";
+const SETTINGS: &str = "Settings...";
 
 thread_local! {
     /// The main window. All later windows belong to it, so they stay in front and out of the taskbar.
@@ -80,7 +88,8 @@ modal!(
     PushWindow,
     RemoteWindow,
     RemotesWindow,
-    ResetWindow
+    ResetWindow,
+    SettingsWindow
 );
 
 /// A value that arrives later, also from another thread.
@@ -326,9 +335,10 @@ impl App {
         ui.on_open_recent(move |i| this.open_recent(i as usize));
         let this = app.clone();
         ui.on_repo_menu(move |x, y| {
-            let mut items = vec![item("Open...", ""), item("Clone...", ""), item("Create Repository...", "")];
-            let enabled = this.root().is_some() && this.writing.borrow().is_none();
-            items.push(MenuItem { enabled, ..item("Manage Remotes...", "") });
+            let idle = this.root().is_some() && this.writing.borrow().is_none();
+            let commands = [(OPEN, true), (CLONE, true), (CREATE, true), (REMOTES, idle), (SETTINGS, true)];
+            let mut items: Vec<_> =
+                commands.iter().map(|(text, enabled)| MenuItem { enabled: *enabled, ..item(text, "") }).collect();
             items.push(MenuItem { header: true, ..item("Recent", "") });
             let recent = items.len();
             items.extend(this.state.borrow().recent.iter().map(|folder| {
@@ -337,13 +347,14 @@ impl App {
             }));
             let about = items.len() + 1;
             items.extend([MenuItem { header: true, ..item("Help", "") }, item("About Git Client Lite", "")]);
-            this.menu(x, y, items, false, move |app, i| match i {
-                0 => app.pick_folder(),
-                1 => spawn(app.clone().clone_repository()),
-                2 => spawn(app.clone().create_repository()),
-                3 => spawn(app.clone().manage_remotes()),
-                i if i == about => spawn(app.clone().about()),
-                i => app.open_recent(i - recent),
+            this.menu(x, y, items, false, move |app, i| match commands.get(i) {
+                Some((OPEN, _)) => app.pick_folder(),
+                Some((CLONE, _)) => spawn(app.clone().clone_repository()),
+                Some((CREATE, _)) => spawn(app.clone().create_repository()),
+                Some((REMOTES, _)) => spawn(app.clone().manage_remotes()),
+                Some(_) => spawn(app.clone().settings()),
+                None if i == about => spawn(app.clone().about()),
+                None => app.open_recent(i - recent),
             });
         });
         app

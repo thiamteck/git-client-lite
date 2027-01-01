@@ -1,0 +1,27 @@
+//! The settings window.
+
+use super::{App, SettingsWindow};
+use crate::notes;
+use std::rc::Rc;
+
+impl App {
+    pub async fn settings(self: Rc<Self>) {
+        let (root, git) = (self.root(), self.git.borrow().clone());
+        let notes = match git.as_ref().map(notes::load).transpose() {
+            Ok(notes) => notes.unwrap_or_default(),
+            Err(error) => return self.error("The app cannot read the settings", &error.to_string()).await,
+        };
+        let window = SettingsWindow::new().unwrap();
+        let name = root.as_ref().and_then(|root| root.file_name()).unwrap_or_default();
+        window.set_repository(name.to_string_lossy().as_ref().into());
+        window.set_protected(notes.protected().into());
+        let accepted = self.modal(&window, false, |window, reply| window.on_done(move |accepted| reply.send(accepted)));
+        if !accepted.await {
+            return;
+        }
+        let protected = window.get_protected();
+        if protected != notes.protected() && self.root() == root {
+            self.change_notes(|notes| notes.protected = Some(protected.trim().into())).await;
+        }
+    }
+}

@@ -4,6 +4,7 @@ import { MenuWindow, MenuItem } from "menu.slint";
 import { CloneWindow, RemoteWindow, RemotesWindow, RemoteRow, RemoteAction } from "repository.slint";
 import { DialogWindow, CommitOptionsWindow } from "dialog.slint";
 import { AboutWindow } from "about.slint";
+import { SettingsWindow } from "settings.slint";
 import { PushWindow, PushRow, PushChoice } from "push.slint";
 import { MessageWindow, ResetWindow } from "history.slint";
 import { CommitTab, CommitRow, Check } from "commit.slint";
@@ -11,7 +12,7 @@ import { FilesTab, StashTab, FileRow } from "files.slint";
 import { ConsolePanel, ConsoleRow } from "console.slint";
 import { LogPanel, LogFilter, BranchRow, LogRow, LogLabel, GraphLine } from "log.slint";
 
-export { CloneWindow, RemoteWindow, RemotesWindow, RemoteRow, RemoteAction, MessageWindow, ResetWindow, MenuWindow, MenuItem, AboutWindow, DialogWindow, CommitOptionsWindow, PushWindow, PushRow, PushChoice, CommitRow, Check, FileRow, BranchRow, LogRow, LogLabel, GraphLine, ConsoleRow }
+export { SettingsWindow, CloneWindow, RemoteWindow, RemotesWindow, RemoteRow, RemoteAction, MessageWindow, ResetWindow, MenuWindow, MenuItem, AboutWindow, DialogWindow, CommitOptionsWindow, PushWindow, PushRow, PushChoice, CommitRow, Check, FileRow, BranchRow, LogRow, LogLabel, GraphLine, ConsoleRow }
 
 export component Main inherits Window {
     in property <string> repo-name;
