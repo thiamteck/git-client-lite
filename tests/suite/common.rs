@@ -25,6 +25,13 @@ impl TestRepo {
         TestRepo::at(dir)
     }
 
+    /// Adds a linked worktree with a new branch.
+    pub fn worktree(&self, branch: &str) -> TestRepo {
+        let dir = tempfile::tempdir().unwrap();
+        self.sh(&["worktree", "add", "-q", "-b", branch, dir.path().to_str().unwrap()]);
+        TestRepo { git: Git::open(dir.path()).unwrap(), _dir: dir }
+    }
+
     /// A merge of `side` into `main` with a conflict in the file `a`.
     pub fn conflict() -> TestRepo {
         TestRepo::merge_of(&[("a", "base\n")], &[("a", "main\n")], &[("a", "side\n")])

@@ -1,6 +1,5 @@
 use crate::common::TestRepo;
 use git_client_lite::diff::parse_blocks;
-use git_client_lite::git::Git;
 use git_client_lite::lists::Lists;
 use git_client_lite::notes::{Notes, format, load, parse, save};
 use std::collections::BTreeMap;
@@ -74,20 +73,58 @@ fn a_damaged_file_keeps_its_other_lines() {
     assert!(load(&repo.git).is_err());
 }
 
-#[test]
-fn each_worktree_has_its_own_notes() {
+fn with_commit() -> TestRepo {
     let repo = TestRepo::new();
     repo.write("a", "a\n");
     repo.commit_all("base");
-    assert_eq!(load(&repo.git).unwrap(), Notes::default());
-    let folder = tempfile::tempdir().unwrap();
-    let other = folder.path().join("w");
-    repo.sh(&["worktree", "add", "-q", other.to_str().unwrap()]);
-    let other = Git::open(&other).unwrap();
+    repo
+}
+
+#[test]
+fn worktrees_share_values() {
+    let repo = with_commit();
+    let other = repo.worktree("other");
     save(&repo.git, &notes()).unwrap();
-    assert_eq!((load(&repo.git).unwrap(), load(&other).unwrap()), (notes(), Notes::default()));
-    // A second save replaces the file.
+    assert_eq!(load(&repo.git).unwrap(), notes());
+    // Each worktree has its own changes, so the lists are not shared.
+    assert_eq!(load(&other.git).unwrap(), Notes { lists: Lists::default(), ..notes() });
+
+    let mut lists = Lists::default();
+    lists.add("Only here");
+    let changed = Notes { lists, protected: Some("dev".into()), ..Notes::default() };
+    save(&other.git, &changed).unwrap();
+    assert_eq!(load(&other.git).unwrap(), changed);
+    assert_eq!(load(&repo.git).unwrap(), Notes { lists: notes().lists, ..changed });
     save(&repo.git, &Notes::default()).unwrap();
     assert_eq!(load(&repo.git).unwrap(), Notes::default());
     assert_eq!(repo.sh(&["status", "--short"]), "");
+}
+
+#[test]
+fn values_of_an_older_version() {
+    let repo = with_commit();
+    let other = repo.worktree("other");
+    let (own, shared) = (other.git.git_path("git-client-lite.txt"), repo.git.git_path("git-client-lite.txt"));
+    std::fs::write(&own, format(&notes())).unwrap();
+    assert_eq!(load(&other.git).unwrap(), notes());
+    std::fs::write(&shared, "sign_off=false\nno_star=refs/heads/a=b\nprotected=\n").unwrap();
+    let loaded = load(&other.git).unwrap();
+    assert_eq!((loaded.sign_off, loaded.protected()), (false, ""));
+    assert_eq!((loaded.stars["refs/heads/a=b"], loaded.stars["refs/remotes/origin/文"]), (false, true));
+    // The first save moves the values.
+    std::fs::remove_file(&shared).unwrap();
+    save(&other.git, &notes()).unwrap();
+    assert_eq!(parse(&std::fs::read_to_string(&own).unwrap()), Notes { lists: lists(), ..Notes::default() });
+    save(&other.git, &Notes { sign_off: false, ..notes() }).unwrap();
+    assert!(!load(&other.git).unwrap().sign_off);
+}
+
+#[test]
+fn a_damaged_shared_file_stops_a_save() {
+    let repo = with_commit();
+    let other = repo.worktree("other");
+    std::fs::create_dir(repo.git.git_path("git-client-lite.txt")).unwrap();
+    assert!(load(&other.git).is_err());
+    assert!(save(&other.git, &notes()).is_err());
+    assert!(!other.git.git_path("git-client-lite.txt").exists());
 }

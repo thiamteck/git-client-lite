@@ -1,4 +1,5 @@
 //! What the app remembers about one repository. The file is in the `.git` folder, so it disappears with the repository.
+//! All worktrees share the file of the main folder, but each one has its own changelists in its own Git folder.
 
 use crate::git::{Git, GitError};
 use crate::lists::Lists;
@@ -56,18 +57,41 @@ pub fn format(notes: &Notes) -> String {
 }
 
 pub fn load(git: &Git) -> Result<Notes, GitError> {
-    let file = git.git_path(FILE);
-    match fs::read(&file) {
-        Ok(bytes) => Ok(parse(&String::from_utf8_lossy(&bytes))),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(Notes::default()),
-        Err(error) => Err(failed("read", &file, error)),
+    let (own, shared) = (read(&git.git_path(FILE))?, read(&git.common_path(FILE))?);
+    let Some(mut shared) = shared else { return Ok(own.unwrap_or_default()) };
+    let own = own.unwrap_or_default();
+    // A worktree from a version before 0.9.0 has its own values.
+    for (name, on) in own.stars {
+        shared.stars.entry(name).or_insert(on);
+    }
+    Ok(Notes { lists: own.lists, protected: shared.protected.or(own.protected), ..shared })
+}
+
+pub fn save(git: &Git, notes: &Notes) -> Result<(), GitError> {
+    let (own, shared) = (git.git_path(FILE), git.common_path(FILE));
+    if own == shared {
+        return write(&own, notes);
+    }
+    let old = read(&shared)?;
+    let new = Notes { lists: old.as_ref().map_or_else(Lists::default, |old| old.lists.clone()), ..notes.clone() };
+    if old.as_ref() != Some(&new) {
+        write(&shared, &new)?;
+    }
+    write(&own, &Notes { lists: notes.lists.clone(), ..Notes::default() })
+}
+
+fn read(file: &Path) -> Result<Option<Notes>, GitError> {
+    match fs::read(file) {
+        Ok(bytes) => Ok(Some(parse(&String::from_utf8_lossy(&bytes)))),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(failed("read", file, error)),
     }
 }
 
 /// Writes a new file first, so that a crash leaves no half file.
-pub fn save(git: &Git, notes: &Notes) -> Result<(), GitError> {
-    let (file, new) = (git.git_path(FILE), git.git_path("git-client-lite.txt.new"));
-    fs::write(&new, format(notes)).and_then(|()| fs::rename(&new, &file)).map_err(|error| failed("write", &file, error))
+fn write(file: &Path, notes: &Notes) -> Result<(), GitError> {
+    let new = file.with_extension("txt.new");
+    fs::write(&new, format(notes)).and_then(|()| fs::rename(&new, file)).map_err(|error| failed("write", file, error))
 }
 
 fn failed(action: &str, file: &Path, error: Error) -> GitError {

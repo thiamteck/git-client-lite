@@ -29,6 +29,8 @@ pub struct Git {
     root: PathBuf,
     /// The Git folder of this worktree. In a linked worktree, it is not `<root>/.git`.
     folder: PathBuf,
+    /// The Git folder that all worktrees share.
+    common: PathBuf,
     env: Vec<(String, PathBuf)>,
     recorder: Option<Recorder>,
 }
@@ -95,10 +97,12 @@ impl Git {
         let version = version.map_err(|_| OpenError::GitMissing)?;
         check_version(&String::from_utf8_lossy(&version.stdout))?;
         let git = Git::outside(folder);
-        match git.text(&["rev-parse", "--show-toplevel", "--absolute-git-dir"]) {
+        let paths = ["--show-toplevel", "--absolute-git-dir", "--path-format=absolute", "--git-common-dir"];
+        match git.text(&[&["rev-parse"], &paths[..]].concat()) {
             Ok(paths) => {
-                let (root, folder) = paths.split_once('\n').unwrap_or((&paths, ""));
-                Ok(Git { root: root.into(), folder: folder.into(), env: vec![], recorder: None })
+                let mut paths = paths.lines().map(PathBuf::from);
+                let mut next = || paths.next().unwrap_or_default();
+                Ok(Git { root: next(), folder: next(), common: next(), env: vec![], recorder: None })
             }
             Err(error) if folder.is_dir() && !error.output.contains("not a git repository") => {
                 Err(OpenError::Refused(error.output))
@@ -109,7 +113,8 @@ impl Git {
 
     /// Runs commands in a folder that is not a repository, such as a clone.
     pub fn outside(folder: &Path) -> Git {
-        Git { root: folder.to_path_buf(), folder: PathBuf::new(), env: vec![], recorder: None }
+        let root = folder.to_path_buf();
+        Git { root, folder: PathBuf::new(), common: PathBuf::new(), env: vec![], recorder: None }
     }
 
     pub fn root(&self) -> &Path {
@@ -170,6 +175,11 @@ impl Git {
     /// Returns the path of a file that belongs to this worktree, such as `index` or `MERGE_HEAD`.
     pub fn git_path(&self, name: &str) -> PathBuf {
         self.folder.join(name)
+    }
+
+    /// Returns the path of a file that belongs to all worktrees.
+    pub fn common_path(&self, name: &str) -> PathBuf {
+        self.common.join(name)
     }
 
     /// Tells if the current branch has a commit.

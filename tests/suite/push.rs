@@ -113,6 +113,15 @@ fn the_user_chooses_the_protected_branches() {
 }
 
 #[test]
+fn a_worktree_protects_the_same_branches() {
+    let (_dir, _, repo) = remote();
+    let other = repo.worktree("dev");
+    assert!(!outgoing(&other.git).unwrap().protected);
+    notes::save(&repo.git, &Notes { protected: Some("dev".into()), ..Notes::default() }).unwrap();
+    assert!(outgoing(&other.git).unwrap().protected);
+}
+
+#[test]
 fn a_list_that_the_app_cannot_read_stops_the_push() {
     let (_dir, _, repo) = remote();
     std::fs::create_dir(repo.git.git_path("git-client-lite.txt")).unwrap();
