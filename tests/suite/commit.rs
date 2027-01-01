@@ -12,7 +12,7 @@ fn commit_paths(git: &Git, paths: &[&str], amend: bool) -> Result<(), GitError> 
     let entries: Vec<Entry> =
         status::load(git).unwrap().entries.into_iter().filter(|e| paths.contains(&e.path.as_str())).collect();
     assert!(entries.len() >= paths.len(), "missing entries: {entries:?}");
-    commit(git, &entries, &HashMap::new(), "message", amend)
+    commit(git, &entries, &HashMap::new(), "message", &Options { amend, ..Options::default() })
 }
 
 fn last_commit(repo: &TestRepo) -> String {
@@ -121,7 +121,7 @@ fn commits_removal_from_index() {
     repo.sh(&["rm", "-q", "--cached", "b"]);
     let entries: Vec<Entry> =
         status::load(&repo.git).unwrap().entries.into_iter().filter(|e| e.kind == Kind::Deleted).collect();
-    commit(&repo.git, &entries, &HashMap::new(), "message", false).unwrap();
+    commit(&repo.git, &entries, &HashMap::new(), "message", &Options::default()).unwrap();
     assert_eq!(last_commit(&repo), "D\tb");
     assert_eq!(status_text(&repo), "?? b");
 }
@@ -177,7 +177,7 @@ fn amend_message_only() {
     repo.write("b", "two\n");
     repo.sh(&["add", "b"]);
     let files = last_commit(&repo);
-    commit(&repo.git, &[], &HashMap::new(), "new subject", true).unwrap();
+    commit(&repo.git, &[], &HashMap::new(), "new subject", &Options { amend: true, ..Options::default() }).unwrap();
     assert_eq!(repo.sh(&["log", "--format=%s"]), "new subject");
     assert_eq!(last_commit(&repo), files);
     assert_eq!(status_text(&repo), "M  b");
@@ -195,7 +195,7 @@ fn amend_with_a_file() {
 #[test]
 fn message_keeps_hash_lines() {
     let repo = three_files();
-    commit(&repo.git, &[], &HashMap::new(), "a\n\n#12 fixed", true).unwrap();
+    commit(&repo.git, &[], &HashMap::new(), "a\n\n#12 fixed", &Options { amend: true, ..Options::default() }).unwrap();
     assert_eq!(last_message(&repo.git), "a\n\n#12 fixed");
 }
 
@@ -208,7 +208,7 @@ fn merge_commit() {
     assert!(!has_conflict_markers(repo.read("a").as_bytes()));
     mark_resolved(&repo.git, "a").unwrap();
     repo.write("a", "both, again\n");
-    commit_merge(&repo.git, "merged").unwrap();
+    commit_merge(&repo.git, "merged", false).unwrap();
     assert_eq!(repo.sh(&["log", "-1", "--format=%s %p"]).split(' ').count(), 3);
     assert_eq!(repo.sh(&["show", "HEAD:a"]), "both, again");
 }
@@ -220,7 +220,7 @@ fn a_failed_merge_commit_and_an_abort_keep_other_changes() {
     repo.write("x", "local\n");
     mark_resolved(&repo.git, "a").unwrap();
     failing_hook(&repo);
-    assert!(commit_merge(&repo.git, "merged").is_err());
+    assert!(commit_merge(&repo.git, "merged", false).is_err());
     git_client_lite::pick::abort(&repo.git, git_client_lite::status::Operation::Merge).unwrap();
     assert_eq!(repo.read("x"), "local\n");
 }
@@ -350,7 +350,13 @@ fn second_block(repo: &TestRepo, path: &str) -> HashMap<String, Choice> {
 }
 
 fn commit_all_with(repo: &TestRepo, parts: &HashMap<String, Choice>, amend: bool) -> Result<(), GitError> {
-    commit(&repo.git, &status::load(&repo.git).unwrap().entries, parts, "message", amend)
+    commit(
+        &repo.git,
+        &status::load(&repo.git).unwrap().entries,
+        parts,
+        "message",
+        &Options { amend, ..Options::default() },
+    )
 }
 
 fn ten_lines() -> TestRepo {
@@ -468,4 +474,66 @@ fn lists_the_messages_of_earlier_commits() {
     }
     let messages = recent_messages(&repo.git);
     assert_eq!((messages.len(), messages[0].as_str(), messages[24].as_str()), (25, "number 29", "number 5"));
+}
+
+const SAM: &str = "Sam Reader <sam@example.invalid>";
+
+/// Returns the author, the name of the committer, and the number of sign-off lines of the last commit.
+fn people(repo: &TestRepo) -> (String, String, usize) {
+    let show = |format: &str| repo.sh(&["log", "-1", &format!("--format={format}")]);
+    let lines = show("%B").lines().filter(|line| *line == "Signed-off-by: Test <test@example.invalid>").count();
+    (show("%an <%ae>"), show("%cn"), lines)
+}
+
+#[test]
+fn an_author_and_a_sign_off() {
+    let sam = Options { author: Some(SAM.into()), sign_off: true, ..Options::default() };
+    let expected = (SAM.to_string(), "Test".to_string(), 1);
+    // A complete file, and a file with a choice of blocks. The second one uses another way to commit.
+    for parts in [false, true] {
+        let repo = ten_lines();
+        let parts = if parts { second_block(&repo, "a") } else { HashMap::new() };
+        let entries = status::load(&repo.git).unwrap().entries;
+        commit(&repo.git, &entries, &parts, "message", &sam).unwrap();
+        assert_eq!(people(&repo), expected);
+        let amend = Options { amend: true, sign_off: true, author: None };
+        commit(&repo.git, &[], &HashMap::new(), &last_message(&repo.git), &amend).unwrap();
+        assert_eq!(people(&repo), expected);
+    }
+}
+
+#[test]
+fn a_sign_off_in_an_operation() {
+    let repo = TestRepo::conflict();
+    repo.write("a", "solved\n");
+    repo.sh(&["add", "a"]);
+    commit_merge(&repo.git, "merged", true).unwrap();
+    assert_eq!(people(&repo).2, 1);
+
+    let repo = TestRepo::two_sides();
+    repo.sh(&["switch", "-q", "side"]);
+    repo.sh(&["commit", "-q", "--amend", "--no-edit", "--author", SAM]);
+    repo.sh(&["switch", "-q", "main"]);
+    assert!(repo.git.run(&["cherry-pick", "side"]).is_err());
+    repo.write("a", "solved\n");
+    commit_operation(&repo.git, &["a"], "picked", true).unwrap();
+    assert_eq!(people(&repo), (SAM.into(), "Test".into(), 1));
+}
+
+#[test]
+fn knows_the_form_of_an_author() {
+    assert!(is_author(SAM));
+    for text in ["", "Sam", "<a@b>", " <a@b>", "Sam <>", "Sam <a> <b>", "Sam <a>\n", "S\nam <a>", "Sam <a> x"] {
+        assert!(!is_author(text), "{text:?}");
+    }
+}
+
+#[test]
+fn lists_the_last_authors() {
+    let repo = TestRepo::new();
+    assert!(recent_authors(&repo.git).is_empty());
+    for author in [SAM, "Ann <ann@example.invalid>", SAM] {
+        repo.sh(&["commit", "-q", "--allow-empty", "-m", "x", "--author", author]);
+    }
+    assert_eq!(recent_authors(&repo.git), [SAM, "Ann <ann@example.invalid>"]);
 }

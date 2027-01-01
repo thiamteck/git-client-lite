@@ -675,12 +675,12 @@ impl App {
         let sent = message.clone();
         let job = move |git: &_, _: &_| -> Result<(), GitError> {
             match operation {
-                Operation::Merge => commit::commit_merge(git, &message),
+                Operation::Merge => commit::commit_merge(git, &message, false),
                 Operation::CherryPick | Operation::Revert => {
                     let paths: Vec<_> = entries.iter().map(|entry| entry.path.as_str()).collect();
-                    commit::commit_operation(git, &paths, &message)
+                    commit::commit_operation(git, &paths, &message, false)
                 }
-                _ => commit::commit(git, &entries, &parts, &message, amend),
+                _ => commit::commit(git, &entries, &parts, &message, &commit::Options { amend, ..Default::default() }),
             }
         };
         if !self.write("Commit", job).await {

@@ -5,6 +5,38 @@ use crate::status::{Entry, Kind};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 
+#[derive(Clone, Debug, Default)]
+pub struct Options {
+    pub amend: bool,
+    /// "Name <email>". Without it, Git uses its own user, or the author of the amended commit.
+    pub author: Option<String>,
+    pub sign_off: bool,
+}
+
+/// Returns the start of a commit command.
+fn command<'a>(message: &'a str, options: &'a Options) -> Vec<&'a str> {
+    let mut args = vec!["commit", "--quiet", "-m", message];
+    args.extend(options.amend.then_some("--amend"));
+    args.extend(options.sign_off.then_some("--signoff"));
+    args.extend(options.author.iter().flat_map(|author| ["--author", author]));
+    args
+}
+
+/// Tells if the text has the form "Name <email>". With another text, Git searches the log for a person.
+pub fn is_author(text: &str) -> bool {
+    let parts = text.strip_suffix('>').and_then(|text| text.split_once(" <"));
+    parts.is_some_and(|(name, email)| {
+        [name, email].iter().all(|part| !part.trim().is_empty() && !part.contains(['<', '>', '\n', '\r']))
+    })
+}
+
+/// Returns the authors of the last commits, the newest first.
+pub fn recent_authors(git: &Git) -> Vec<String> {
+    let text = git.text(&["log", "-1000", "--format=%an <%ae>"]).unwrap_or_default();
+    let mut seen = HashSet::new();
+    text.lines().filter(|author| seen.insert(*author)).map(String::from).collect()
+}
+
 /// Commits the content on disk of `entries`. All other staged files stay staged.
 /// `parts` has the paths of the files from which the commit takes only the checked blocks.
 pub fn commit(
@@ -12,7 +44,7 @@ pub fn commit(
     entries: &[Entry],
     parts: &HashMap<String, Choice>,
     message: &str,
-    amend: bool,
+    options: &Options,
 ) -> Result<(), GitError> {
     let patches = patches(git, entries, parts)?;
     // `git commit --only` adds a removed path again if it finds it on disk. This can be an ignored file,
@@ -23,13 +55,11 @@ pub fn commit(
         _ => false,
     });
     if special || !patches.is_empty() {
-        return commit_with_temporary_index(git, entries, patches, message, amend);
+        return commit_with_temporary_index(git, entries, patches, command(message, options));
     }
 
-    let mut args = vec!["commit", "--quiet", "--only", "-m", message];
-    if amend {
-        args.push("--amend");
-    }
+    let mut args = command(message, options);
+    args.insert(2, "--only");
     if entries.is_empty() {
         return git.run(&args).map(drop);
     }
@@ -73,8 +103,7 @@ fn commit_with_temporary_index(
     git: &Git,
     entries: &[Entry],
     patches: Vec<(&Entry, Vec<u8>)>,
-    message: &str,
-    amend: bool,
+    command: Vec<&str>,
 ) -> Result<(), GitError> {
     let copy = git.git_path("lite-index");
     let io_error = |e: std::io::Error| GitError { command: "copy the index".into(), output: e.to_string() };
@@ -88,10 +117,6 @@ fn commit_with_temporary_index(
     remove.extend(old_paths(entries));
     remove.retain(|path| !add.contains(path));
 
-    let mut args = vec!["commit", "--quiet", "-m", message];
-    if amend {
-        args.push("--amend");
-    }
     let result = (|| {
         temporary.run(&["reset", "--quiet"])?;
         if !remove.is_empty() {
@@ -111,7 +136,7 @@ fn commit_with_temporary_index(
             }
             part::apply(&temporary, &[], &["--cached"], patch)?;
         }
-        temporary.run(&args)
+        temporary.run(&command)
     })();
     let _ = fs::remove_file(&copy);
     result?;
@@ -130,14 +155,15 @@ fn old_paths(entries: &[Entry]) -> impl Iterator<Item = &str> {
 }
 
 /// Commits a merge without open conflicts. Git allows only a commit of all changes here.
-pub fn commit_merge(git: &Git, message: &str) -> Result<(), GitError> {
+pub fn commit_merge(git: &Git, message: &str, sign_off: bool) -> Result<(), GitError> {
     // If this fails, `--all` stages nothing. An abort of the merge discards staged changes.
-    git.run(&["commit", "--quiet", "--all", "-m", message]).map(drop)
+    let options = Options { sign_off, ..Options::default() };
+    git.run(&[command(message, &options), vec!["--all"]].concat()).map(drop)
 }
 
 /// Commits a cherry-pick or a revert without open conflicts. Git allows no choice of files here, but it commits
 /// only staged files. So this stages the files again, and leaves all other changes.
-pub fn commit_operation(git: &Git, paths: &[&str], message: &str) -> Result<(), GitError> {
+pub fn commit_operation(git: &Git, paths: &[&str], message: &str, sign_off: bool) -> Result<(), GitError> {
     // Git does not find a file again whose deletion is already staged.
     let deleted = git.run(&["diff", "--cached", "--name-only", "--no-renames", "--diff-filter=D", "-z"])?;
     let deleted = String::from_utf8_lossy(&deleted);
@@ -147,7 +173,7 @@ pub fn commit_operation(git: &Git, paths: &[&str], message: &str) -> Result<(), 
     if !paths.is_empty() {
         git.run_paths(&["add", "--all", "--force"], &paths)?;
     }
-    git.run(&["commit", "--quiet", "-m", message]).map(drop)
+    git.run(&command(message, &Options { sign_off, ..Options::default() })).map(drop)
 }
 
 /// Returns the message that Git prepared for the operation, without its comments.

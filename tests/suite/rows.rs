@@ -36,7 +36,7 @@ fn commit_rows(repo: &TestRepo, rows: &[(usize, usize)]) -> String {
     let blocks = worktree_blocks(&repo.git, &entry).unwrap();
     let mut choice = Choice::new(&blocks, false);
     assert!(choice.include(&blocks, rows));
-    commit(&repo.git, &[entry], &HashMap::from([(path.clone(), choice)]), "rows", false).unwrap();
+    commit(&repo.git, &[entry], &HashMap::from([(path.clone(), choice)]), "rows", &Default::default()).unwrap();
     assert_eq!(repo.read(&path), disk);
     String::from_utf8(repo.git.run(&["show", &format!("HEAD:{path}")]).unwrap()).unwrap()
 }

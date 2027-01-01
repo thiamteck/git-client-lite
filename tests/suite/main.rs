@@ -13,6 +13,7 @@ mod history;
 mod ignore;
 mod log;
 mod merge;
+mod notes;
 mod part;
 mod pick;
 mod push;

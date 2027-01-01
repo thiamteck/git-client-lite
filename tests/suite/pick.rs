@@ -21,7 +21,7 @@ fn commits_a_solved_cherry_pick() {
     assert_eq!(load(&repo.git).unwrap().operation_files, HashSet::from(["a".to_string()]));
     accept(&repo.git, "a", Take::Theirs).unwrap();
     repo.write("a", "edited after it was solved\n");
-    commit_operation(&repo.git, &["a"], "picked").unwrap();
+    commit_operation(&repo.git, &["a"], "picked", false).unwrap();
     assert_eq!(repo.sh(&["show", "HEAD:a"]), "edited after it was solved");
     assert_eq!(repo.sh(&["log", "-1", "--format=%an %cn %s"]), "Ann Test picked");
     assert_eq!(status_text(&repo), " M b;");
@@ -36,7 +36,7 @@ fn accept_yours_keeps_the_file_in_the_operation() {
     let status = load(&repo.git).unwrap();
     assert!(status.entries.is_empty() && status.operation_files.contains("a"));
     repo.write("a", "edited\n");
-    commit_operation(&repo.git, &["a"], "picked").unwrap();
+    commit_operation(&repo.git, &["a"], "picked", false).unwrap();
     assert_eq!(repo.sh(&["show", "HEAD:a"]), "edited");
 }
 
@@ -167,7 +167,7 @@ fn a_failing_hook_keeps_the_operation_open() {
     assert_eq!(cherry_pick(&repo.git, &side(&repo)).unwrap(), Outcome::Conflicts);
     accept(&repo.git, "a", Take::Theirs).unwrap();
     failing_hook(&repo, "commit-msg");
-    let error = commit_operation(&repo.git, &["a"], "picked").unwrap_err();
+    let error = commit_operation(&repo.git, &["a"], "picked", false).unwrap_err();
     assert!(error.output.contains("hook says no"));
     assert_eq!(load(&repo.git).unwrap().operation, Operation::CherryPick);
 }
@@ -205,7 +205,7 @@ fn a_known_solution_waits_for_the_commit() {
     let before = head(&repo);
     assert_eq!(cherry_pick(&repo.git, &side(&repo)).unwrap(), Outcome::Conflicts);
     repo.write("a", "solved\n");
-    commit_operation(&repo.git, &["a"], "picked").unwrap();
+    commit_operation(&repo.git, &["a"], "picked", false).unwrap();
     repo.sh(&["reset", "-q", "--hard", &before]);
     // Git now solves the conflict without help, but it does not commit.
     assert_eq!(cherry_pick(&repo.git, &side(&repo)).unwrap(), Outcome::Conflicts);
@@ -266,7 +266,7 @@ fn commits_a_solved_revert_with_a_deleted_file() {
     assert_eq!(revert(&repo.git, &commit).unwrap(), Outcome::Conflicts);
     accept(&repo.git, "a", Take::Theirs).unwrap();
     repo.write("other", "unversioned\n");
-    commit_operation(&repo.git, &["a", "n"], "reverted").unwrap();
+    commit_operation(&repo.git, &["a", "n"], "reverted", false).unwrap();
     assert_eq!(repo.sh(&["show", "--format=", "--name-status", "HEAD"]), "M\ta\nD\tn");
     assert_eq!(status_text(&repo), "?? other;");
 }
@@ -282,7 +282,7 @@ fn commits_only_a_deletion() {
     repo.write("other", "unversioned\n");
     assert_eq!(cherry_pick(&repo.git, &side(&repo)).unwrap(), Outcome::Conflicts);
     accept(&repo.git, "a", Take::Theirs).unwrap();
-    commit_operation(&repo.git, &["a"], "picked").unwrap();
+    commit_operation(&repo.git, &["a"], "picked", false).unwrap();
     assert_eq!(repo.sh(&["show", "--format=", "--name-status", "HEAD"]), "D\ta");
     assert_eq!(status_text(&repo), " M b;?? other;");
 }

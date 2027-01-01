@@ -109,7 +109,7 @@ fn texts_are_utf_8_with_other_settings_of_the_user() {
     repo.sh(&["config", "user.name", "王芳"]);
     repo.write("a", "one\n");
     let entries = status::load(&repo.git).unwrap().entries;
-    commit::commit(&repo.git, &entries, &HashMap::new(), "修复订单", false).unwrap();
+    commit::commit(&repo.git, &entries, &HashMap::new(), "修复订单", &Default::default()).unwrap();
     assert!(!repo.sh(&["cat-file", "commit", "HEAD"]).contains("\nencoding "));
     assert_eq!(commit::last_message(&repo.git), "修复订单");
     let commits = log::load(&repo.git, &Scope::All, &Filter::default(), 0).unwrap();

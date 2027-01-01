@@ -31,7 +31,7 @@ fn records_the_commands_of_a_commit() {
     repo.write("a.txt", "two\n");
     let entries = status::load(&repo.git).unwrap().entries;
     let (git, records) = recorded(&repo);
-    commit(&git, &entries, &HashMap::new(), "My change", false).unwrap();
+    commit(&git, &entries, &HashMap::new(), "My change", &Default::default()).unwrap();
     let all: Vec<String> = records.lock().unwrap().iter().map(text).collect();
     let all = all.join("\n");
     assert!(all.contains("git commit --quiet --only -m \"My change\" --pathspec-from-file=-"), "{all}");
