@@ -1,9 +1,12 @@
 //! The edit in the right side of a diff, and its save.
 
-use super::{App, DialogWindow, OWNER, Reply, background, dialog_window, spawn};
+use super::{App, DialogWindow, MenuItem, OWNER, Reply, background, dialog_window, item, spawn};
 use crate::edit::{self, Base, Saved};
+use crate::editor::Editor;
+use crate::part::{Half, rows_at};
 use crate::status::Entry;
 use crate::win;
+use slint::ComponentHandle;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -18,6 +21,9 @@ pub struct Edit {
     /// The user knows that the app cannot save this edit.
     pub warned: bool,
 }
+
+const SPLIT: &str = "Split Chunks and Include Selected Lines into Commit";
+const JOIN: &str = "Join Lines";
 
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Answer {
@@ -173,6 +179,75 @@ impl App {
             self.clone().load_view_now().await;
         }
         true
+    }
+
+    /// The menu of the editor. The position is on the screen.
+    pub fn editor_menu(self: &Rc<Self>, pane: usize, x: i32, y: i32) {
+        let (Some(owner), Some(commands)) =
+            (OWNER.get(), self.editor.borrow().as_ref().map(|editor| editor.commands(pane)))
+        else {
+            return;
+        };
+        let (x, y) = win::from_screen(owner, x, y);
+        let scale = self.ui.window().scale_factor();
+        let mut items = vec![];
+        if self.shown_blocks.borrow().is_some() {
+            let rows = self.selected_rows(pane);
+            let splits = self.split_blocks(&rows);
+            // The blocks of an edited text are not known yet. The command loads them first.
+            items.push(MenuItem { enabled: self.is_stale() || !rows.is_empty(), ..item(SPLIT, "") });
+            items.push(MenuItem { enabled: self.is_stale() || !splits.is_empty(), ..item(JOIN, "") });
+        }
+        let first = items.len();
+        items.extend(commands.iter().map(|(text, _, enabled)| MenuItem { enabled: *enabled, ..item(text, "") }));
+        self.menu(x as f32 / scale, y as f32 / scale, items, false, move |app, i| match i.checked_sub(first) {
+            Some(i) => {
+                if let Some(editor) = &*app.editor.borrow() {
+                    editor.command(pane, commands[i].1);
+                }
+            }
+            None => spawn(app.clone().split_or_join(pane, i == 0)),
+        });
+    }
+
+    /// Returns the block and the row of each selected line that is a change.
+    fn selected_rows(&self, pane: usize) -> Vec<(usize, usize)> {
+        let lines = self.editor.borrow().as_ref().map(|editor: &Editor| editor.selected_lines(pane));
+        let half = if pane == 0 { Half::Old } else { Half::New };
+        match (lines, &*self.shown_blocks.borrow()) {
+            (Some(lines), Some((_, blocks))) => rows_at(blocks, half, lines),
+            _ => vec![],
+        }
+    }
+
+    /// Returns the blocks of these rows that are split.
+    fn split_blocks(&self, rows: &[(usize, usize)]) -> Vec<usize> {
+        let shown = self.shown_blocks.borrow();
+        let Some((path, blocks)) = &*shown else { return vec![] };
+        let units = self.commit.borrow().units(path, blocks);
+        let split = units.iter().filter(|unit| unit.row == Some(0) && rows.iter().any(|row| row.0 == unit.block));
+        split.map(|unit| unit.block).collect()
+    }
+
+    async fn split_or_join(self: Rc<Self>, pane: usize, split: bool) {
+        if !self.settle_blocks().await {
+            return;
+        }
+        let rows = self.selected_rows(pane);
+        let joined = self.split_blocks(&rows);
+        let Some((path, blocks)) = self.shown_blocks.borrow().clone() else { return };
+        let done = self.commit.borrow_mut().choose(&path, &blocks, |choice| {
+            if split {
+                return choice.include(&blocks, &rows);
+            }
+            joined.iter().for_each(|block| choice.join(*block));
+            true
+        });
+        self.update_commit_rows();
+        if !done {
+            let text = "The last line of this block has no line end, so Git can only commit the complete block.";
+            self.error("The block cannot split", text).await;
+        }
     }
 
     /// Runs an action after the save. Without an open change, it runs at once.

@@ -3,7 +3,8 @@
 **A small Git client for Windows, inspired by the Git client of IntelliJ IDEA.** Check the files that you want, and commit them. There is no staging step.
 
 - The Commit tab groups files into "Changes" and "Unversioned Files".
-- You can commit only some blocks of a file, and revert a single block.
+- You can commit only some blocks or lines of a file, and revert a single block.
+- You can edit a changed file directly in the diff.
 - The Files tab opens every file, also files without changes.
 - The diff and the file view use Scintilla, the engine of Notepad++.
 - The log shows the history of local and remote branches. You can filter it by text, author, path, and date.
@@ -27,19 +28,28 @@ A block is a group of changed lines that are next to each other. In the diff of 
 - To leave a block out of the commit, clear its checkbox. The file in the list then has a dash.
 - To take all blocks again, click the dash.
 - To discard one block, click its arrow. The app asks first, because you cannot undo this.
-- To change the checkbox at the cursor with the keyboard, press Space.
+- To change the checkbox at the cursor with the keyboard, press Ctrl+Space.
 
 If the file changes on the disk, the app keeps your choice for the blocks that are still there. New blocks are not checked. A stronger color shows the changed words in a line.
+
+To commit only some lines of a block, select them, and right-click the selection. Then select "Split Chunks and Include Selected Lines into Commit". Each line of the block now has its own checkbox. "Join Lines" in the same menu makes one block again. If you change a line of the block, the split is gone.
 
 During a merge, a rebase, a cherry-pick, or a revert, you can commit only complete files.
 
 ![A diff with one block that is not checked](docs/images/blocks.png)
+
+## Edit in the diff
+
+The right side of the diff of a changed file is an editor. The app saves your edit after a short pause, and also before each action, such as a commit. There is no save command.
+
+If another program changed the file in the meantime, the app asks which text to keep. If a save is not possible, the title shows "Not saved", and the text stays in the editor.
 
 ## Small helpers
 
 - To hide changes of spaces and empty lines, click "Ignore Spaces" above the diff. While it is on, you cannot select blocks. A commit still has all changes that you checked before.
 - To use an earlier commit message again, click "History" above the message box, and select the message.
 - To ignore an unversioned file or folder, right-click it and select "Add to .gitignore". If only you want to ignore it, select "Add to .git/info/exclude". Git does not commit this second file.
+- To see the Git commands that the app ran, click "Console" above the log. It shows the output too, and it hides passwords in addresses.
 
 ## Find things
 
@@ -95,7 +105,7 @@ If the remote branch has commits that your branch does not have, you can select 
 
 ### Pull
 
-If both sides have new commits, "Pull" asks you to merge or to rebase. If the remote refuses a push because of new commits, the app asks the same question.
+If both sides have new commits, "Pull" asks you to merge or to rebase. To keep your choice, select "Do not ask again". To change it later, right-click "Pull". If the remote refuses a push because of new commits, the app asks the same question.
 
 ## Branches, commits, and stash
 

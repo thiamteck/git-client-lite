@@ -16,9 +16,9 @@ function Ends($what, $button) { Dialog $what '' $button; Start-Sleep -Millisecon
 try {
   Start-Lite $R; Check 'list' { Has 'a.txt' }; Click-On 'a.txt'; Start-Sleep 1; Panes; Check 'three boxes' { @((Boxes) -split ' ').Count -eq 3 }; Check 'an arrow' { (M 2243 3) -gt 5 }; Shot 'a-arrow'
   # Space at the caret: in the block, in another line, and in the deleted line on the left side.
-  Text-Click 1 9; [K]::Chord($b[1], 0x11, 0x20); Check 'space in the block' { (Boxes) -match '^\d+\+ \d+- \d+\+$' }
+  Text-Click 1 8; [K]::Chord($b[1], 0x11, 0x20); Check 'space in the block' { (Boxes) -match '^\d+\+ \d+- \d+\+$' }
   Send-Key $b[1] 0x28; Send-Key $b[1] 0x28; [K]::Chord($b[1], 0x11, 0x20); Start-Sleep -Milliseconds 300; Check 'space after two times down' { (Boxes) -match '^\d+\+ \d+- \d+\+$' }
-  Text-Click 0 1; Send-Key $b[0] 0x20; Check 'space on the left' { (Boxes) -match '^\d+- \d+- \d+\+$' }
+  Text-Click 0 0; Send-Key $b[0] 0x20; Check 'space on the left' { (Boxes) -match '^\d+- \d+- \d+\+$' }
   # F7 goes to the new lines, where the left side has a gap. Space works there too.
   Send-Key $b[0] 0x76; Send-Key $b[0] 0x76; Send-Key $b[0] 0x20; Check 'space after F7' { (Boxes) -match '^\d+- \d+- \d+-$' }
   Click-On 'a.txt'; Send-Key $b[0] 0x20; Send-Key $b[0] 0x20

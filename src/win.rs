@@ -9,6 +9,7 @@ use windows_sys::Win32::Globalization::{CP_ACP, MultiByteToWideChar, WideCharToM
 use windows_sys::Win32::Graphics::Dwm::{DWM_BB_ENABLE, DWM_BLURBEHIND, DwmEnableBlurBehindWindow};
 use windows_sys::Win32::Graphics::Gdi::{
     ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
+    ScreenToClient,
 };
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetKeyState, IsWindowEnabled, SetFocus};
@@ -182,6 +183,16 @@ pub fn fits_on_screen(hwnd: isize) -> bool {
         let area = info.rcWork;
         window.right - window.left <= area.right - area.left && window.bottom - window.top <= area.bottom - area.top
     }
+}
+
+/// Changes a screen position to a position in a window.
+pub fn from_screen(hwnd: isize, x: i32, y: i32) -> (i32, i32) {
+    let mut point = POINT { x, y };
+    // SAFETY: The pointer is to a local value.
+    unsafe {
+        ScreenToClient(hwnd as HWND, &mut point);
+    }
+    (point.x, point.y)
 }
 
 /// Changes a position in a window to a screen position at which a popup of this size is fully visible.

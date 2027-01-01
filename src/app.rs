@@ -360,7 +360,8 @@ impl App {
             EditorEvent::Key(key) => self.editor_key(key),
             EditorEvent::Changed if self.merging.borrow().is_some() => self.result_changed(),
             EditorEvent::Changed => self.edit_changed(),
-            EditorEvent::Check(line) => self.choose_block(move |editor| editor.block_at(line)),
+            EditorEvent::Check { pane, line } => self.choose_block(move |editor| editor.block_at(pane, line)),
+            EditorEvent::Menu { pane, x, y } => self.editor_menu(pane, x, y),
             EditorEvent::Revert(line) => spawn(self.clone().revert_block(line)),
             EditorEvent::Button(line) if self.merging.borrow().is_some() => self.block_button(line),
             EditorEvent::Button(line) => {

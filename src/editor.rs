@@ -1,19 +1,20 @@
 //! Shows text in Scintilla, with one, two, or three panes next to each other.
 //! The editor is a native child window, so nothing that Slint draws can cover it.
 
-use crate::diff::{Hunk, Mark, Side};
+use crate::diff::{Mark, Side};
 use crate::language::{Token, language};
 use crate::merge::{Block, Take};
+use crate::part::Unit;
 use crate::win::{is_held, later, listen};
 use scintilla_sys::*;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::ffi::{CString, c_void};
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 use std::ptr::null_mut;
 use std::rc::Rc;
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{CreateSolidBrush, InvalidateRect};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, CreateSolidBrush, InvalidateRect};
 use windows_sys::Win32::UI::Controls::SetWindowTheme;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_ESCAPE, VK_F5, VK_F7, VK_SHIFT, VK_SPACE};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -78,9 +79,37 @@ pub enum EditorEvent {
     /// The user clicked the text next to this line: the button of a conflict block, or an annotation.
     Button(usize),
     /// The user clicked the margin for checkboxes next to this line.
-    Check(usize),
+    Check {
+        pane: usize,
+        line: usize,
+    },
+    /// The user wants the menu at this position of the screen.
+    Menu {
+        pane: usize,
+        x: i32,
+        y: i32,
+    },
     /// The user clicked the arrow next to this line.
     Revert(usize),
+}
+
+/// The entries of the menu that work on the text.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EditCommand {
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+/// The symbols of a block, or of a row in a split block.
+struct Symbols {
+    pane: usize,
+    line: usize,
+    /// The screen lines of the block.
+    lines: Range<isize>,
 }
 
 /// Sends an event after the current message. Scintilla does not allow a change of the text during its own messages.
@@ -106,8 +135,10 @@ pub struct Editor {
     active: Rc<Cell<usize>>,
     /// 1 if each pane has an empty line above its text.
     shift: usize,
-    /// The line with the symbols of each block, and its screen lines.
-    blocks: Vec<(usize, Range<isize>)>,
+    /// The checkboxes, in the order of the units.
+    blocks: Vec<Symbols>,
+    /// The line with the arrow of each block.
+    arrows: Vec<usize>,
 }
 
 fn send(window: HWND, message: u32, w: usize, l: isize) -> isize {
@@ -193,7 +224,7 @@ impl Editor {
             prepare_pane(pane);
             listen(pane as isize, pane_listener(pane, i, position.clone(), active.clone()));
         }
-        Editor { host, panes, visible: 0, changes: vec![], position, active, shift: 0, blocks: vec![] }
+        Editor { host, panes, visible: 0, changes: vec![], position, active, shift: 0, blocks: vec![], arrows: vec![] }
     }
 
     /// Shows one to three texts, and scrolls to the first change.
@@ -208,7 +239,7 @@ impl Editor {
             fill_pane(window, path, pane, shift);
         }
         self.shift = shift;
-        self.set_blocks(&[], &[]);
+        self.set_blocks(&[]);
         self.changes = self.find_changes(panes.iter().map(|pane| pane.side), shift);
         for (i, window) in self.panes.into_iter().enumerate() {
             // SAFETY: `window` is a live child window.
@@ -339,8 +370,8 @@ impl Editor {
         fits
     }
 
-    /// Shows a checkbox for each block in the right pane. An empty list removes them.
-    pub fn set_blocks(&mut self, hunks: &[Hunk], checks: &[bool]) {
+    /// Shows a checkbox for each block or row, and an arrow for each block. An empty list removes them.
+    pub fn set_blocks(&mut self, units: &[Unit]) {
         for pane in self.panes {
             for symbol in [CHECKED, UNCHECKED, REVERT] {
                 send(pane, SCI_MARKERDELETEALL, symbol, 0);
@@ -348,44 +379,102 @@ impl Editor {
             send(pane, SCI_SETMARGINWIDTHN, CHECK_MARGIN, 0);
             send(pane, SCI_SETMARGINWIDTHN, REVERT_MARGIN, 0);
         }
-        let block = |hunk: &Hunk| {
+        // A deleted block has its symbols at the line above it. For a block at the top, this is the empty line, or line 1.
+        let right = self.visible.saturating_sub(1);
+        let right_line = |unit: &Unit| (unit.hunk.new_start + self.shift).saturating_sub(1);
+        let symbols = |unit: &Unit| {
+            let hunk = unit.hunk;
             // Only a side with lines knows where the block starts. The other side has a gap there.
-            let (pane, start) = match hunk.new_lines {
-                0 => (self.panes[0], hunk.old_start),
-                _ => (self.panes[1], hunk.new_start),
-            };
-            let start = send(pane, SCI_VISIBLEFROMDOCLINE, start + self.shift - 1, 0);
-            // A deleted block has its symbols at the line above it. For a block at the top, this is the empty line, or line 1.
-            let line = (hunk.new_start + self.shift).saturating_sub(1);
-            (line, start..start + hunk.old_lines.max(hunk.new_lines) as isize)
+            let (side, start) = if hunk.new_lines == 0 { (0, hunk.old_start) } else { (1, hunk.new_start) };
+            let line = start + self.shift - 1;
+            let first = send(self.panes[side], SCI_VISIBLEFROMDOCLINE, line, 0);
+            // Several deleted rows can have the same line above them, so their symbols are on the left.
+            let (pane, line) = if side == 0 && unit.row.is_some() { (0, line) } else { (right, right_line(unit)) };
+            Symbols { pane, line, lines: first..first + hunk.old_lines.max(hunk.new_lines) as isize }
         };
-        self.blocks = hunks.iter().map(block).collect();
+        self.blocks = units.iter().map(symbols).collect();
+        let first_rows = units.iter().filter(|unit| unit.row.unwrap_or(0) == 0);
+        self.arrows = first_rows.map(right_line).collect();
         if self.blocks.is_empty() || self.visible == 0 {
             return;
         }
-        let pane = self.panes[self.visible - 1];
-        // The size of the text depends on the monitor, so draw the symbols again each time.
-        let size = send(pane, SCI_TEXTHEIGHT, 0, 0) as usize * 7 / 10;
-        send(pane, SCI_RGBAIMAGESETWIDTH, size, 0);
-        send(pane, SCI_RGBAIMAGESETHEIGHT, size, 0);
-        for (symbol, checked) in [(CHECKED, true), (UNCHECKED, false)] {
-            send(pane, SCI_MARKERDEFINERGBAIMAGE, symbol, checkbox(size, checked).as_ptr() as isize);
+        for (i, pane) in self.panes.into_iter().take(self.visible).enumerate() {
+            if i != right && self.blocks.iter().all(|symbols| symbols.pane != i) {
+                continue;
+            }
+            // The size of the text depends on the monitor, so draw the symbols again each time.
+            let size = send(pane, SCI_TEXTHEIGHT, 0, 0) as usize * 7 / 10;
+            send(pane, SCI_RGBAIMAGESETWIDTH, size, 0);
+            send(pane, SCI_RGBAIMAGESETHEIGHT, size, 0);
+            for (symbol, checked) in [(CHECKED, true), (UNCHECKED, false)] {
+                send(pane, SCI_MARKERDEFINERGBAIMAGE, symbol, checkbox(size, checked).as_ptr() as isize);
+            }
+            for (symbols, unit) in self.blocks.iter().zip(units).filter(|(symbols, _)| symbols.pane == i) {
+                send(pane, SCI_MARKERADD, symbols.line, if unit.checked { CHECKED } else { UNCHECKED } as isize);
+            }
+            let width = send_text(pane, SCI_TEXTWIDTH, STYLE_DEFAULT as usize, "999");
+            send(pane, SCI_SETMARGINWIDTHN, CHECK_MARGIN, width);
+            if i == right {
+                for line in &self.arrows {
+                    send(pane, SCI_MARKERADD, *line, REVERT as isize);
+                }
+                send(pane, SCI_SETMARGINWIDTHN, REVERT_MARGIN, width);
+            }
         }
-        for ((line, _), checked) in self.blocks.iter().zip(checks) {
-            send(pane, SCI_MARKERADD, *line, REVERT as isize);
-            send(pane, SCI_MARKERADD, *line, if *checked { CHECKED } else { UNCHECKED } as isize);
-        }
-        let width = send_text(pane, SCI_TEXTWIDTH, STYLE_DEFAULT as usize, "999");
-        send(pane, SCI_SETMARGINWIDTHN, CHECK_MARGIN, width);
-        send(pane, SCI_SETMARGINWIDTHN, REVERT_MARGIN, width);
     }
 
-    /// Returns the block that has its symbols at this line.
-    pub fn block_at(&self, line: usize) -> Option<usize> {
-        self.blocks.iter().position(|block| block.0 == line)
+    /// Returns the block or row that has its checkbox at this line.
+    pub fn block_at(&self, pane: usize, line: usize) -> Option<usize> {
+        self.blocks.iter().position(|symbols| symbols.pane == pane && symbols.line == line)
     }
 
-    /// Returns the block at the caret, on either side.
+    /// Returns the block that has its arrow at this line.
+    pub fn arrow_at(&self, line: usize) -> Option<usize> {
+        self.arrows.iter().position(|arrow| *arrow == line)
+    }
+
+    /// Returns the selected lines of a pane, or the line of the caret. Lines start at 1, and an empty line that the
+    /// editor added at the top has the number 0.
+    pub fn selected_lines(&self, pane: usize) -> RangeInclusive<usize> {
+        let pane = self.panes[pane];
+        let (start, end) = (send(pane, SCI_GETSELECTIONSTART, 0, 0), send(pane, SCI_GETSELECTIONEND, 0, 0));
+        let line = |position: isize| send(pane, SCI_LINEFROMPOSITION, position as usize, 0) as usize;
+        let (first, mut last) = (line(start), line(end));
+        // A selection that ends at the start of a line does not show that line as selected.
+        if last > first && send(pane, SCI_POSITIONFROMLINE, last, 0) == end {
+            last -= 1;
+        }
+        first + 1 - self.shift..=last + 1 - self.shift
+    }
+
+    /// Returns the commands of the menu, and tells which ones work now.
+    pub fn commands(&self, pane: usize) -> [(&'static str, EditCommand, bool); 6] {
+        let pane = self.panes[pane];
+        let is = |message| send(pane, message, 0, 0) != 0;
+        let (writable, selected) = (!is(SCI_GETREADONLY), !is(SCI_GETSELECTIONEMPTY));
+        [
+            ("Undo", EditCommand::Undo, writable && is(SCI_CANUNDO)),
+            ("Redo", EditCommand::Redo, writable && is(SCI_CANREDO)),
+            ("Cut", EditCommand::Cut, writable && selected),
+            ("Copy", EditCommand::Copy, selected),
+            ("Paste", EditCommand::Paste, writable && is(SCI_CANPASTE)),
+            ("Select All", EditCommand::SelectAll, true),
+        ]
+    }
+
+    pub fn command(&self, pane: usize, command: EditCommand) {
+        let message = match command {
+            EditCommand::Undo => SCI_UNDO,
+            EditCommand::Redo => SCI_REDO,
+            EditCommand::Cut => SCI_CUT,
+            EditCommand::Copy => SCI_COPY,
+            EditCommand::Paste => SCI_PASTE,
+            EditCommand::SelectAll => SCI_SELECTALL,
+        };
+        send(self.panes[pane], message, 0, 0);
+    }
+
+    /// Returns the block or row at the caret, on either side.
     pub fn block_at_caret(&self) -> Option<usize> {
         let pane = self.panes[self.active.get()];
         let caret = send(pane, SCI_LINEFROMPOSITION, send(pane, SCI_GETCURRENTPOS, 0, 0) as usize, 0);
@@ -395,7 +484,7 @@ impl Editor {
             true => jump,
             false => send(pane, SCI_VISIBLEFROMDOCLINE, caret as usize, 0),
         };
-        self.blocks.iter().position(|block| block.1.contains(&line))
+        self.blocks.iter().position(|symbols| symbols.lines.contains(&line))
     }
 
     /// Returns the screen lines where a block of colored lines starts, on any side.
@@ -471,6 +560,8 @@ impl Editor {
 fn prepare_pane(pane: HWND) {
     send(pane, SCI_SETCODEPAGE, SC_CP_UTF8 as usize, 0);
     send(pane, SCI_SETTABWIDTH, 4, 0);
+    // The app shows its own menu.
+    send(pane, SCI_USEPOPUP, SC_POPUP_NEVER as usize, 0);
     send(pane, SCI_SETMARGINTYPEN, 1, SC_MARGIN_TEXT as isize);
     send(pane, SCI_SETMARGINSENSITIVEN, 1, 1);
     send(pane, SCI_SETMARGINCURSORN, 1, SC_CURSORARROW as isize);
@@ -674,6 +765,23 @@ struct Notification {
 unsafe extern "system" fn host_proc(host: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     // SAFETY: Windows passes valid parameters. `WM_NOTIFY` always has a pointer to this structure.
     unsafe {
+        if message == WM_CONTEXTMENU {
+            let window = w as HWND;
+            let mut at = POINT { x: l as i16 as i32, y: (l >> 16) as i16 as i32 };
+            if (at.x, at.y) == (-1, -1) {
+                // The menu key has no position, so use the caret.
+                let caret = send(window, SCI_GETCURRENTPOS, 0, 0);
+                let point = |message| send(window, message, 0, caret) as i32;
+                at = POINT { x: point(SCI_POINTXFROMPOSITION), y: point(SCI_POINTYFROMPOSITION) };
+                at.y += send(window, SCI_TEXTHEIGHT, 0, 0) as i32;
+                ClientToScreen(window, &mut at);
+            }
+            let id = GetDlgCtrlID(window) as usize;
+            if (1..=PANES).contains(&id) {
+                emit(EditorEvent::Menu { pane: id - 1, x: at.x, y: at.y });
+            }
+            return 0;
+        }
         if message != WM_NOTIFY {
             return DefWindowProcW(host, message, w, l);
         }
@@ -685,7 +793,7 @@ unsafe extern "system" fn host_proc(host: HWND, message: u32, w: WPARAM, l: LPAR
                 let line = send(notification.from, SCI_LINEFROMPOSITION, notification.position as usize, 0);
                 let line = line as usize;
                 emit(match notification.margin as usize {
-                    CHECK_MARGIN => EditorEvent::Check(line),
+                    CHECK_MARGIN => EditorEvent::Check { pane: notification.id - 1, line },
                     REVERT_MARGIN => EditorEvent::Revert(line),
                     _ => EditorEvent::Button(line),
                 });

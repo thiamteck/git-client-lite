@@ -20,6 +20,7 @@ mod rebase;
 mod remotes;
 mod repository;
 mod reset;
+mod rows;
 mod stash;
 mod state;
 mod status;
