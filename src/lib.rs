@@ -4,6 +4,7 @@ pub mod branches;
 pub mod commit;
 pub mod console;
 pub mod diff;
+pub mod edit;
 pub mod editor;
 pub mod files;
 pub mod git;

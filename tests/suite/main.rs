@@ -6,6 +6,7 @@ mod commit;
 mod common;
 mod console;
 mod diff;
+mod edit;
 mod files;
 mod git;
 mod history;
