@@ -239,7 +239,7 @@ impl CommitTab {
 
     fn choice(&self, path: &str, blocks: &[Block]) -> Choice {
         match self.parts.get(path) {
-            Some(choice) => carried(choice, blocks),
+            Some(choice) => carried(choice, blocks, false),
             None => Choice::new(blocks, self.checks.get(path) == Some(&true)),
         }
     }
@@ -257,10 +257,10 @@ impl CommitTab {
         result
     }
 
-    /// Updates a choice after a change of the file.
-    pub fn carry(&mut self, path: &str, blocks: &[Block]) {
+    /// Updates a choice after a change of the file. `edited` tells that the user made the change in the app.
+    pub fn carry(&mut self, path: &str, blocks: &[Block], edited: bool) {
         if let Some(choice) = self.parts.remove(path) {
-            self.keep(path, carried(&choice, blocks));
+            self.keep(path, carried(&choice, blocks, edited));
         }
     }
 
@@ -348,8 +348,8 @@ impl Selected {
 }
 
 /// In a completely checked file, new blocks are checked too.
-fn carried(choice: &Choice, blocks: &[Block]) -> Choice {
-    let mut now = choice.carry(blocks);
+fn carried(choice: &Choice, blocks: &[Block], edited: bool) -> Choice {
+    let mut now = choice.carry(blocks, edited);
     if choice.state() == Some(true) {
         now.set_all(true);
     }
@@ -470,11 +470,12 @@ impl App {
         ui.set_can_stash(can_stash(&status));
         ui.set_operation(operation_name(&status).into());
         ui.set_amend_enabled(status.has_commits && status.operation == Operation::None);
+        let edited = self.unseen_edit();
         let was_fixed = {
             let mut tab = self.commit.borrow_mut();
             tab.keep_checks(self.edit.borrow().as_ref().map(|edit| edit.path.as_str()));
             let old = tab.set_status(status);
-            blocks.iter().for_each(|(path, blocks)| tab.carry(path, blocks));
+            blocks.iter().for_each(|(path, blocks)| tab.carry(path, blocks, edited.as_ref() == Some(path)));
             has_fixed_files(&old)
         };
         if fixed && !was_fixed && ui.get_amend() {
@@ -908,9 +909,9 @@ mod tests {
         let (mut tab, old) = tab_with_blocks();
         flip(&mut tab, &old, 0);
         let now = blocks(&["new", "two", "one"]);
-        tab.carry("src/a", &now);
+        tab.carry("src/a", &now, false);
         assert_eq!(checks(&tab, &now), [false, true, false]);
-        tab.carry("src/a", &blocks(&["new", "one"]));
+        tab.carry("src/a", &blocks(&["new", "one"]), false);
         assert_eq!((check_of(&tab, "a"), tab.parts.len()), (Check::Off, 0));
 
         // Another program deletes the file. The commit must not contain more than the user saw.
@@ -919,6 +920,43 @@ mod tests {
         status.entries[0].kind = Kind::Deleted;
         tab.set_status(status);
         assert_eq!((check_of(&tab, "a"), tab.parts.len()), (Check::Off, 0));
+    }
+
+    /// One block for each place: the first committed line, and the number of old and new lines.
+    fn blocks_at(places: &[(usize, usize, usize)], text: &str) -> Vec<Block> {
+        let block = |(old_start, old_lines, new_lines): &(usize, usize, usize)| Block {
+            hunk: Hunk { old_start: *old_start, old_lines: *old_lines, new_start: 1, new_lines: *new_lines },
+            lines: format!(
+                "{}{}",
+                format!("-{old_start}\n").repeat(*old_lines),
+                format!("+{text}\n").repeat(*new_lines)
+            )
+            .into_bytes(),
+        };
+        places.iter().map(block).collect()
+    }
+
+    #[test]
+    fn an_edit_in_the_app_keeps_the_check_of_its_block() {
+        // The block at line 5 is checked, the one at line 8 is not, and the new lines below line 20 are checked.
+        let old = blocks_at(&[(5, 2, 2), (8, 1, 1), (20, 0, 1)], "old");
+        let after = |places: &[_], edited| {
+            let (mut tab, _) = tab_with_blocks();
+            flip(&mut tab, &old, 1);
+            let now = blocks_at(places, "new");
+            tab.carry("src/a", &now, edited);
+            checks(&tab, &now)
+        };
+        let same = [(5, 2, 2), (8, 1, 1), (20, 0, 1)];
+        assert_eq!(after(&same, true), [true, false, true]);
+        assert_eq!(after(&same, false), [false; 3]);
+        // One block became two, one grew, and one is new.
+        assert_eq!(
+            after(&[(5, 1, 1), (6, 0, 1), (8, 2, 1), (14, 1, 1), (20, 1, 4)], true),
+            [true, true, false, false, true]
+        );
+        // A checked and an unchecked block became one.
+        assert_eq!(after(&[(5, 4, 4), (20, 0, 2)], true), [false, true]);
     }
 
     /// Takes the first file out of the list, and puts it back.
@@ -999,7 +1037,7 @@ mod tests {
         let mut blocks = vec![Block { hunk, lines: b"+one\n+two\n".to_vec() }];
         tab.choose("src/a", &blocks, |choice| choice.include(&blocks, &[(0, 0), (0, 1)]));
         blocks.push(Block { hunk, lines: b"+new\n".to_vec() });
-        tab.carry("src/a", &blocks);
+        tab.carry("src/a", &blocks, false);
         assert_eq!((check_of(&tab, "a"), checks(&tab, &blocks)), (Check::On, vec![true; 3]));
     }
 

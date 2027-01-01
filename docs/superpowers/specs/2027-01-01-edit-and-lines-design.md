@@ -91,6 +91,7 @@ A save can fail, for example because of a locked file or a character that the en
 - The app reads the diff again and updates colors, gaps, and checkboxes. The text, the caret, the scroll position, and Undo stay. The merge screen already does this.
 - If the user types during that time, the app ignores the old result. The next save brings a new one.
 - The checks follow the rules for an edit in [parts of a file](2026-12-31-parts-of-a-file-design.md). In a file with a dash, a new block starts unchecked. In a checked file, all blocks stay checked.
+- If the user edits a checked block in the app, it stays checked (decision of the user, 2027-01-01). The app compares the committed lines of the blocks, because an edit does not move them. If a checked and an unchecked block become one block, that block is not checked.
 - If the last difference is gone, the file leaves the list. The editor stays open until the user opens another view (call). Undo then brings the change back.
 - The app remembers the checks and splits of the file in the editor until the user opens another view (call). If the file comes back into the list, an earlier unchecked block is still unchecked.
 - The diff keeps its committed file while the view is open (call). Many edits in a renamed file can make Git show a deletion and a new file. The list then shows that, but the editor does not change.
@@ -137,7 +138,7 @@ The menu has the entry "Join Lines" for a split block (call). All its rows becom
 ### After a change of the file
 
 - The app knows a split block by its lines, as it knows each block. If the block did not change, it stays split, with the same checks.
-- If one of its lines changed, the split is gone. The new block is not checked, as with each new block in a file with a dash.
+- If one of its lines changed, the split is gone. If the user made the change in the app and all rows were checked, the new block is checked. If not, it is not checked.
 - If equal blocks exist and their number changes, the rules for equal blocks apply. All of them lose the split.
 - The app keeps splits in memory, as it does with the checks.
 

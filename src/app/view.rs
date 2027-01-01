@@ -149,6 +149,7 @@ impl App {
         let one_text = matches!(loaded, Some(Ok(Loaded::File(Content::Text(_)))));
         match loaded {
             Some(Ok(Loaded::Diff(diff, editable))) => {
+                let edited = self.unseen_edit().is_some_and(|edited| edited == path);
                 self.show_diff(title, path, &diff, editable.is_some());
                 let saved = if let Content::Text(text) = diff.new { text } else { String::new() };
                 let edit = editable.map(|edit| *edit).map(|(entry, base)| Edit {
@@ -163,7 +164,7 @@ impl App {
                 self.lock_edit(false);
                 let chosen = kind.is_some_and(|kind| has_parts(&kind, &diff.blocks));
                 if chosen {
-                    self.commit.borrow_mut().carry(path, &diff.blocks);
+                    self.commit.borrow_mut().carry(path, &diff.blocks, edited);
                 }
                 *self.shown_blocks.borrow_mut() = chosen.then(|| (path.into(), diff.blocks));
             }

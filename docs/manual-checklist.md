@@ -136,6 +136,7 @@ Use a merge with these conflicts: a normal text, a file with CRLF line ends and 
 - Clear one of three blocks, and commit. The commit has only the other two, and the file on the disk does not change.
 - Look at the dash of the file, its folder, and its group. A click on the dash checks all blocks. A second click clears them.
 - Change the file in another editor while one block is not checked. The choice stays, and a new block is not checked.
+- Edit a checked block in the app while another block is not checked. The edited block stays checked.
 - Delete the first line of a file. Its checkbox is above the first line, and it works.
 - Commit one block while a hook stops the commit. The staged files and the file on the disk stay as they are.
 - Revert one block, and then the last one. The file disappears from the list.

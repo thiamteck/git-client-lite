@@ -157,13 +157,13 @@ pub struct Unit {
 
 /// The blocks of a file with their checks, in the order of the file. A split block has one check for each row.
 ///
-/// A block has no line number here, because an edit moves the blocks below it.
+/// The text tells which block it is, because an edit moves the blocks below it.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Choice(Vec<(Vec<u8>, Vec<bool>)>);
+pub struct Choice(Vec<(Block, Vec<bool>)>);
 
 impl Choice {
     pub fn new(blocks: &[Block], checked: bool) -> Choice {
-        Choice(blocks.iter().map(|block| (block.lines.clone(), vec![checked])).collect())
+        Choice(blocks.iter().map(|block| (block.clone(), vec![checked])).collect())
     }
 
     pub fn flip(&mut self, block: usize, row: Option<usize>) {
@@ -211,9 +211,18 @@ impl Choice {
     }
 
     /// Returns the choice after a change of the file. New blocks, and blocks with an unclear choice, are not checked.
-    pub fn carry(&self, blocks: &[Block]) -> Choice {
-        let (old, new) = (positions(self.0.iter().map(|block| &block.0)), positions(blocks.iter().map(|b| &b.lines)));
+    ///
+    /// If the user edited the file in the app, a block stays checked when it only takes the place of checked blocks.
+    pub fn carry(&self, blocks: &[Block], edited: bool) -> Choice {
+        let (old, new) =
+            (positions(self.0.iter().map(|block| &block.0.lines)), positions(blocks.iter().map(|b| &b.lines)));
         let mut choice = Choice::new(blocks, false);
+        for (block, checks) in choice.0.iter_mut().filter(|_| edited) {
+            let (start, end) = committed_range(block);
+            let first = self.0.partition_point(|(old, _)| committed_range(old).1 < start);
+            let mut before = self.0[first..].iter().take_while(|(old, _)| committed_range(old).0 <= end).peekable();
+            checks[0] = before.peek().is_some() && before.all(|(_, checks)| checks.iter().all(|checked| *checked));
+        }
         for (text, now) in &new {
             // Only with the same number of equal blocks does their order tell which one the user checked.
             if let Some(before) = old.get(text).filter(|before| before.len() == now.len()) {
@@ -230,7 +239,7 @@ impl Choice {
 
     fn split(&self, blocks: &[Block]) -> Vec<(Unit, Block)> {
         let mut units = vec![];
-        for (i, (block, (_, checks))) in blocks.iter().zip(self.carry(blocks).0).enumerate() {
+        for (i, (block, (_, checks))) in blocks.iter().zip(self.carry(blocks, false).0).enumerate() {
             let rows = rows(block).filter(|_| checks.len() > 1);
             let split = rows.is_some();
             for (row, part) in rows.unwrap_or_else(|| vec![block.clone()]).into_iter().enumerate() {
@@ -248,6 +257,14 @@ impl Choice {
         let checked = self.0.iter().flat_map(|block| &block.1).filter(|checked| **checked).count();
         (selected.len() == checked).then_some(selected)
     }
+}
+
+/// Returns the number of committed lines above a block, and at its end. An edit does not change them.
+fn committed_range(block: &Block) -> (usize, usize) {
+    let hunk = block.hunk;
+    // For an empty range, Git gives the line before it.
+    let start = hunk.old_start - (hunk.old_lines > 0) as usize;
+    (start, start + hunk.old_lines)
 }
 
 /// Returns where each text is.

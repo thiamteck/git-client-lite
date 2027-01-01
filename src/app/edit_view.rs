@@ -49,6 +49,13 @@ impl App {
         self.edit.borrow().is_some() && self.shown.get() == 0
     }
 
+    /// Returns the file with an edit that the app saved, or will save, and that the view did not load yet.
+    pub fn unseen_edit(&self) -> Option<String> {
+        let edit = self.edit.borrow();
+        // With an unsolved problem, the blocks on disk can come from another program.
+        edit.as_ref().filter(|edit| self.is_stale() && !edit.warned).map(|edit| edit.path.clone())
+    }
+
     /// Runs after each change of the text.
     pub fn edit_changed(self: &Rc<Self>) {
         if let Some(edit) = &mut *self.edit.borrow_mut() {

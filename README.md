@@ -30,7 +30,7 @@ A block is a group of changed lines that are next to each other. In the diff of 
 - To discard one block, click its arrow. The app asks first, because you cannot undo this.
 - To change the checkbox at the cursor with the keyboard, press Ctrl+Space.
 
-If the file changes on the disk, the app keeps your choice for the blocks that are still there. New blocks are not checked. A stronger color shows the changed words in a line.
+If the file changes on the disk, the app keeps your choice for the blocks that are still there. New blocks are not checked. If you edit a checked block in the app, it stays checked. A stronger color shows the changed words in a line.
 
 To commit only some lines of a block, select them, and right-click the selection. Then select "Split Chunks and Include Selected Lines into Commit". Each line of the block now has its own checkbox. "Join Lines" in the same menu makes one block again. If you change a line of the block, the split is gone.
 
