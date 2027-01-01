@@ -29,14 +29,8 @@ pub struct Check {
     pub inside: bool,
 }
 
-fn error(output: impl Into<String>) -> GitError {
-    GitError { command: "git reset".into(), output: output.into() }
-}
-
 pub fn check(git: &Git, hash: &str) -> Result<Check, GitError> {
-    if status::load(git)?.is_open() {
-        return Err(error("Finish the open operation first."));
-    }
+    status::load(git)?.check_not_open("git reset")?;
     let place = branches::place(git)?;
     let leaving = git.text(&["rev-list", "--count", &format!("{hash}..HEAD")])?;
     // On Windows, the branch can have other upper or lower case letters than `HEAD`.
@@ -60,12 +54,9 @@ pub fn check(git: &Git, hash: &str) -> Result<Check, GitError> {
 pub fn run(git: &Git, check: &Check, mode: Mode) -> Result<(), GitError> {
     check_place(git, &check.place)?;
     let status = status::load(git)?;
-    if status.is_open() {
-        return Err(error("Finish the open operation first."));
-    }
-    if mode != Mode::Hard && !status.partly_staged.is_empty() {
-        let text = "These files are partly staged. Commit them, or unstage them in the other program:";
-        return Err(error(format!("{text}\n{}", status.partly_staged.join("\n"))));
+    status.check_not_open("git reset")?;
+    if mode != Mode::Hard {
+        status.check_not_partly_staged("git reset")?;
     }
     if mode == Mode::Mixed {
         // The files that are new in the removed commits stay known to Git.

@@ -166,8 +166,8 @@ pub fn last_message(git: &Git) -> String {
 /// Returns the last different messages of commits in this repository, also of amended and dropped commits.
 pub fn recent_messages(git: &Git) -> Vec<String> {
     // The reflog also has other moves of the branch, such as a pull. Without a commit, there is an error.
-    let args = ["log", "-g", "-E", "--grep-reflog=^commit", "-n", "200", "-z", "--no-show-signature"];
-    let out = git.run(&[&args[..], &["--encoding=UTF-8", "--format=%B"]].concat()).unwrap_or_default();
+    let args = ["log", "-g", "-E", "--grep-reflog=^commit", "-n", "200", "-z", "--format=%B"];
+    let out = git.run(&args).unwrap_or_default();
     let mut messages: Vec<String> = vec![];
     for message in String::from_utf8_lossy(&out).split('\0').map(str::trim_end) {
         if !message.is_empty() && !messages.iter().any(|other| other == message) {

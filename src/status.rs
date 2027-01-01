@@ -207,6 +207,24 @@ impl Status {
         self.operation != Operation::None || self.sequence || self.has_conflicts()
     }
 
+    /// Fails if something must end before this command can start.
+    pub fn check_not_open(&self, command: &str) -> Result<(), GitError> {
+        if self.is_open() {
+            return Err(GitError { command: command.into(), output: "Finish the open operation first.".into() });
+        }
+        Ok(())
+    }
+
+    /// Fails for files whose staged version this command would lose.
+    pub fn check_not_partly_staged(&self, command: &str) -> Result<(), GitError> {
+        if !self.partly_staged.is_empty() {
+            let text = "These files are partly staged. Commit them, or unstage them in the other program:";
+            let output = format!("{text}\n{}", self.partly_staged.join("\n"));
+            return Err(GitError { command: command.into(), output });
+        }
+        Ok(())
+    }
+
     /// Tells if the app can solve the conflicts, and finish the operation.
     pub fn can_solve(&self) -> bool {
         (self.operation != Operation::Rebase || self.rebase.is_some()) && !self.sequence

@@ -1,5 +1,8 @@
 use crate::common::TestRepo;
-use git_client_lite::git::{Cancel, EMPTY_TREE, Git, OpenError};
+use git_client_lite::git::{Cancel, EMPTY_TREE, Git, GitError, OpenError};
+use git_client_lite::log::{self, Filter, Scope};
+use git_client_lite::{blame, commit, stash, status};
+use std::collections::HashMap;
 
 #[test]
 fn opens_from_a_subfolder() {
@@ -95,4 +98,48 @@ fn a_repository_that_git_refuses_has_the_git_output() {
     repo.write(".git/config", "[core]\nrepositoryformatversion = 99\n");
     let Err(OpenError::Refused(output)) = Git::open(repo.git.root()) else { panic!("no error") };
     assert!(output.contains("99"), "{output}");
+}
+
+#[test]
+fn texts_are_utf_8_with_other_settings_of_the_user() {
+    let repo = TestRepo::new();
+    for key in ["i18n.commitEncoding", "i18n.logOutputEncoding"] {
+        repo.sh(&["config", key, "GBK"]);
+    }
+    repo.sh(&["config", "user.name", "Jörg"]);
+    repo.write("a", "one\n");
+    let entries = status::load(&repo.git).unwrap().entries;
+    commit::commit(&repo.git, &entries, &HashMap::new(), "Größe", false).unwrap();
+    assert!(!repo.sh(&["cat-file", "commit", "HEAD"]).contains("\nencoding "));
+    assert_eq!(commit::last_message(&repo.git), "Größe");
+    let commits = log::load(&repo.git, &Scope::All, &Filter::default(), 0).unwrap();
+    assert_eq!((commits[0].author.as_str(), commits[0].subject.as_str()), ("Jörg", "Größe"));
+    assert_eq!(log::details(&repo.git, &commits[0].hash).unwrap().message, "Größe");
+    assert_eq!(blame::load(&repo.git, None, "a").unwrap()[0].author, "Jörg");
+    repo.write("a", "two\n");
+    stash::push(&repo.git, "Maß", false).unwrap();
+    assert_eq!(stash::list(&repo.git).unwrap()[0].message, "Maß");
+}
+
+#[test]
+fn a_signed_commit_has_its_hash_with_shown_signatures() {
+    let repo = TestRepo::new();
+    repo.write("a", "one\n");
+    repo.commit_all("one");
+    repo.sh(&["config", "log.showSignature", "true"]);
+    let signature = "gpgsig -----BEGIN PGP SIGNATURE-----\n \n iQ\n =AAAA\n -----END PGP SIGNATURE-----\n\n";
+    let signed = repo.sh(&["cat-file", "commit", "HEAD"]).replacen("\n\n", &format!("\n{signature}"), 1);
+    let hash = repo.git.run_input(&["hash-object", "-t", "commit", "-w", "--stdin"], signed.into()).unwrap();
+    let hash = String::from_utf8(hash).unwrap().trim().to_string();
+    repo.sh(&["update-ref", "HEAD", &hash]);
+    let commits = log::load(&repo.git, &Scope::All, &Filter::default(), 0).unwrap();
+    assert_eq!(commits[0].hash, hash);
+    assert_eq!(commit::last_message(&repo.git), "one");
+}
+
+#[test]
+fn an_error_shows_only_the_first_line_of_the_command() {
+    let error =
+        GitError { command: "git commit -m Title\n\nA long text".into(), output: "The hook failed.\nNo.".into() };
+    assert_eq!(error.to_string(), "git commit -m Title\n\nThe hook failed.\nNo.");
 }

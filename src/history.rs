@@ -32,7 +32,7 @@ fn error(output: impl Into<String>) -> GitError {
 pub fn check(git: &Git, hashes: &[String]) -> Result<Selection, GitError> {
     rebase::check_ready(git)?;
     let place = branches::place(git)?;
-    let args = ["log", "--no-walk", "--stdin", "-z", "--encoding=UTF-8", "--format=%H%x1f%P%x1f%s%x1f%B"];
+    let args = ["log", "--no-walk", "--stdin", "-z", "--format=%H%x1f%P%x1f%s%x1f%B"];
     let out = git.run_input(&args, hashes.join("\n").into_bytes())?;
     let out = String::from_utf8_lossy(&out);
     let commits: HashMap<&str, Vec<&str>> = out
@@ -105,15 +105,14 @@ pub fn replace(git: &Git, selection: &Selection, message: &str) -> Result<Outcom
     if message.trim().is_empty() {
         return Err(error("Type a commit message."));
     }
-    let author =
-        git.text(&["log", "-1", "--date=raw", "--encoding=UTF-8", "--format=%an%n%ae%n@%ad", &selection.oldest])?;
+    let author = git.text(&["log", "-1", "--date=raw", "--format=%an%n%ae%n@%ad", &selection.oldest])?;
     let mut author = author.lines();
     let mut commit = git.clone();
     for key in ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE"] {
         commit = commit.with_env(key, Path::new(author.next().unwrap_or_default()));
     }
     let tree = format!("{}^{{tree}}", selection.newest);
-    let mut args = vec!["-c", "i18n.commitEncoding=UTF-8", "commit-tree", &tree];
+    let mut args = vec!["commit-tree", &tree];
     if let Some(base) = &selection.base {
         args.extend(["-p", base]);
     }

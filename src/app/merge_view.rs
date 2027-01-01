@@ -40,13 +40,19 @@ impl App {
         let app = self.clone();
         ui.window().on_close_requested(move || {
             let edited = app.merges.borrow().values().any(|draft| draft.edited);
-            let cloning = app.ui.get_busy() == CLONE;
-            if !edited && !cloning {
+            let busy = app.ui.get_busy();
+            if !edited && busy.is_empty() {
                 return slint::CloseRequestResponse::HideWindow;
             }
             let app = app.clone();
             spawn(async move {
-                if cloning && !app.stop_clone().await {
+                let text = format!("{busy} still runs. If you close the app now, it cannot complete all steps.");
+                let can_close = match busy.as_str() {
+                    "" => true,
+                    CLONE => app.stop_clone().await,
+                    _ => app.ask("Close during a Git command?", &text, "Close").await,
+                };
+                if !can_close {
                     return;
                 }
                 let text = "A file has a merge result that you did not apply. The app does not save it.";

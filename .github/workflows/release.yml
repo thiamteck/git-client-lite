@@ -1,8 +1,9 @@
 name: Release
 
-# A version tag makes a draft release. A run by hand builds the same files and publishes nothing.
+# A version tag makes a draft release. A push to main or a run by hand builds the same files and publishes nothing.
 on:
   push:
+    branches: [main]
     tags: ["v*"]
   workflow_dispatch:
 
@@ -32,7 +33,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: build
     runs-on: ubuntu-latest
     permissions:

@@ -40,13 +40,9 @@ fn error(command: &str, output: impl Into<String>) -> GitError {
 
 fn apply(git: &Git, command: &[&str], hash: &str) -> Result<Outcome, GitError> {
     let status = status::load(git)?;
-    if status.is_open() {
-        return Err(error(command[0], "Finish the open operation first."));
-    }
-    if !status.partly_staged.is_empty() {
-        let text = "These files are partly staged. Commit them, or unstage them in the other program:";
-        return Err(error(command[0], format!("{text}\n{}", status.partly_staged.join("\n"))));
-    }
+    let name = format!("git {}", command[0]);
+    status.check_not_open(&name)?;
+    status.check_not_partly_staged(&name)?;
     // Git can start with an open change in such a file. The change then gets lost, or goes into the new commit.
     let parent = git.text(&["rev-parse", "--verify", "--quiet", &format!("{hash}^")]).ok();
     let open = log::changes(git, parent.as_deref(), hash)?;

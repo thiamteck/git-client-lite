@@ -80,9 +80,7 @@ pub fn push(git: &Git, message: &str, unversioned: bool) -> Result<bool, GitErro
 /// Applies a stash, and keeps it in the list. Returns true if there are conflicts.
 pub fn apply(git: &Git, hash: &str) -> Result<bool, GitError> {
     let status = status::load(git)?;
-    if status.is_open() {
-        return Err(error("Finish the open operation first."));
-    }
+    status.check_not_open("git stash")?;
     // Git merges a stash into staged changes. Then a conflict can overwrite the only copy of open work.
     let files = files(git, hash)?;
     let (tracked, new): (Vec<_>, Vec<_>) = files.iter().partition(|file| file.parent.is_some());

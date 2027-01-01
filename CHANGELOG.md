@@ -18,6 +18,10 @@ This file lists the changes that you can see in each version of Git Client Lite.
 
 - A rebase does not overwrite a file that Git ignores. The app stops and names the file.
 - A rebase keeps empty lines in the messages of commits without conflicts.
+- Names and messages are correct with the Git settings `i18n.commitEncoding`, `i18n.logOutputEncoding`, and `log.showSignature`.
+- The app asks before it closes during a Git command.
+- Two open windows keep one common list of recent repositories.
+- A failed commit shows the reason directly below the command, and not below the complete message.
 
 ## 0.4.0 (2026-12-31)
 

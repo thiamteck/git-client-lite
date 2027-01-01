@@ -49,13 +49,8 @@ pub fn check(git: &Git, onto: &str) -> Result<Check, GitError> {
 /// Fails with the reason if a rebase cannot start now.
 pub fn check_ready(git: &Git) -> Result<Status, GitError> {
     let status = status::load(git)?;
-    if status.is_open() {
-        return Err(error("Finish the open operation first."));
-    }
-    if !status.partly_staged.is_empty() {
-        let text = "These files are partly staged. Commit them, or unstage them in the other program:";
-        return Err(error(format!("{text}\n{}", status.partly_staged.join("\n"))));
-    }
+    status.check_not_open("git rebase")?;
+    status.check_not_partly_staged("git rebase")?;
     // Git cannot put such a file away. It then stops in the middle, or it adds the file again.
     let on_disk = status.entries.iter().filter_map(|entry| match &entry.kind {
         Kind::Deleted if entry.on_disk => Some(entry.path.as_str()),

@@ -7,6 +7,9 @@ use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// The app reads and writes texts in UTF-8. With these settings of the user, they are different or have more lines.
+const SETTINGS: [&str; 6] =
+    ["-c", "i18n.commitEncoding=UTF-8", "-c", "i18n.logOutputEncoding=UTF-8", "-c", "log.showSignature=false"];
 /// The object that Git uses for "no files".
 pub const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
@@ -27,7 +30,8 @@ pub struct GitError {
 
 impl fmt::Display for GitError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{}\n\n{}", self.command, self.output)
+        // The command of a commit has the complete message.
+        write!(f, "{}\n\n{}", self.command.lines().next().unwrap_or_default(), self.output)
     }
 }
 
@@ -170,6 +174,7 @@ impl Git {
             return Err(error(CANCELED.into()));
         }
         let mut child = Command::new("git")
+            .args(SETTINGS)
             .args(args)
             .current_dir(&self.root)
             .env("GIT_TERMINAL_PROMPT", "0")
