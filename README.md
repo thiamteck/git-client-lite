@@ -19,7 +19,7 @@ The [user guide](docs/guide.md) explains each feature, with more pictures.
 
 - Commit: check files, blocks, or single lines, and commit them. You can also edit the file in the diff.
 - Push and pull: see the commits before a push, and select merge or rebase for a pull. A safe force push is possible.
-- Branches and tags: create, rename, compare, and delete them. Favorites come first.
+- Branches and tags: create, compare, and delete them. Favorite branches come first.
 - Stash: put your open changes away, and bring them back later.
 - Log: filter by text, author, path, and date. See the history of one file, and who changed each line.
 - Merge and rebase: solve conflicts in three panes, with yours, the result, and theirs.

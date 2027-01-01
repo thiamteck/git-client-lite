@@ -20,8 +20,8 @@ The uninstaller does not delete this file. You can delete it at any time.
 
 From version 0.7.0, the app can store a second file, `git-client-lite.txt`, in the `.git` folder of a repository. It exists only if you use changelists, favorite branches, or the sign-off line there. It contains:
 
-- the names of your changelists, and the paths of the files in them
-- line numbers and hashes of changed blocks, but no content of files
+- the names of your changelists, which one is active, and the paths of the files in them
+- line numbers and hashes of changed blocks, and the Git ID of the committed file, but no content of files
 - the names of branches with a star, or from which you removed it
 - your choice for the sign-off line
 

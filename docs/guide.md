@@ -43,7 +43,7 @@ A block is a group of changed lines that are next to each other. In the diff of 
 - To discard one block, click its arrow. The app asks first, because you cannot undo this.
 - To change the checkbox at the cursor with the keyboard, press Ctrl+Space.
 
-If the file changes on the disk, the app keeps your choice for the blocks that are still there. New blocks are not checked. If you edit a checked block in the app, it stays checked. A stronger color shows the changed words in a line.
+If the file changes on the disk, the app keeps your choice for the blocks that are still there. In a file with a dash, new blocks are not checked. If you edit a checked block in the app, it stays checked. A stronger color shows the changed words in a line.
 
 To commit only some lines of a block, select them, and right-click the selection. Then select "Split Chunks and Include Selected Lines into Commit". Each line of the block now has its own checkbox. "Join Lines" in the same menu makes one block again. If you change a line of the block, the split is gone.
 
@@ -140,13 +140,13 @@ A changelist is a named group of changes. It keeps two pieces of work apart, so 
 - To move only some blocks of a file, select their lines in the diff. Then use the same entry in the right-click menu of the diff.
 - To make a list active, right-click its name and select "Set Active Changelist". Its changes are then checked, and all others are not.
 
-New changes go to the active list. A commit takes everything that is checked, also from other lists.
+A file with its first change goes to the active list. A new block goes to the list of its file, or to the active list if the file is in two lists. A commit takes everything that is checked, also from other lists.
 
 If a file has blocks in two lists, it has a row in each of them. The diff shows checkboxes only for the blocks of the row that you selected. The other blocks are gray. "Revert..." on such a row takes back only its blocks.
 
 If you edit a line between two blocks of different lists, they become one block. It goes to the active list and is not checked. A yellow text above the diff tells you this.
 
-If a commit empties a list that is not active, the list disappears. During a merge, a rebase, a cherry-pick, or a revert, you do not see the lists. They come back after it.
+If a commit empties a list, the list disappears. The active list and the first list always stay. During a merge, a rebase, a cherry-pick, or a revert, you do not see the lists. They come back after it.
 
 ## Change the history
 
