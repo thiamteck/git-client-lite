@@ -60,12 +60,18 @@ These features only read the repository.
 - [x] Remember merge or rebase for a pull
 - [x] Show the Git commands that the app runs
 
+## 0.7.0: Changelists
+
+- [x] Changelists with files and single blocks
+- [x] Set the author and the sign-off line
+- [x] Favorite branches
+
 ## Not in a release yet
 
 ### Commit
 
-- [ ] Set the author and the sign-off line
-- [ ] Changelists
+- [ ] Put single lines into different changelists
+- [ ] Drag and drop between changelists
 
 ### Diff
 
@@ -78,7 +84,6 @@ These features only read the repository.
 
 ### Branches, pull, and push
 
-- [ ] Favorite branches
 - [ ] Change the list of branches that do not allow a force push
 
 ### Repositories

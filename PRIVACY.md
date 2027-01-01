@@ -18,6 +18,15 @@ The app stores one file of its own, `%APPDATA%\git-client-lite\state.txt`. It co
 
 The uninstaller does not delete this file. You can delete it at any time.
 
+From version 0.7.0, the app can store a second file, `git-client-lite.txt`, in the `.git` folder of a repository. It exists only if you use changelists, favorite branches, or the sign-off line there. It contains:
+
+- the names of your changelists, and the paths of the files in them
+- line numbers and hashes of changed blocks, but no content of files
+- the names of branches with a star, or from which you removed it
+- your choice for the sign-off line
+
+Git does not commit this file, and it stays on your computer. You can delete it at any time.
+
 If you commit, Git stores your message, your name, and your email address in your repository. Git takes the name and the email address from your Git configuration. The app has no second copy of your messages. The list of earlier messages comes from the repository.
 
 If you select the right-click entry during the install, the installer adds it to the Windows registry. The uninstaller removes it.

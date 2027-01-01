@@ -182,6 +182,13 @@ Use a merge with these conflicts: a normal text, a file with CRLF line ends and 
 - With Amend on, select a message from "History". Turn Amend off. The text from before Amend is back.
 - Add a file with `[` in its name, and a folder, to `.gitignore`. Both leave the list.
 
+## Changelists, author, and favorites
+
+- Put two blocks of one file into two lists, and commit one of them. The other one stays in its list.
+- Do a pull with a rebase while two lists have changes. The lists are the same after it.
+- Open the repository in two windows, and move a file in one of them. Press F5 in the other one. It shows the same lists.
+- Commit with another author and a sign-off line. The log shows that author.
+
 ## Repositories and remotes
 
 - Clone a private repository. The sign-in window appears, and the clone opens.
@@ -191,7 +198,7 @@ Use a merge with these conflicts: a normal text, a file with CRLF line ends and 
 
 ## Right-click menu
 
-- Import the install file as the README shows.
+- Import the install file as [development.md](development.md) shows.
 - Use the entry on a folder, inside a folder, on a drive, and inside a drive root.
 - Import the uninstall file. The entries are gone.
 

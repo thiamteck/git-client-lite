@@ -4,13 +4,23 @@ This file lists the changes that you can see in each version of Git Client Lite.
 
 ## Not released yet
 
-You can edit a file in the diff, commit single lines, and see the Git commands that the app runs.
+You can put changes into changelists, edit a file in the diff, commit single lines, and see the Git commands that the app runs.
+
+### Changelists
+
+- Put files, folders, and single blocks into named lists, and commit each list separately.
+- Make a list active. New changes go into it, and only its changes are checked.
 
 ### Commit and diff
 
 - Edit a changed file on the right side of the diff. The app saves the edit automatically.
 - Commit single lines of a block with "Split Chunks and Include Selected Lines into Commit" in the right-click menu of the diff.
+- Set another author for one commit, and add a sign-off line, with the gear above the message box.
 - Press Ctrl+Space to change the checkbox at the cursor. On the right side, Space now writes a space.
+
+### Branches
+
+- Mark a branch as a favorite with its star in the branch menu. Favorites come first.
 
 ### Pull and push
 
