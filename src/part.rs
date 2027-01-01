@@ -59,9 +59,12 @@ fn changed() -> GitError {
 
 /// Takes back some blocks in the file on disk. All other lines keep their bytes.
 pub fn revert(git: &Git, entry: &Entry, blocks: &[Block]) -> Result<(), GitError> {
-    let now = worktree_blocks(git, entry)?;
-    if !blocks.iter().all(|block| now.contains(block)) {
-        return Err(changed());
+    // Do nothing if one of several blocks is gone. `revert_block` looks at its own block.
+    if blocks.len() > 1 {
+        let now = worktree_blocks(git, entry)?;
+        if !blocks.iter().all(|block| now.contains(block)) {
+            return Err(changed());
+        }
     }
     // A block does not move the lines above it, so start with the last one.
     blocks.iter().rev().try_for_each(|block| revert_block(git, entry, block))
