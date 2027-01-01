@@ -73,6 +73,11 @@ These features only read the repository.
 - [x] Change the list of branches that do not allow a force push
 - [x] Light theme
 
+## 0.9.0: Worktrees, and a diff in one column
+
+- [ ] Create, open, and delete a worktree
+- [ ] One-column view of a diff, with editing
+
 ## Not in a release yet
 
 ### Commit
@@ -80,13 +85,8 @@ These features only read the repository.
 - [ ] Put single lines into different changelists
 - [ ] Drag and drop between changelists
 
-### Diff
-
-- [ ] One-column view
-
 ### Repositories
 
-- [ ] Worktrees
 - [ ] Solve a conflict in a submodule
 
 ### Commit messages from a coding agent
