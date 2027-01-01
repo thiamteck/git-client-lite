@@ -122,6 +122,25 @@ function Pick($entry) { $m = Wait-Popup 'Menu'; if ($m -eq $z) { return }; $e = 
 # Keeps the text of the dialog in $said.
 function Dialog($title, $text, $button) { $d = Wait-Popup $title; if ($d -eq $z) { return }; if ($text) { [T]::Type($d, $text); Start-Sleep -Milliseconds 300 }; $script:said = (Texts2 (Get-Root $d)) + (Texts $d) -join ' '; if ($button) { Press $button (Get-Root $d) } }
 
+# Enters a file in the dialog of Windows, and keeps the suggested name in $suggested. UI Automation has no actions for these controls.
+function File-Dialog($title, $id, $file) {
+  $d = Wait-Popup $title; if ($d -eq $z) { return }; $class = { param($name, $id) All (New-Object Windows.Automation.AndCondition((Is $A::ClassNameProperty $name), (Is $A::AutomationIdProperty $id))) (Get-Root $d) | Select-Object -First 1 }
+  Check "field of $title" { & $class 'Edit' $id }; $e = & $class 'Edit' $id; $script:suggested = $e.Current.Name; $edit = [IntPtr]$e.Current.NativeWindowHandle
+  [void][S]::SendMessage($edit, 0xB1, $z, [IntPtr]-1); Send-Text $edit $file; [void][S]::PostMessage([IntPtr](& $class 'Button' '1').Current.NativeWindowHandle, 0xF5, $z, $z); Check "$title is closed" { (Get-Popup $title) -eq $z }
+}
+
+# The clipboard is the one of the user. Another program can use it at the same time, so try again. It does not work while the screen is locked.
+function Clip([scriptblock]$do) { Add-Type -AssemblyName System.Windows.Forms; for ($n = 0; ; $n++) { try { return & $do ([Windows.Forms.Clipboard]) } catch { if ($n -ge 5) { throw } } } }
+# Runs a block, and puts the old text, files, or picture back.
+function Use-Clipboard([scriptblock]$block) {
+  $old = Clip { param($c) if ($c::ContainsFileDropList()) { , $c::GetFileDropList() } elseif ($c::ContainsImage()) { $c::GetImage() } elseif ($c::ContainsText()) { $c::GetText() } }
+  try { & $block } finally {
+    Clip { param($c) if ($old -is [string]) { $c::SetText($old) } elseif ($old -is [Drawing.Image]) { $c::SetImage($old) } elseif ($old) { $c::SetFileDropList($old) } else { $c::Clear() } }
+  }
+}
+function Get-Clip { Clip { param($c) $c::GetText() } }
+function Set-Clip($text) { Clip { param($c) $c::SetText($text) } }
+
 # The editor. $b has the panes from left to right.
 function Panes { $e = [S]::FindWindowEx($h, $z, 'GitClientLiteEditor', [NullString]::Value); $script:b = @(); $last = $z; 1..3 | % { $last = [S]::FindWindowEx($e, $last, 'Scintilla', [NullString]::Value); $script:b += $last } }
 function Sel($w) { '{0}-{1}' -f [S]::SendMessage($w, 2143, $z, $z), [S]::SendMessage($w, 2145, $z, $z) }

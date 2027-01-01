@@ -10,6 +10,7 @@ mod lists;
 mod log_panel;
 mod merge_view;
 mod options;
+mod patches;
 mod ref_actions;
 mod repositories;
 mod settings;
@@ -56,6 +57,7 @@ const CLONE: &str = "Clone...";
 const CREATE: &str = "Create Repository...";
 const REMOTES: &str = "Manage Remotes...";
 const SETTINGS: &str = "Settings...";
+const CREATE_CHECKED: &str = "Create Patch from Checked Changes...";
 
 thread_local! {
     /// The main window. All later windows belong to it, so they stay in front and out of the taskbar.
@@ -396,7 +398,15 @@ impl App {
         let this = app.clone();
         ui.on_repo_menu(move |x, y| {
             let idle = this.root().is_some() && this.writing.borrow().is_none();
-            let commands = [(OPEN, true), (CLONE, true), (CREATE, true), (REMOTES, idle), (SETTINGS, true)];
+            let commands = [
+                (OPEN, true),
+                (CLONE, true),
+                (CREATE, true),
+                (REMOTES, idle),
+                (CREATE_CHECKED, idle && this.can_create_checked()),
+                (patches::COPY, idle && this.can_create_checked()),
+                (SETTINGS, true),
+            ];
             let mut items: Vec<_> =
                 commands.iter().map(|(text, enabled)| MenuItem { enabled: *enabled, ..item(text, "") }).collect();
             items.push(MenuItem { header: true, ..item("Recent", "") });
@@ -412,6 +422,12 @@ impl App {
                 Some((CLONE, _)) => spawn(app.clone().clone_repository()),
                 Some((CREATE, _)) => spawn(app.clone().create_repository()),
                 Some((REMOTES, _)) => spawn(app.clone().manage_remotes()),
+                Some((command @ (CREATE_CHECKED | patches::COPY), _)) => {
+                    let message = app.ui.get_message();
+                    let name = message.lines().next().unwrap_or_default();
+                    let name = if name.is_empty() { "changes" } else { name };
+                    app.make_patch(patches::Source::Checked, name.into(), command);
+                }
                 Some(_) => spawn(app.clone().settings()),
                 None if i == about => spawn(app.clone().about()),
                 None => app.open_recent(i - recent),

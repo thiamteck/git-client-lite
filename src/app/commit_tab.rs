@@ -1,6 +1,7 @@
 //! The list of changed files, the message, and the commit buttons.
 
 use super::lists::{MOVE, Moved};
+use super::patches::{self, Source};
 use super::view::View;
 use super::{App, Check, CommitRow, MenuItem, Slot, item, spawn};
 use crate::commit;
@@ -264,8 +265,8 @@ impl CommitTab {
         parts
     }
 
-    /// Returns the blocks that a revert in this row takes back, or nothing for the complete file.
-    fn reverted_blocks(&self, path: &str, list: Option<&str>) -> Result<Option<Vec<Block>>, String> {
+    /// Returns the blocks of this row, or nothing for the complete file.
+    fn blocks_of_row(&self, path: &str, list: Option<&str>) -> Result<Option<Vec<Block>>, String> {
         let Some(list) = list.filter(|_| self.shown_lists().is_split(path)) else { return Ok(None) };
         let Some(choice) = self.parts.get(path) else {
             return Err(format!(
@@ -274,6 +275,28 @@ impl CommitTab {
         };
         let blocks = choice.blocks();
         Ok(Some(self.blocks_in(path, &blocks, list).into_iter().map(|i| blocks[i].clone()).collect()))
+    }
+
+    /// Returns what a commit takes now.
+    pub fn for_commit(&self) -> (Vec<Entry>, HashMap<String, Choice>) {
+        (self.checked(), self.commit_parts())
+    }
+
+    /// Returns the files of some rows, and for a file with blocks in several lists, its blocks in the list of the row.
+    pub fn of_rows(&self, files: &[(String, String)]) -> Result<(Vec<Entry>, HashMap<String, Choice>), String> {
+        let (mut entries, mut parts) = (vec![], HashMap::new());
+        for entry in &self.status.entries {
+            let key = status::key(entry);
+            let Some((_, list)) = files.iter().find(|(file, _)| *file == key) else { continue };
+            entries.push(entry.clone());
+            if self.blocks_of_row(&key, Some(list))?.is_some() {
+                let mut choice = self.parts[&key].clone();
+                choice.set_all(false);
+                choice.set_blocks(&self.blocks_in(&key, &choice.blocks(), list), true);
+                parts.insert(key, choice);
+            }
+        }
+        Ok((entries, parts))
     }
 
     /// The lists that the user sees now.
@@ -461,7 +484,7 @@ impl CommitTab {
     }
 
     /// Returns the keys of all files in a group or folder, each with the name of the group.
-    fn files_in(&self, key: &str) -> Vec<(String, String)> {
+    pub fn files_in(&self, key: &str) -> Vec<(String, String)> {
         let group = split_key(key).0;
         let entries = self.status.entries.iter().filter(|entry| in_folder(key, &entry.path));
         let entries = entries.filter(|entry| groups_of(entry, self.shown_lists()).contains(&group));
@@ -547,7 +570,7 @@ impl CommitTab {
         self.active_parts().remove(path)
     }
 
-    fn checked(&self) -> Vec<Entry> {
+    pub fn checked(&self) -> Vec<Entry> {
         let checks = self.active_checks();
         self.status.entries.iter().filter(|entry| checks[&status::key(entry)]).cloned().collect()
     }
@@ -912,7 +935,8 @@ impl App {
         }
         let (entries, parts, operation) = {
             let tab = self.commit.borrow();
-            (tab.checked(), tab.commit_parts(), tab.status.operation)
+            let (entries, parts) = tab.for_commit();
+            (entries, parts, tab.status.operation)
         };
         let (message, amend) = (self.ui.get_message().to_string(), self.ui.get_amend());
         let author = Some(self.ui.get_author().to_string()).filter(|author| !author.is_empty());
@@ -969,6 +993,9 @@ impl App {
         commands.push((STASH, can_stash(&self.commit.borrow().status)));
         let list = self.commit.borrow().list_of_row(row).filter(|_| can_move(&entry, &self.commit.borrow().status));
         commands.extend(list.iter().map(|_| (MOVE, true)));
+        let can_patch = patches::can_create(&self.commit.borrow().status) && entry.kind != Kind::Conflicted;
+        commands.extend([(patches::CREATE, can_patch), (patches::COPY, can_patch)]);
+        let files = vec![(status::key(&entry), self.commit.borrow().list_of_row(row).unwrap_or_default())];
         let idle = self.writing.borrow().is_none();
         let items = commands.iter().map(|(text, on)| {
             // A running command blocks only the entries that change the repository.
@@ -976,8 +1003,13 @@ impl App {
         });
         self.menu(x, y, items.collect(), false, move |app, i| {
             let (app, entry, command, list) = (app.clone(), entry.clone(), commands[i].0, list.clone());
+            let files = files.clone();
             spawn(async move {
                 match command {
+                    patches::CREATE | patches::COPY => {
+                        let name = entry.path.rsplit('/').next().unwrap_or_default().into();
+                        app.make_patch(Source::Files(files), name, command);
+                    }
                     MOVE => app.move_menu(x, y, Moved::Files(vec![(entry.path, list.unwrap_or_default())])),
                     HISTORY => app.show_history(None, entry.committed_path()),
                     ANNOTATE => app.annotate(View::Worktree { path: entry.path, unversioned: false, list }),
@@ -999,17 +1031,24 @@ impl App {
             (UNVERSIONED, Some(folder)) => format!("{folder}/"),
             (CONFLICTS | UNVERSIONED, _) => return,
             (list, None) => return self.list_menu(list, x, y),
-            _ => {
-                let files = self.commit.borrow().files_in(&key);
-                let enabled = self.writing.borrow().is_none() && !self.commit.borrow().status.is_open();
-                let items = vec![MenuItem { enabled, ..item(MOVE, "") }];
-                return self.menu(x, y, items, false, move |app, _| app.move_menu(x, y, Moved::Files(files.clone())));
-            }
+            _ => String::new(),
         };
-        let enabled = self.writing.borrow().is_none();
-        let items = [IGNORE, EXCLUDE].map(|text| MenuItem { enabled, ..item(text, "") });
-        self.menu(x, y, items.into(), false, move |app, i| {
-            spawn(app.clone().ignore(folder.clone(), [IGNORE, EXCLUDE][i]));
+        let files = self.commit.borrow().files_in(&key);
+        let name = key.rsplit(['/', '\n']).next().unwrap_or_default().to_string();
+        let (idle, status) = (self.writing.borrow().is_none(), &self.commit.borrow().status);
+        let can_patch = patches::can_create(status);
+        let mut commands = match folder.is_empty() {
+            true => vec![(MOVE, !status.is_open())],
+            false => vec![(IGNORE, true), (EXCLUDE, true)],
+        };
+        commands.extend([(patches::CREATE, can_patch), (patches::COPY, can_patch)]);
+        let items = commands.iter().map(|(text, on)| MenuItem { enabled: *on && idle, ..item(text, "") }).collect();
+        self.menu(x, y, items, false, move |app, i| match commands[i].0 {
+            MOVE => app.move_menu(x, y, Moved::Files(files.clone())),
+            command @ (patches::CREATE | patches::COPY) => {
+                app.make_patch(Source::Files(files.clone()), name.clone(), command);
+            }
+            command => spawn(app.clone().ignore(folder.clone(), command)),
         });
     }
 
@@ -1026,7 +1065,7 @@ impl App {
 
     /// Of a file with blocks in several lists, this takes back only the blocks in one list.
     async fn revert(self: Rc<Self>, entry: Entry, list: Option<String>) {
-        let blocks = self.commit.borrow().reverted_blocks(&entry.path, list.as_deref());
+        let blocks = self.commit.borrow().blocks_of_row(&entry.path, list.as_deref());
         let blocks = match blocks {
             Ok(blocks) => blocks,
             Err(text) => return self.error("Revert failed", &text).await,
@@ -1626,10 +1665,25 @@ mod tests {
     #[test]
     fn a_revert_needs_the_blocks_of_a_file_in_two_lists() {
         let (mut tab, file) = tab_with_split();
-        assert_eq!(tab.reverted_blocks("a", Some("Fix")), Ok(Some(vec![file.blocks[1].clone()])));
-        assert_eq!(tab.reverted_blocks("b", Some("Changes")), Ok(None));
+        assert_eq!(tab.blocks_of_row("a", Some("Fix")), Ok(Some(vec![file.blocks[1].clone()])));
+        assert_eq!(tab.blocks_of_row("b", Some("Changes")), Ok(None));
         tab.parts.clear();
-        assert!(tab.reverted_blocks("a", Some("Fix")).is_err());
+        assert!(tab.blocks_of_row("a", Some("Fix")).is_err());
+    }
+
+    #[test]
+    fn a_patch_of_a_row_ignores_the_checks() {
+        let (mut tab, file) = tab_with_split();
+        for list in ["Changes", "Fix"] {
+            tab.set_check("a", list, list == "Changes");
+        }
+        let (entries, parts) = tab.of_rows(&files(&["a"], "Fix")).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(parts["a"].select(&file.blocks), Some(vec![file.blocks[1].clone()]));
+        let (_, parts) = tab.of_rows(&files(&["b"], "Changes")).unwrap();
+        assert!(parts.is_empty());
+        tab.parts.clear();
+        assert!(tab.of_rows(&files(&["a"], "Fix")).is_err());
     }
 
     /// The file "a" with three blocks. The second one is in the list "Fix".

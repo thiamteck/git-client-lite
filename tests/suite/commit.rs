@@ -421,7 +421,7 @@ fn a_changed_block_stops_the_commit() {
     let parts = second_block(&repo, "a");
     repo.write("a", &TWO_BLOCKS.replace("end", "END"));
     let error = commit_all_with(&repo, &parts, false).unwrap_err();
-    assert_eq!(error.output, "The checked blocks changed in:\na\nLook at the changes again.");
+    assert_eq!(error.output, "The selected blocks changed in:\na\nLook at the changes again.");
     assert_eq!(repo.sh(&["rev-list", "--count", "HEAD"]), "1");
     assert_eq!(status_text(&repo), " M a\n M b");
 }

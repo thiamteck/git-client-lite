@@ -1,6 +1,7 @@
 //! The menus of a branch, a tag, and a commit, and their dialogs.
 
 use super::log_panel::Target;
+use super::patches::{COPY, CREATE, Source};
 use super::{App, MenuItem, Slot, item, spawn};
 use crate::branches;
 use crate::git::{Git, GitError};
@@ -32,7 +33,7 @@ const SQUASH: &str = "Squash Commits...";
 const DROP_ALL: &str = "Drop Commits...";
 
 /// Returns the menu entries of a commit, and tells which ones are on. `open` is true during another operation.
-fn commit_commands(commit: &Commit, open: bool) -> [(&'static str, bool); 8] {
+fn commit_commands(commit: &Commit, open: bool) -> [(&'static str, bool); 10] {
     let single = commit.parents.len() < 2 && !open;
     let last = commit.labels.iter().any(|label| label.kind == LabelKind::Head);
     let undo = single && last && !commit.parents.is_empty();
@@ -45,6 +46,8 @@ fn commit_commands(commit: &Commit, open: bool) -> [(&'static str, bool); 8] {
         (EDIT, single),
         (DROP, single && !commit.parents.is_empty()),
         (RESET, !open),
+        (CREATE, commit.parents.len() < 2),
+        (COPY, commit.parents.len() < 2),
     ]
 }
 
@@ -119,6 +122,7 @@ impl App {
                 EDIT => spawn(app.edit_commits(vec![commit])),
                 DROP => spawn(app.drop_commits(vec![commit])),
                 RESET => spawn(app.reset_to(commit)),
+                command @ (CREATE | COPY) => app.make_patch(Source::Commit(commit.hash), commit.subject, command),
                 command => spawn(app.pick_commit(command, commit.hash)),
             }
         });
@@ -294,7 +298,7 @@ mod tests {
         let all = [CHERRY_PICK, REVERT_COMMIT, UNDO, EDIT, DROP];
         assert!(off(1, true, false).is_empty());
         assert_eq!(off(1, false, false), [UNDO]);
-        assert_eq!(off(2, true, false), all);
+        assert_eq!(off(2, true, false), [&all[..], &[CREATE, COPY]].concat());
         assert_eq!(off(0, true, false), [UNDO, DROP]);
         assert_eq!(off(1, true, true), [&all[..], &[RESET]].concat());
     }

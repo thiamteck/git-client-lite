@@ -55,7 +55,10 @@ pub fn commit(
         _ => false,
     });
     if special || !patches.is_empty() {
-        return commit_with_temporary_index(git, entries, patches, command(message, options));
+        with_changes(git, "lite-index", entries, patches, |temporary| temporary.run(&command(message, options)))?;
+        let mut all = paths(entries, |_| true);
+        all.extend(old_paths(entries));
+        return git.run_paths(&["reset", "--quiet"], &all).map(drop);
     }
 
     let mut args = command(message, options);
@@ -77,7 +80,7 @@ pub fn commit(
 }
 
 /// Returns a patch with the checked blocks of each file that has a choice. The file can change after the choice.
-fn patches<'a>(
+pub(crate) fn patches<'a>(
     git: &Git,
     entries: &'a [Entry],
     parts: &HashMap<String, Choice>,
@@ -92,33 +95,34 @@ fn patches<'a>(
         }
     }
     if !changed.is_empty() {
-        let output = format!("The checked blocks changed in:\n{}\nLook at the changes again.", changed.join("\n"));
-        return Err(GitError { command: "git commit".into(), output });
+        let output = format!("The selected blocks changed in:\n{}\nLook at the changes again.", changed.join("\n"));
+        return Err(GitError { command: "git diff".into(), output });
     }
     Ok(patches)
 }
 
-/// Commits through a copy of the index, so that a failure does not change the real one.
-fn commit_with_temporary_index(
+/// Gives `run` a copy of the index that has the last commit and these changes. The real index stays as it is.
+pub(crate) fn with_changes<T>(
     git: &Git,
+    name: &str,
     entries: &[Entry],
     patches: Vec<(&Entry, Vec<u8>)>,
-    command: Vec<&str>,
-) -> Result<(), GitError> {
-    let copy = git.git_path("lite-index");
+    run: impl FnOnce(&Git) -> Result<T, GitError>,
+) -> Result<T, GitError> {
+    let copy = git.git_path(name);
     let io_error = |e: std::io::Error| GitError { command: "copy the index".into(), output: e.to_string() };
     fs::copy(git.git_path("index"), &copy).map_err(io_error)?;
     let temporary = git.with_env("GIT_INDEX_FILE", &copy);
 
     let in_part = |entry: &Entry| patches.iter().any(|(part, _)| *part == entry);
     let add = paths(entries, |entry| entry.kind != Kind::Deleted && !in_part(entry));
-    let parts = paths(entries, in_part);
     let mut remove = paths(entries, |entry| entry.kind == Kind::Deleted);
     remove.extend(old_paths(entries));
     remove.retain(|path| !add.contains(path));
 
     let result = (|| {
-        temporary.run(&["reset", "--quiet"])?;
+        // `git reset` also writes to the reflog.
+        temporary.run(&["read-tree", "--reset", "HEAD"])?;
         if !remove.is_empty() {
             temporary.run_paths(&["rm", "--quiet", "--cached", "--ignore-unmatch"], &remove)?;
         }
@@ -136,11 +140,10 @@ fn commit_with_temporary_index(
             }
             part::apply(&temporary, &[], &["--cached"], patch)?;
         }
-        temporary.run(&command)
+        run(&temporary)
     })();
     let _ = fs::remove_file(&copy);
-    result?;
-    git.run_paths(&["reset", "--quiet"], &[add, parts, remove].concat()).map(drop)
+    result
 }
 
 fn paths(entries: &[Entry], filter: impl Fn(&Entry) -> bool) -> Vec<&str> {

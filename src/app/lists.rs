@@ -1,5 +1,6 @@
 //! The menus and the questions for changelists.
 
+use super::patches::{self, Source};
 use super::view::View;
 use super::{App, MenuItem, item, spawn};
 use crate::diff::FileBlocks;
@@ -56,7 +57,15 @@ impl App {
         let commands = {
             let tab = self.commit.borrow();
             let (lists, on) = (&tab.lists, !tab.status.is_open() && self.writing.borrow().is_none());
-            [(NEW, on), (ACTIVATE, on && lists.active() != list), (RENAME, on), (DELETE, on && !lists.is_default(list))]
+            let patch = on && patches::can_create(&tab.status) && !tab.files_in(list).is_empty();
+            [
+                (NEW, on),
+                (ACTIVATE, on && lists.active() != list),
+                (RENAME, on),
+                (DELETE, on && !lists.is_default(list)),
+                (patches::CREATE, patch),
+                (patches::COPY, patch),
+            ]
         };
         let items = commands.map(|(text, enabled)| MenuItem { enabled, ..item(text, "") });
         let list = list.to_string();
@@ -75,6 +84,10 @@ impl App {
                             app.follow_list(&list, &name);
                             app.change_lists(|lists| lists.rename(&list, &name)).await;
                         }
+                    }
+                    command @ (patches::CREATE | patches::COPY) => {
+                        let files = app.commit.borrow().files_in(&list);
+                        app.make_patch(Source::Files(files), list, command);
                     }
                     _ => app.delete_list(&list).await,
                 }

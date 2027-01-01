@@ -484,6 +484,11 @@ impl Editor {
         send(self.panes[pane], message, 0, 0);
     }
 
+    /// Puts a text on the clipboard.
+    pub fn copy_text(&self, text: &str) {
+        send(self.panes[0], SCI_COPYTEXT, text.len(), text.as_ptr() as isize);
+    }
+
     /// Returns the block or row at the caret, on either side.
     pub fn block_at_caret(&self) -> Option<usize> {
         let pane = self.panes[self.active.get()];

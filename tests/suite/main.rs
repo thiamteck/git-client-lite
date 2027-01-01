@@ -16,6 +16,7 @@ mod log;
 mod merge;
 mod notes;
 mod part;
+mod patch;
 mod pick;
 mod push;
 mod rebase;

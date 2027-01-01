@@ -16,6 +16,7 @@ pub mod log;
 pub mod merge;
 pub mod notes;
 pub mod part;
+pub mod patch;
 pub mod pick;
 pub mod push;
 pub mod rebase;
