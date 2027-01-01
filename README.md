@@ -2,7 +2,7 @@
 
 **A small Git client for Windows that uses about 15 MB of memory.** It is inspired by the Git client of IntelliJ IDEA: check the files that you want, and commit them. There is no staging step.
 
-Yes, somebody looked at a perfectly good Git client and said "let us rewrite it in Rust". No browser engine, no Java, and no .NET were harmed, because none of them were invited. The borrow checker complained a lot, so your RAM does not have to.
+We love the Git client of IntelliJ, but we need the RAM for something else. So yes, let us rewrite it in Rust.
 
 | Open repository | Private memory | Working set |
 | --- | --- | --- |
