@@ -1,3 +1,4 @@
 scintilla-sys/scintilla/** -text linguist-vendored
 scintilla-sys/lexilla/** -text linguist-vendored
 *.reg text eol=crlf
+*.sh text eol=lf

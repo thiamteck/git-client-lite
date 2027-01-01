@@ -221,7 +221,16 @@ If you use the zip, run the same commands in the folder of the zip files. Set `$
 mise exec -- cargo test
 ```
 
-The tests for the windows are in [docs/manual-checklist.md](docs/manual-checklist.md).
+The window tests operate the release build as a user does. Each test has its own invisible desktop, so nothing appears on your screen. They need Git for Windows, and all of them together take about 8 minutes:
+
+```powershell
+mise exec -- cargo build --release
+powershell -ExecutionPolicy Bypass -File tests\window\run.ps1
+```
+
+To run only some tests, add their names, for example `merge rebase`. The names are the files in `tests\window\cases`.
+
+Before a release, also do the tests in [docs/manual-checklist.md](docs/manual-checklist.md).
 
 ## Changes
 
