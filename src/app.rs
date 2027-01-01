@@ -3,6 +3,7 @@
 mod branch_menu;
 mod commit_tab;
 mod console_panel;
+mod edit_view;
 mod files_tab;
 mod history;
 mod log_panel;
@@ -23,6 +24,7 @@ use crate::text::Content;
 use crate::win::{self, WindowEvents};
 use commit_tab::CommitTab;
 use console_panel::ConsolePanel;
+use edit_view::Edit;
 use files_tab::FilesTab;
 use log_panel::LogPanel;
 use merge_view::Draft;
@@ -162,6 +164,10 @@ pub struct App {
     /// A hash of what the editor shows, so that a refresh without a change does not scroll.
     shown: Cell<u64>,
     view: RefCell<Option<View>>,
+    edit: RefCell<Option<Edit>>,
+    /// Set while the app writes the edit to disk, or asks about it.
+    saving: Cell<bool>,
+    save_timer: slint::Timer,
     /// The path and the blocks of the diff in the editor, if the user can choose blocks.
     shown_blocks: RefCell<Option<(String, Vec<Block>)>>,
     commit: RefCell<CommitTab>,
@@ -225,6 +231,9 @@ impl App {
             menu: RefCell::default(),
             shown: Cell::default(),
             view: RefCell::default(),
+            edit: RefCell::default(),
+            saving: Cell::default(),
+            save_timer: slint::Timer::default(),
             shown_blocks: RefCell::default(),
             commit: RefCell::default(),
             drafts: RefCell::default(),
@@ -264,7 +273,15 @@ impl App {
         app.connect_rebase();
         ui.on_next_change(app.handler(|app| app.editor_key(EditorKey::NextChange)));
         ui.on_previous_change(app.handler(|app| app.editor_key(EditorKey::PreviousChange)));
-        ui.on_view_changed(app.handler(App::load_view));
+        ui.on_view_changed(app.handler(|app| {
+            let app = app.clone();
+            spawn(async move {
+                match app.settle_edit().await {
+                    true => app.load_view(),
+                    false => app.ui.set_view_as_file(false),
+                }
+            });
+        }));
         ui.on_annotate_changed(app.handler(|app| {
             app.blame_asked.set(true);
             spawn(app.clone().load_blame());
@@ -326,6 +343,10 @@ impl App {
         OWNER.set(Some(window));
         let events = WindowEvents {
             activated: Rc::new(self.handler(App::refresh)),
+            deactivated: Rc::new(self.handler(|app| {
+                let app = app.clone();
+                spawn(async move { app.autosave().await });
+            })),
             resized: Rc::new(self.handler(App::place_editor)),
         };
         win::prepare_main_window(window, events);
@@ -337,8 +358,9 @@ impl App {
     fn editor_event(self: &Rc<Self>, event: EditorEvent) {
         match event {
             EditorEvent::Key(key) => self.editor_key(key),
-            EditorEvent::Changed => self.result_changed(),
-            EditorEvent::Check(line) => self.choose_block(|editor| editor.block_at(line)),
+            EditorEvent::Changed if self.merging.borrow().is_some() => self.result_changed(),
+            EditorEvent::Changed => self.edit_changed(),
+            EditorEvent::Check(line) => self.choose_block(move |editor| editor.block_at(line)),
             EditorEvent::Revert(line) => spawn(self.clone().revert_block(line)),
             EditorEvent::Button(line) if self.merging.borrow().is_some() => self.block_button(line),
             EditorEvent::Button(line) => {
@@ -458,11 +480,12 @@ impl App {
         job: impl FnOnce(&Git, &Cancel) -> Result<T, GitError> + Send + 'static,
     ) -> Option<Result<T, GitError>> {
         // The buttons are off during a command, but a menu can still be open.
-        if self.writing.borrow().is_some() {
+        if self.writing.borrow().is_some() || !self.settle_edit().await || self.writing.borrow().is_some() {
             return None;
         }
         let cancel = Cancel::default();
         *self.writing.borrow_mut() = Some(cancel.clone());
+        self.lock_edit(true);
         // Drop a status that Git reads right now, for the same reason as in `refresh`.
         let status = &self.reads[Slot::Status as usize];
         status.set(status.get() + 1);
@@ -472,6 +495,7 @@ impl App {
         let result = background(move || job(&git, &cancel)).await;
         self.end_action(running, &result);
         *self.writing.borrow_mut() = None;
+        self.lock_edit(false);
         self.ui.set_busy("".into());
         self.refresh();
         Some(result)
@@ -498,6 +522,9 @@ impl App {
                 return;
             }
         };
+        if !self.settle_edit().await {
+            return;
+        }
         // A running action must end in the repository where it started.
         if self.writing.borrow().is_some() {
             let text = "A Git command still runs. Open the folder after it ends.";
@@ -568,34 +595,45 @@ impl App {
         spawn(self.clone().refresh_files());
         spawn(self.clone().refresh_branches());
         spawn(self.clone().refresh_stashes());
-        let app = self.clone();
-        spawn(async move {
-            let parts = app.commit.borrow().part_paths();
-            let load = move |git: &Git| {
-                let status = status::load(git)?;
-                let entries =
-                    status.entries.iter().filter(|entry| parts.contains(&entry.path) && entry.kind.has_both_sides());
-                // Another program can lock a file. The other files still need their new status.
-                let blocks = entries.filter_map(|entry| Some((entry.path.clone(), worktree_blocks(git, entry).ok()?)));
-                let blocks: Vec<_> = blocks.collect();
-                Ok::<_, GitError>((status, blocks))
-            };
-            match app.read(Slot::Status, load).await {
-                Some(Ok((status, blocks))) => {
-                    app.ui.set_branch_name(status.head.as_str().into());
-                    app.ui.set_ahead(status.ahead as i32);
-                    app.ui.set_behind(status.behind as i32);
-                    app.update_commit_tab(status, blocks);
-                    app.update_file_rows();
-                    // A file in a commit cannot change.
-                    if !matches!(*app.view.borrow(), Some(View::Commit { .. })) {
-                        app.load_view();
-                    }
+        self.refresh_status();
+    }
+
+    /// Saves the edit, and reads the changed files and the view again.
+    fn refresh_status(self: &Rc<Self>) {
+        spawn(self.clone().load_status());
+    }
+
+    async fn load_status(self: Rc<Self>) {
+        self.autosave().await;
+        // During a commit, a new file looks like an added file for a moment.
+        if self.writing.borrow().is_some() {
+            return;
+        }
+        let parts = self.commit.borrow().part_paths();
+        let load = move |git: &Git| {
+            let status = status::load(git)?;
+            let entries =
+                status.entries.iter().filter(|entry| parts.contains(&entry.path) && entry.kind.has_both_sides());
+            // Another program can lock a file. The other files still need their new status.
+            let blocks = entries.filter_map(|entry| Some((entry.path.clone(), worktree_blocks(git, entry).ok()?)));
+            let blocks: Vec<_> = blocks.collect();
+            Ok::<_, GitError>((status, blocks))
+        };
+        match self.read(Slot::Status, load).await {
+            Some(Ok((status, blocks))) => {
+                self.ui.set_branch_name(status.head.as_str().into());
+                self.ui.set_ahead(status.ahead as i32);
+                self.ui.set_behind(status.behind as i32);
+                self.update_commit_tab(status, blocks);
+                self.update_file_rows();
+                // A file in a commit cannot change.
+                if !matches!(*self.view.borrow(), Some(View::Commit { .. })) {
+                    self.load_view_now().await;
                 }
-                Some(Err(error)) => app.clear_view(&error.to_string()),
-                None => {}
             }
-        });
+            Some(Err(error)) if !self.is_edited() => self.clear_view(&error.to_string()),
+            _ => {}
+        }
     }
 
     /// Empties the view area, and shows a notice in it.
@@ -606,20 +644,22 @@ impl App {
         self.shown.set(0);
         self.blame.borrow_mut().clear();
         *self.shown_blocks.borrow_mut() = None;
+        *self.edit.borrow_mut() = None;
         self.ui.set_can_annotate(false);
         self.leave_merge();
         self.ui.set_view_title("".into());
         self.ui.set_notice(notice.into());
     }
 
-    pub fn show_diff(&self, title: &str, path: &str, diff: &FileDiff) {
+    /// The user can change the right side of an `editable` diff.
+    pub fn show_diff(&self, title: &str, path: &str, diff: &FileDiff, editable: bool) {
         let none = Side::default();
         match (&diff.old, &diff.new) {
             (Content::Text(old), Content::Text(new)) => {
-                self.show_panes(title, path, &[(old, &diff.left), (new, &diff.right)]);
+                self.show_panes(title, path, &[(old, &diff.left), (new, &diff.right)], editable);
             }
             (Content::Missing, Content::Text(text)) | (Content::Text(text), Content::Missing) => {
-                self.show_panes(title, path, &[(text, &none)]);
+                self.show_panes(title, path, &[(text, &none)], false);
             }
             (Content::Missing | Content::Text(_), other) | (other, _) => self.show_notice(title, other),
         }
@@ -627,14 +667,14 @@ impl App {
 
     pub fn show_file(&self, title: &str, path: &str, content: &Content) {
         match content {
-            Content::Text(text) => self.show_panes(title, path, &[(text, &Side::default())]),
+            Content::Text(text) => self.show_panes(title, path, &[(text, &Side::default())], false),
             other => self.show_notice(title, other),
         }
     }
 
-    fn show_panes(&self, title: &str, path: &str, panes: &[(&String, &Side)]) {
+    fn show_panes(&self, title: &str, path: &str, panes: &[(&String, &Side)], editable: bool) {
         let mut hasher = DefaultHasher::new();
-        (title, path).hash(&mut hasher);
+        (title, path, editable).hash(&mut hasher);
         for (text, side) in panes {
             // "Ignore Spaces" can change only the marks.
             (text, side).hash(&mut hasher);
@@ -647,10 +687,16 @@ impl App {
         self.leave_merge();
         self.ui.set_view_title(title.into());
         self.ui.set_notice("".into());
-        let panes: Vec<Pane> = panes.iter().map(|(text, side)| Pane { text, side, read_only: true }).collect();
-        if let Some(editor) = &mut *self.editor.borrow_mut() {
-            editor.show(path, &panes);
+        let Some(editor) = &mut *self.editor.borrow_mut() else { return };
+        // After a save, the editor already has the text. The caret and Undo stay.
+        if editable && editor.is_editable() && panes.iter().enumerate().all(|(i, pane)| editor.pane_text(i) == *pane.0)
+        {
+            let sides: Vec<&Side> = panes.iter().map(|pane| pane.1).collect();
+            return editor.realign(&sides, &[]);
         }
+        let panes = panes.iter().enumerate();
+        let panes = panes.map(|(i, (text, side))| Pane { text, side, read_only: !editable || i == 0 });
+        editor.show(path, &panes.collect::<Vec<_>>());
     }
 
     fn show_notice(&self, title: &str, content: &Content) {

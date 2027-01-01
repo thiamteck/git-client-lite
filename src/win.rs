@@ -11,7 +11,7 @@ use windows_sys::Win32::Graphics::Gdi::{
     ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromWindow,
 };
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetKeyState, SetFocus};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetKeyState, IsWindowEnabled, SetFocus};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -96,6 +96,8 @@ unsafe extern "system" fn listener_proc(
 
 pub struct WindowEvents {
     pub activated: Rc<dyn Fn()>,
+    /// The user switched to another program.
+    pub deactivated: Rc<dyn Fn()>,
     pub resized: Rc<dyn Fn()>,
 }
 
@@ -114,6 +116,7 @@ pub fn prepare_main_window(hwnd: isize, events: WindowEvents) {
                 // The window does not take the keyboard back from a child window on its own.
                 WM_LBUTTONDOWN | WM_RBUTTONDOWN => focus(hwnd),
                 WM_ACTIVATEAPP if w != 0 => later(&events.activated),
+                WM_ACTIVATEAPP => later(&events.deactivated),
                 WM_SIZE | WM_DPICHANGED => later(&events.resized),
                 _ => {}
             }
@@ -160,6 +163,12 @@ pub fn enable(hwnd: isize, enabled: bool) {
     unsafe {
         EnableWindow(hwnd as HWND, enabled as i32);
     }
+}
+
+/// Tells if no dialog blocks the window.
+pub fn is_enabled(hwnd: isize) -> bool {
+    // SAFETY: `IsWindowEnabled` accepts any value.
+    unsafe { IsWindowEnabled(hwnd as HWND) != 0 }
 }
 
 /// Tells if a window is not larger than the usable part of its monitor.

@@ -456,7 +456,19 @@ impl App {
     }
 
     /// Changes the check of the block that `find` returns.
-    pub fn choose_block(&self, find: impl Fn(&Editor) -> Option<usize>) {
+    pub fn choose_block(self: &Rc<Self>, find: impl Fn(&Editor) -> Option<usize> + 'static) {
+        if !self.is_stale() {
+            return self.flip_block(find);
+        }
+        let app = self.clone();
+        spawn(async move {
+            if app.settle_blocks().await {
+                app.flip_block(find);
+            }
+        });
+    }
+
+    fn flip_block(&self, find: impl Fn(&Editor) -> Option<usize>) {
         let Some(i) = self.editor.borrow().as_ref().and_then(find) else { return };
         if let Some((path, blocks)) = &*self.shown_blocks.borrow() {
             self.commit.borrow_mut().choose(path, blocks, i);
@@ -464,8 +476,20 @@ impl App {
         self.update_commit_rows();
     }
 
+    /// Selects the file in the editor again, after a click on another one.
+    pub fn select_edited_file(&self) {
+        let (edit, tab) = (self.edit.borrow(), self.commit.borrow());
+        let row =
+            edit.as_ref().and_then(|edit| tab.rows.iter().position(|row| !row.group && row.key == edit.path.as_str()));
+        self.ui.set_current_change(row.map_or(-1, |row| row as i32));
+    }
+
     /// Shows the check of each block, if the user can choose blocks in the view.
     pub fn show_blocks(&self) {
+        // The lines of the blocks do not fit an edited text. The next load brings new ones.
+        if self.is_stale() {
+            return;
+        }
         let shown = self.shown_blocks.borrow();
         let (path, blocks) = shown.as_ref().map_or(("", &[][..]), |(path, blocks)| (path, blocks));
         let hunks: Vec<_> = blocks.iter().map(|block| block.hunk).collect();
@@ -521,6 +545,13 @@ impl App {
     }
 
     async fn commit(self: Rc<Self>, push: bool) {
+        // The commit needs the list and the blocks after the edit.
+        while self.is_stale() && self.writing.borrow().is_none() {
+            if !self.settle_edit().await {
+                return;
+            }
+            self.clone().load_status().await;
+        }
         let (entries, parts, operation) = {
             let tab = self.commit.borrow();
             (tab.checked(), tab.active_parts(), tab.status.operation)
@@ -626,6 +657,9 @@ impl App {
 
     /// Reverts the block with its symbols at this line.
     pub async fn revert_block(self: Rc<Self>, line: usize) {
+        if !self.settle_blocks().await {
+            return;
+        }
         let Some(i) = self.editor.borrow().as_ref().and_then(|editor| editor.block_at(line)) else { return };
         let shown = self.shown_blocks.borrow().as_ref().map(|(path, blocks)| (path.clone(), blocks[i].clone()));
         let Some((path, block)) = shown else { return };

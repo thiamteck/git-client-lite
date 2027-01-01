@@ -20,7 +20,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::w;
 
 const PANES: usize = 3;
-/// The pane in the middle of a merge. Only this one can be editable.
+/// The pane in the middle of a merge, and the right one of a diff. Only this one can be editable.
 const RESULT: usize = 1;
 const BACKGROUND: u32 = 0x1e1f22;
 const TEXT: u32 = 0xbcbec4;
@@ -201,7 +201,9 @@ impl Editor {
         self.visible = panes.len();
         self.active.set(panes.iter().position(|pane| !pane.read_only).unwrap_or(panes.len() - 1));
         // Scintilla can add space only below a line. For a gap above line 1, all panes get one empty line first.
-        let shift = panes.iter().any(|pane| pane.side.gaps.iter().any(|gap| gap.0 == 0)) as usize;
+        // In an editable pane, this line can get into the file, so there the gap is below line 1.
+        let read_only = panes.iter().all(|pane| pane.read_only);
+        let shift = (read_only && panes.iter().any(|pane| pane.side.gaps.iter().any(|gap| gap.0 == 0))) as usize;
         for (pane, window) in panes.iter().zip(self.panes) {
             fill_pane(window, path, pane, shift);
         }
@@ -254,7 +256,15 @@ impl Editor {
 
     /// Returns the text of the editable pane.
     pub fn text(&self) -> String {
-        let pane = self.panes[RESULT];
+        self.pane_text(RESULT)
+    }
+
+    pub fn is_editable(&self) -> bool {
+        self.visible > RESULT && is_editable(self.panes[RESULT])
+    }
+
+    pub fn pane_text(&self, i: usize) -> String {
+        let pane = self.panes[i];
         let length = send(pane, SCI_GETLENGTH, 0, 0) as usize;
         let mut text = vec![0u8; length + 1];
         send(pane, SCI_GETTEXT, length, text.as_mut_ptr() as isize);
@@ -277,9 +287,9 @@ impl Editor {
         send(pane, SCI_ENDUNDOACTION, 0, 0);
     }
 
-    /// Updates the colors, the gaps, and the block buttons of three panes after a change.
+    /// Updates the colors, the gaps, and the block buttons of all panes after a change.
     /// The text, the cursor, the scroll position, and Undo stay.
-    pub fn realign(&mut self, sides: &[Side; 3], blocks: &[Block]) {
+    pub fn realign(&mut self, sides: &[&Side], blocks: &[Block]) {
         let result = self.panes[RESULT];
         let first = send(result, SCI_GETFIRSTVISIBLELINE, 0, 0);
         let line = send(result, SCI_DOCLINEFROMVISIBLE, first as usize, 0) as usize;
@@ -300,9 +310,9 @@ impl Editor {
         }
         let width = send_text(result, SCI_TEXTWIDTH, BUTTON_STYLE, "Take Theirs ");
         send(result, SCI_SETMARGINWIDTHN, 1, if blocks.is_empty() { 0 } else { width });
-        self.changes = self.find_changes(sides.iter(), 0);
+        self.changes = self.find_changes(sides.iter().copied(), 0);
         let first = send(result, SCI_VISIBLEFROMDOCLINE, line, 0) + offset;
-        for window in self.panes {
+        for window in self.panes.into_iter().take(sides.len()) {
             send(window, SCI_SETFIRSTVISIBLELINE, first as usize, 0);
             send(window, WM_SETREDRAW, 1, 0);
             // SAFETY: `window` is a live child window.
@@ -345,8 +355,8 @@ impl Editor {
                 _ => (self.panes[1], hunk.new_start),
             };
             let start = send(pane, SCI_VISIBLEFROMDOCLINE, start + self.shift - 1, 0);
-            // A deleted block has its symbols at the line above it. This is the empty line for a block at the top.
-            let line = hunk.new_start + self.shift - 1;
+            // A deleted block has its symbols at the line above it. For a block at the top, this is the empty line, or line 1.
+            let line = (hunk.new_start + self.shift).saturating_sub(1);
             (line, start..start + hunk.old_lines.max(hunk.new_lines) as isize)
         };
         self.blocks = hunks.iter().map(block).collect();
@@ -561,6 +571,24 @@ fn fill_pane(window: HWND, path: &str, pane: &Pane, shift: usize) {
     }
 }
 
+/// The text of a read-only pane sends no events. A lock does not change this.
+fn is_editable(pane: HWND) -> bool {
+    send(pane, SCI_GETMODEVENTMASK, 0, 0) != 0
+}
+
+/// Moves a gap above line 1 below it, and joins it with the one there.
+fn gaps_below(gaps: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    let mut below: Vec<(usize, usize)> = vec![];
+    for (above, size) in gaps {
+        let line = (*above).max(1);
+        match below.last_mut() {
+            Some(last) if last.0 == line => last.1 += size,
+            _ => below.push((line, *size)),
+        }
+    }
+    below
+}
+
 /// Replaces the colors and the gaps of a pane.
 fn mark_pane(window: HWND, side: &Side, shift: usize) {
     send(window, SCI_ANNOTATIONCLEARALL, 0, 0);
@@ -568,13 +596,13 @@ fn mark_pane(window: HWND, side: &Side, shift: usize) {
     for (line, mark) in &side.marks {
         send(window, SCI_MARKERADD, line + shift, *mark as isize);
     }
-    for (above, size) in &side.gaps {
+    for (above, size) in if shift == 0 { gaps_below(&side.gaps) } else { side.gaps.clone() } {
         let line = above + shift - 1;
         // The style must cover the text, and an empty text removes the gap.
-        send_text(window, SCI_ANNOTATIONSETTEXT, line, &vec![" "; *size].join("\n"));
+        send_text(window, SCI_ANNOTATIONSETTEXT, line, &vec![" "; size].join("\n"));
         send(window, SCI_ANNOTATIONSETSTYLE, line, GAP_STYLE as isize);
     }
-    // A new text has no indicators, so there is nothing to clear.
+    send(window, SCI_INDICATORCLEARRANGE, 0, send(window, SCI_GETLENGTH, 0, 0));
     for (line, words) in &side.words {
         let start = send(window, SCI_POSITIONFROMLINE, line + shift, 0) as usize + words.start;
         send(window, SCI_INDICATORFILLRANGE, start, words.len() as isize);
@@ -597,8 +625,7 @@ fn pane_listener(
                     VK_F7 if is_held(VK_SHIFT) => EditorKey::PreviousChange,
                     VK_F7 => EditorKey::NextChange,
                     VK_ESCAPE => EditorKey::Escape,
-                    VK_SPACE => {
-                        // The editable pane also needs this key.
+                    VK_SPACE if is_held(VK_CONTROL) || !is_editable(pane) => {
                         emit(EditorEvent::Key(EditorKey::Space));
                         return false;
                     }
@@ -610,7 +637,7 @@ fn pane_listener(
             }
             // Keys such as Ctrl+F also arrive as control characters. The editor must not insert them.
             // Enter, Tab, and Backspace already did their work in `WM_KEYDOWN`.
-            WM_CHAR => w < 0x20,
+            WM_CHAR => w < 0x20 || w == 0x20 && is_held(VK_CONTROL),
             WM_SETFOCUS => {
                 active.set(index);
                 false
@@ -681,5 +708,16 @@ unsafe extern "system" fn host_proc(host: HWND, message: u32, w: WPARAM, l: LPAR
             }
         }
         0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::gaps_below;
+
+    #[test]
+    fn a_gap_at_the_top_goes_below_line_1() {
+        assert_eq!(gaps_below(&[(0, 2), (1, 3), (5, 1)]), [(1, 5), (5, 1)]);
+        assert_eq!(gaps_below(&[(0, 2)]), [(1, 2)]);
     }
 }
