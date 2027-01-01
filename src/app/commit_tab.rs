@@ -356,7 +356,7 @@ impl CommitTab {
 
     /// Removes the lists that a commit emptied.
     fn finish_commit(&mut self) {
-        if let Some(before) = self.committing.take() {
+        if let Some(before) = self.committing.take().filter(|_| !self.status.is_open()) {
             // The file in the editor is in the commit too.
             let changed = self.status.entries.iter().filter(|entry| entry.kind != Kind::Unversioned);
             self.lists.update(changed.map(|entry| entry.path.as_str()));
@@ -1609,6 +1609,18 @@ mod tests {
         tab.set_status(Status { entries, ..Status::default() });
         tab.finish_commit();
         assert_eq!(tab.lists.names(), ["Changes", "Idea"]);
+    }
+
+    #[test]
+    fn a_commit_during_a_rebase_keeps_the_lists() {
+        let mut tab = tab_with_lists();
+        tab.move_files(&files(&["a"], "Changes"), "Fix");
+        let lists = tab.lists.clone();
+        tab.committing = Some(lists.clone());
+        // Git stashed the other files, and restores them after the rebase.
+        tab.set_status(Status { operation: Operation::Rebase, ..Status::default() });
+        tab.finish_commit();
+        assert_eq!(tab.lists, lists);
     }
 
     #[test]
