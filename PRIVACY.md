@@ -1,0 +1,37 @@
+# Privacy policy of Git Client Lite
+
+Last change: 2027-01-01. This policy applies to all versions of the app.
+
+Git Client Lite does not collect personal data. The author of the app gets no data from it. The app has no account, no advertisements, no usage statistics, no crash reports, and no update check.
+
+## What the app reads
+
+The app shows the Git repositories that you open. They contain file contents, branch names, and commits with the names, email addresses, and messages of their authors. The app reads this data on your computer, to show it to you and to do the Git actions that you select.
+
+## What the app stores
+
+The app stores one file of its own, `%APPDATA%\git-client-lite\state.txt`. It contains:
+
+- the size of the window and its parts
+- your choices in the app, such as the folder tree
+- the paths of the last 10 repositories that you opened
+
+The uninstaller does not delete this file. You can delete it at any time.
+
+If you commit, Git stores your message, your name, and your email address in your repository. Git takes the name and the email address from your Git configuration. The app has no second copy of your messages. The list of earlier messages comes from the repository.
+
+If you select the right-click entry during the install, the installer adds it to the Windows registry. The uninstaller removes it.
+
+## What leaves your computer
+
+The app itself does not connect to the internet. It runs the Git program that is installed on your computer.
+
+Git connects to the servers of your repositories when you start an action that needs them, such as clone, fetch, pull, or push. A push sends your commits to the server that you selected. This includes the name and the email address in each commit. The privacy policy of that server then applies to this data.
+
+Git and its credential helper do the sign-in. The app does not store your passwords or access tokens. If you put a password into the address of a remote, Git stores it in the configuration of that repository.
+
+## Questions and changes
+
+For a question, open an [issue on GitHub](https://github.com/thiamteck/git-client-lite/issues). Issues are public, so do not write private data there.
+
+If the app handles data in a different way in a later version, this page changes too. The [history of this page](https://github.com/thiamteck/git-client-lite/commits/main/PRIVACY.md) shows each change.
