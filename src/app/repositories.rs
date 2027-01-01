@@ -26,7 +26,7 @@ fn row(remote: &Remote) -> RemoteRow {
 
 impl App {
     /// Returns the folder where the user probably keeps repositories.
-    fn parent_folder(&self) -> PathBuf {
+    pub fn parent_folder(&self) -> PathBuf {
         let last = self.root().or_else(|| self.state.borrow().recent.first().cloned());
         let parent = last.and_then(|folder| folder.parent().map(Path::to_path_buf));
         parent.or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from)).unwrap_or_default()
@@ -84,7 +84,7 @@ impl App {
     }
 
     /// Explains why an action did not run. After "Cancel" in the question about an edit, the user knows why.
-    async fn not_started(&self, title: &str) {
+    pub async fn not_started(&self, title: &str) {
         if !self.is_edited() {
             self.error(&format!("{title} failed"), BUSY).await;
         }

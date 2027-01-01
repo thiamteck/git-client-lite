@@ -65,9 +65,7 @@ impl App {
                 let app = app.clone();
                 match positions[i].map(|i| branches[i].clone()) {
                     Some(branch) if branch.current => {}
-                    Some(branch) => spawn(async move {
-                        app.write("Switch", move |git, _| branches::switch(git, &branch)).await;
-                    }),
+                    Some(branch) => spawn(app.switch(branch)),
                     None if i == 0 => spawn(app.new_branch(None, "the current commit".into())),
                     None => {
                         let current = app.ui.get_branch_name();

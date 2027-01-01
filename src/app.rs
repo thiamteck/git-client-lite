@@ -17,6 +17,7 @@ mod settings;
 mod stash_tab;
 mod sync;
 mod view;
+mod worktrees;
 
 use crate::blame;
 use crate::diff::{FileBlocks, FileDiff, Side, file_blocks};
@@ -139,11 +140,13 @@ modal!(
     CommitOptionsWindow,
     DialogWindow,
     MessageWindow,
+    NewWorktreeWindow,
     PushWindow,
     RemoteWindow,
     RemotesWindow,
     ResetWindow,
-    SettingsWindow
+    SettingsWindow,
+    WorktreesWindow
 );
 
 /// A value that arrives later, also from another thread.
@@ -228,6 +231,7 @@ pub enum Slot {
     Stashes,
     StashFiles,
     Push,
+    Worktrees,
 }
 
 pub struct App {
@@ -235,7 +239,7 @@ pub struct App {
     editor: RefCell<Option<Editor>>,
     state: RefCell<State>,
     git: RefCell<Option<Git>>,
-    reads: [Cell<u64>; 16],
+    reads: [Cell<u64>; 17],
     /// Set while a command that changes the repository runs.
     writing: RefCell<Option<Cancel>>,
     menu: RefCell<Option<MenuWindow>>,
@@ -403,6 +407,7 @@ impl App {
                 (CLONE, true),
                 (CREATE, true),
                 (REMOTES, idle),
+                (worktrees::WORKTREES, idle),
                 (CREATE_CHECKED, idle && this.can_create_checked()),
                 (patches::COPY, idle && this.can_create_checked()),
                 (patches::APPLY, idle),
@@ -424,6 +429,7 @@ impl App {
                 Some((CLONE, _)) => spawn(app.clone().clone_repository()),
                 Some((CREATE, _)) => spawn(app.clone().create_repository()),
                 Some((REMOTES, _)) => spawn(app.clone().manage_remotes()),
+                Some((worktrees::WORKTREES, _)) => spawn(app.clone().manage_worktrees()),
                 Some((command @ (CREATE_CHECKED | patches::COPY), _)) => {
                     let message = app.ui.get_message();
                     let name = message.lines().next().unwrap_or_default();

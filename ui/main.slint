@@ -1,6 +1,7 @@
 import { LineEdit, Palette } from "std-widgets.slint";
 import { Theme, Label, Push, Splitter } from "theme.slint";
 import { MenuWindow, MenuItem } from "menu.slint";
+import { NewWorktreeWindow, WorktreesWindow, WorktreeRow, WorktreeAction } from "worktrees.slint";
 import { CloneWindow, RemoteWindow, RemotesWindow, RemoteRow, RemoteAction } from "repository.slint";
 import { DialogWindow, CommitOptionsWindow } from "dialog.slint";
 import { AboutWindow } from "about.slint";
@@ -12,7 +13,7 @@ import { FilesTab, StashTab, FileRow } from "files.slint";
 import { ConsolePanel, ConsoleRow } from "console.slint";
 import { LogPanel, LogFilter, BranchRow, LogRow, LogLabel, GraphLine } from "log.slint";
 
-export { Theme, Palette, SettingsWindow, CloneWindow, RemoteWindow, RemotesWindow, RemoteRow, RemoteAction, MessageWindow, ResetWindow, MenuWindow, MenuItem, AboutWindow, DialogWindow, CommitOptionsWindow, PushWindow, PushRow, PushChoice, CommitRow, Check, FileRow, BranchRow, LogRow, LogLabel, GraphLine, ConsoleRow }
+export { Theme, Palette, SettingsWindow, CloneWindow, RemoteWindow, RemotesWindow, RemoteRow, RemoteAction, NewWorktreeWindow, WorktreesWindow, WorktreeRow, WorktreeAction, MessageWindow, ResetWindow, MenuWindow, MenuItem, AboutWindow, DialogWindow, CommitOptionsWindow, PushWindow, PushRow, PushChoice, CommitRow, Check, FileRow, BranchRow, LogRow, LogLabel, GraphLine, ConsoleRow }
 
 export component Main inherits Window {
     in property <string> repo-name;

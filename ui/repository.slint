@@ -1,7 +1,8 @@
 import { ListView, LineEdit } from "std-widgets.slint";
 import { Theme, Label, Push } from "theme.slint";
 
-component Field inherits HorizontalLayout {
+/// A text field with its name.
+export component Field inherits HorizontalLayout {
     in property <string> label;
     in-out property <string> value <=> box.text;
     callback edited(string);

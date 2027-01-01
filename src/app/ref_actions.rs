@@ -3,7 +3,7 @@
 use super::log_panel::Target;
 use super::patches::{COPY, CREATE, Source};
 use super::{App, MenuItem, Slot, item, spawn};
-use crate::branches;
+use crate::branches::{self, Branch};
 use crate::git::{Git, GitError};
 use crate::log::{Commit, LabelKind};
 use crate::notes;
@@ -13,7 +13,9 @@ use std::rc::Rc;
 
 const SWITCH: &str = "Switch";
 const REBASE: &str = "Rebase Current onto This Branch";
+const OPEN_WORKTREE: &str = "Open Worktree";
 const NEW_BRANCH: &str = "New Branch...";
+const NEW_WORKTREE: &str = "New Worktree...";
 const NEW_TAG: &str = "New Tag...";
 const RENAME: &str = "Rename...";
 const DELETE: &str = "Delete...";
@@ -69,7 +71,9 @@ impl App {
             Target::Branch(branch) => {
                 let other = !branch.current;
                 let rebase = other && !self.commit.borrow().status.is_open();
-                let mut commands = vec![(SWITCH, other), (REBASE, rebase), (COMPARE_BRANCH, other), (NEW_BRANCH, true)];
+                let switch = if branch.worktree.is_some() { OPEN_WORKTREE } else { SWITCH };
+                let mut commands = vec![(switch, other), (REBASE, rebase), (COMPARE_BRANCH, other)];
+                commands.extend([(NEW_BRANCH, true), (NEW_WORKTREE, true)]);
                 if branch.remote.is_none() {
                     commands.extend([(RENAME, true), (DELETE, other)]);
                 }
@@ -87,9 +91,11 @@ impl App {
             let (app, name) = (app.clone(), name.clone());
             let command = commands[i - 1].0;
             match (target.clone(), command) {
-                (Target::Branch(branch), SWITCH) => spawn(async move {
-                    app.write("Switch", move |git, _| branches::switch(git, &branch)).await;
-                }),
+                (Target::Branch(branch), SWITCH) => spawn(app.switch(branch)),
+                (Target::Branch(Branch { worktree: Some(folder), .. }), OPEN_WORKTREE) => {
+                    spawn(async move { app.open_worktree(&folder).await });
+                }
+                (Target::Branch(branch), NEW_WORKTREE) => spawn(app.new_worktree(branch)),
                 (Target::Branch(branch), REBASE) => spawn(app.rebase_onto(branch)),
                 (Target::Branch(branch), RENAME) => spawn(app.rename_branch(branch.name)),
                 (Target::Branch(branch), STAR | NO_STAR) => spawn(app.set_star(branch.full_ref(), command == STAR)),

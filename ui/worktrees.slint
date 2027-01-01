@@ -1,0 +1,142 @@
+import { ListView } from "std-widgets.slint";
+import { Theme, Label, Push } from "theme.slint";
+import { Field } from "repository.slint";
+
+/// Asks for the values of a new worktree.
+export component NewWorktreeWindow inherits Window {
+    in property <string> from;
+    in-out property <string> branch;
+    in-out property <string> folder;
+    in-out property <string> name;
+    /// Another worktree uses the branch, or it is on a remote.
+    in property <bool> needs-branch;
+    callback branch-edited(string);
+    callback browse();
+    callback done(bool);
+    property <bool> complete: root.folder != "" && root.name != "" && (root.branch != "" || !root.needs-branch);
+    title: "New Worktree";
+    background: Theme.background;
+    default-font-family: Theme.font;
+    default-font-size: 13px;
+    out property <length> start-width: 620px;
+    out property <length> start-height: 260px;
+    preferred-width: root.start-width;
+    preferred-height: root.start-height;
+    min-width: 420px;
+    min-height: 260px;
+    public function start() { branch-field.start(); }
+    FocusScope {
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) { root.done(false); return accept; }
+            if (event.text == Key.Return) { if (root.complete) { root.done(true); } return accept; }
+            reject
+        }
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            Label { text: "A worktree is a second folder of this repository, with its own branch."; color: Theme.dim; }
+            HorizontalLayout {
+                spacing: 8px;
+                Label { text: "From branch"; width: 90px; }
+                Label { text: root.from; horizontal-stretch: 1; min-width: 0px; }
+            }
+            branch-field := Field { label: "New branch"; value <=> root.branch; edited(text) => { root.branch-edited(text); } }
+            Field {
+                label: "Parent folder";
+                value <=> root.folder;
+                VerticalLayout { alignment: center; Push { text: "Browse..."; selected: true; clicked => { root.browse(); } } }
+            }
+            Field { label: "New folder"; value <=> root.name; }
+            Rectangle { vertical-stretch: 1; }
+            HorizontalLayout {
+                spacing: 8px;
+                Label {
+                    text: root.needs-branch ? "" : "Without a new branch, the worktree uses this one.";
+                    color: Theme.dim;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                }
+                Push { text: "Create and Open"; primary: true; enabled: root.complete; clicked => { root.done(true); } }
+                Push { text: "Cancel"; clicked => { root.done(false); } }
+            }
+        }
+    }
+}
+
+export struct WorktreeRow { name: string, parent: string, branch: string, mark: string, can-open: bool, can-delete: bool }
+export enum WorktreeAction { close, open, delete }
+
+/// The list of worktrees. Each action closes this window.
+export component WorktreesWindow inherits Window {
+    in property <[WorktreeRow]> rows;
+    in-out property <int> current: 0;
+    callback done(WorktreeAction);
+    property <bool> can-open: root.rows[root.current].can-open;
+    property <bool> can-delete: root.rows[root.current].can-delete;
+    title: "Worktrees";
+    background: Theme.background;
+    default-font-family: Theme.font;
+    default-font-size: 13px;
+    out property <length> start-width: 720px;
+    out property <length> start-height: 280px;
+    preferred-width: root.start-width;
+    preferred-height: root.start-height;
+    min-width: 420px;
+    min-height: 200px;
+    public function start() { keys.focus(); }
+    function go(row: int) {
+        if (row >= 0 && row < root.rows.length) {
+            root.current = row;
+            list.content-y = Theme.reveal(row, list.content-y, list.visible-height);
+        }
+    }
+    keys := FocusScope {
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) { root.done(WorktreeAction.close); return accept; }
+            if (event.text == Key.Return && root.can-open) { root.done(WorktreeAction.open); return accept; }
+            if (event.text == Key.Delete && root.can-delete) { root.done(WorktreeAction.delete); return accept; }
+            if (event.text == Key.DownArrow) { root.go(root.current + 1); return accept; }
+            if (event.text == Key.UpArrow) { root.go(root.current - 1); return accept; }
+            reject
+        }
+        VerticalLayout {
+            padding: 14px;
+            spacing: 10px;
+            Rectangle {
+                vertical-stretch: 1;
+                background: Theme.editor;
+                clip: true;
+                list := ListView {
+                    for row[i] in root.rows: Rectangle {
+                        height: Theme.row;
+                        background: i == root.current ? Theme.selection : touch.has-hover ? Theme.hover : transparent;
+                        accessible-role: list-item;
+                        accessible-label: row.name + ", " + row.branch + (row.mark == "" ? "" : ", " + row.mark);
+                        accessible-description: row.parent;
+                        accessible-action-default => { root.go(i); }
+                        touch := TouchArea {
+                            clicked => { root.go(i); }
+                            double-clicked => { root.go(i); if (root.can-open) { root.done(WorktreeAction.open); } }
+                        }
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            spacing: 8px;
+                            Label { text: row.name; width: 190px; }
+                            Label { text: row.branch; width: 150px; }
+                            Label { text: row.parent; color: Theme.dim; horizontal-stretch: 1; min-width: 0px; }
+                            Label { text: row.mark; color: Theme.dim; }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Push { text: "Open"; selected: self.enabled; enabled: root.can-open; clicked => { root.done(WorktreeAction.open); } }
+                Push { text: "Delete..."; selected: self.enabled; enabled: root.can-delete; clicked => { root.done(WorktreeAction.delete); } }
+                Rectangle { horizontal-stretch: 1; }
+                Push { text: "Close"; clicked => { root.done(WorktreeAction.close); } }
+            }
+        }
+    }
+}
