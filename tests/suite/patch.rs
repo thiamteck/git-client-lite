@@ -294,6 +294,25 @@ fn a_failed_write_changes_nothing() {
 }
 
 #[test]
+fn a_patch_removes_an_empty_submodule() {
+    let repo = TestRepo::new();
+    repo.write("a", "one\n");
+    repo.commit_all("base");
+    let head = repo.sh(&["rev-parse", "HEAD"]);
+    let head = head.trim();
+    repo.sh(&["update-index", "--add", "--cacheinfo", &format!("160000,{head},libs/sub")]);
+    repo.sh(&["commit", "-qm", "submodule"]);
+    fs::create_dir_all(repo.git.root().join("libs/sub")).unwrap();
+    let patch = format!(
+        "diff --git a/libs/sub b/libs/sub\ndeleted file mode 160000\nindex {head}..{}\n--- a/libs/sub\n+++ /dev/null\n\
+         @@ -1 +0,0 @@\n-Subproject commit {head}\n",
+        "0".repeat(40)
+    );
+    apply(&repo.git, patch.into_bytes()).unwrap();
+    assert!(!repo.git.root().join("libs/sub").exists());
+}
+
+#[test]
 fn a_whitespace_setting_does_not_stop_a_patch() {
     let repo = TestRepo::new();
     repo.write("a", "one\n");

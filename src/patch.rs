@@ -54,8 +54,23 @@ pub fn apply(git: &Git, mut patch: Vec<u8>) -> Result<(), GitError> {
     let old = names(git, &["--numstat", "--reverse"], &patch)?;
     run_apply(git, &["--check"], &patch)?;
 
-    // Git deletes all files before it writes the first one, and then stops at the first error. If it cannot delete a
-    // file, it says nothing. So open each file first as if to delete it, and keep its bytes.
+    apply_or_restore(git, &patch, new.iter().chain(&old))?;
+
+    // Without this, a new file is unversioned, and a renamed file is a deleted and an unversioned one. Do not use
+    // `git apply --intent-to-add`: it damages the index in Git 2.34.1.
+    let tracked = git.run(&["ls-files", "-z"])?;
+    let tracked: HashSet<&[u8]> = tracked.split(|byte| *byte == 0).collect();
+    let is_new = |path: &&str| !tracked.contains(path.as_bytes()) && git.is_on_disk(path);
+    let new: Vec<&str> = new.iter().map(String::as_str).filter(is_new).collect();
+    if !new.is_empty() {
+        git.run_paths(&["add", "--intent-to-add", "--force"], &new)?;
+    }
+    Ok(())
+}
+
+/// Git deletes all files before it writes the first one, and then stops at the first error. If it cannot delete a file,
+/// it says nothing. So this opens each file first as if to delete it, and keeps its bytes.
+fn apply_or_restore<'a>(git: &Git, patch: &[u8], paths: impl Iterator<Item = &'a String>) -> Result<(), GitError> {
     let io_error =
         |path: &str, error: io::Error| GitError { command: "git apply".into(), output: format!("{path}: {error}") };
     let read = |path: &str| match read_deletable(&git.root().join(path)) {
@@ -64,10 +79,10 @@ pub fn apply(git: &Git, mut patch: Vec<u8>) -> Result<(), GitError> {
         Err(_) if git.root().join(path).is_dir() => Ok(None),
         result => result.map(Some).map_err(|error| io_error(path, error)),
     };
-    let before: Vec<_> = new.iter().chain(&old).map(|path| Ok((path, read(path)?))).collect::<Result<_, _>>()?;
-    let applied = run_apply(git, &[], &patch).and_then(|_| {
+    let before: Vec<_> = paths.map(|path| Ok((path, read(path)?))).collect::<Result<_, _>>()?;
+    let applied = run_apply(git, &[], patch).and_then(|_| {
         // If Git cannot create the folder of a new file, it says nothing.
-        match before.iter().find(|(path, bytes)| bytes.is_none() && !git.is_on_disk(path)) {
+        match before.iter().find(|(path, _)| git.root().join(path).ancestors().skip(1).any(Path::is_file)) {
             Some((path, _)) => Err(io_error(path, io::Error::other("Git cannot create this file."))),
             None => Ok(()),
         }
@@ -87,16 +102,6 @@ pub fn apply(git: &Git, mut patch: Vec<u8>) -> Result<(), GitError> {
             }
         }
         return Err(error);
-    }
-
-    // Without this, a new file is unversioned, and a renamed file is a deleted and an unversioned one. Do not use
-    // `git apply --intent-to-add`: it damages the index in Git 2.34.1.
-    let tracked = git.run(&["ls-files", "-z"])?;
-    let tracked: HashSet<&[u8]> = tracked.split(|byte| *byte == 0).collect();
-    let is_new = |path: &&str| !tracked.contains(path.as_bytes()) && git.is_on_disk(path);
-    let new: Vec<&str> = new.iter().map(String::as_str).filter(is_new).collect();
-    if !new.is_empty() {
-        git.run_paths(&["add", "--intent-to-add", "--force"], &new)?;
     }
     Ok(())
 }
