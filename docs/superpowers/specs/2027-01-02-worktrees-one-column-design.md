@@ -1,6 +1,6 @@
 # Release 0.9.0, worktrees and a one-column diff: design
 
-Date: 2027-01-02. Status: the owner selected both features, and a one-column view with editing. This document waits for approval.
+Date: 2027-01-02. Status: the owner selected both features, and a one-column view with editing. The owner approved this document on 2027-01-02.
 
 Items marked "(call)" are decisions that the author made. The owner did not state them. The [first design](2026-12-24-git-client-lite-design.md) and the later designs still apply.
 
@@ -38,7 +38,7 @@ A worktree is a second folder of the same repository, with another branch in it.
 | Feature | Chosen | Not chosen |
 |---|---|---|
 | List of worktrees | A small window, as for the remotes | A tab beside the log, as in IntelliJ. Most repositories have one worktree, so the tab is empty. |
-| Delete | The app looks for losses first, and then runs `git worktree remove` without `--force` | Only `git worktree remove`. It deletes ignored files and commits without a branch, and asks nothing. |
+| Delete | The app looks for losses first, and then runs `git worktree remove` without `--force` | Only `git worktree remove`. It deletes ignored files and commits without a branch, and asks nothing. With `status.showUntrackedFiles=no`, it also deletes new files. |
 | One column | The right side of today's diff, with the old lines between its lines | One text with the old and the new lines. The user can select old lines there, but each line number, block, and Undo needs a translation. |
 
 ## Worktrees
@@ -123,7 +123,7 @@ A test in a throwaway copy of the app shows that this works with Scintilla: colo
 
 Two limits come from Scintilla and from the choice to keep editing:
 
-- Scintilla shows such a text only below a line. If a change starts at line 1, its old lines are below its new lines, and not above them. They are still gray (call).
+- Scintilla shows such a text only below a line. If a change in an editable file starts at line 1, its old lines are below its new lines, and not above them. They are still gray (call).
 - An old line has no checkbox of its own. If the user split a block of the file into single lines, the app shows this file in two columns. The button is then off, and its description gives the reason. "Split Chunks and Include Selected Lines into Commit" does the same (call).
 
 ## Errors
