@@ -226,6 +226,8 @@ pub struct CommitTab {
     kept: Option<Kept>,
     closed: HashSet<String>,
     rows: Vec<CommitRow>,
+    /// The files that the user drags, each with its list. A refresh can change the rows in the meantime.
+    dragged: Vec<(String, String)>,
     /// The message that the user typed before Amend replaced it.
     typed: String,
     /// The message that Git prepared for the open operation.
@@ -542,6 +544,46 @@ impl CommitTab {
     fn entry(&self, row: usize) -> Option<&Entry> {
         let row = self.rows.get(row).filter(|row| !row.group)?;
         self.status.entries.iter().find(|entry| status::key(entry) == split_key(&row.key).0)
+    }
+
+    /// Remembers what the user drags. Returns false if this row cannot move.
+    pub fn start_drag(&mut self, row: usize) -> bool {
+        let mut files: Vec<_> = match self.rows.get(row) {
+            Some(row) if row.group => match split_key(&row.key) {
+                (CONFLICTS | UNVERSIONED, _) | (_, None) => vec![],
+                _ => self.files_in(&row.key),
+            },
+            _ => self.entry(row).map(status::key).zip(self.list_of_row(row)).into_iter().collect(),
+        };
+        files.retain(|(key, list)| self.is_movable(key, list));
+        self.dragged = files;
+        !self.dragged.is_empty()
+    }
+
+    fn is_movable(&self, key: &str, list: &str) -> bool {
+        let mut entries = self.status.entries.iter().filter(|entry| status::key(entry) == key);
+        entries.any(|entry| can_move(entry, &self.status) && self.lists.lists_of(key).contains(&list))
+    }
+
+    /// Returns the first and the last row of the list at this row, if the dragged files can go there.
+    pub fn drop_range(&self, row: usize) -> Option<(usize, usize)> {
+        let heading = self.rows.get(..=row)?.iter().rposition(|row| row.depth == 0)?;
+        let name = &self.rows[heading].key;
+        let can_drop = self.lists.names().contains(&name.as_str()) && self.dragged.iter().any(|(_, list)| name != list);
+        let next = self.rows[row + 1..].iter().position(|row| row.depth == 0);
+        can_drop.then(|| (heading, next.map_or(self.rows.len(), |next| row + 1 + next) - 1))
+    }
+
+    /// Ends the drag. Returns the files that can still move, and the target list.
+    pub fn end_drag(&mut self, row: usize) -> Option<(Vec<(String, String)>, String)> {
+        let target = self.drop_range(row).map(|(heading, _)| self.rows[heading].key.to_string());
+        let mut files = std::mem::take(&mut self.dragged);
+        files.retain(|(key, list)| self.is_movable(key, list));
+        target.filter(|_| !files.is_empty()).map(|target| (files, target))
+    }
+
+    pub fn cancel_drag(&mut self) {
+        self.dragged.clear();
     }
 
     /// Returns the list of a file row.
@@ -1684,6 +1726,111 @@ mod tests {
         assert!(parts.is_empty());
         tab.parts.clear();
         assert!(tab.of_rows(&files(&["a"], "Fix")).is_err());
+    }
+
+    #[test]
+    fn drags_a_file_and_a_folder() {
+        let mut tab = tab_with_lists();
+        tab.move_files(&files(&["b"], "Changes"), "Fix");
+        tab.status.entries.push(entry("dir/d", Kind::Added));
+        tab.status.entries.push(entry("dir/e", Kind::Modified));
+        tab.lists.move_file("dir/e", "Changes", "Fix");
+        let rows = ["-Changes (active) 3", "-dir 2", "-c", "-d", "+a"];
+        let names = |tab: &mut CommitTab| shown(tab).iter().map(|row| row[1..].to_string()).collect::<Vec<_>>();
+        assert_eq!(names(&mut tab)[..5], rows.map(|row| row[1..].to_string()));
+        assert!(tab.start_drag(1));
+        assert_eq!(tab.end_drag(5), Some((files(&["dir/c", "dir/d"], "Changes"), "Fix".into())));
+        assert!(tab.start_drag(4));
+        assert_eq!(tab.end_drag(5), Some((files(&["a"], "Changes"), "Fix".into())));
+        // The end of a drag forgets its files.
+        assert_eq!(tab.end_drag(5), None);
+        assert!(tab.start_drag(4));
+        tab.cancel_drag();
+        assert_eq!((tab.drop_range(5), tab.end_drag(5)), (None, None));
+    }
+
+    #[test]
+    fn some_rows_do_not_move() {
+        let mut tab = tab_with_lists();
+        tab.status.entries.push(entry("more/new", Kind::Unversioned));
+        let rows = shown(&mut tab);
+        let can_start = |tab: &mut CommitTab| -> Vec<String> {
+            let can = (0..rows.len() + 1).filter(|row| tab.start_drag(*row)).collect::<Vec<_>>();
+            can.into_iter().map(|row| tab.rows[row].name.to_string()).collect()
+        };
+        assert_eq!(rows.len(), 11, "{rows:?}");
+        assert_eq!(can_start(&mut tab), ["dir", "c", "a", "b"]);
+        tab.status.operation = Operation::Merge;
+        tab.rows = tab.new_rows(true);
+        assert_eq!(can_start(&mut tab), [""; 0]);
+        // A stash can leave a conflict without an operation.
+        tab.status.operation = Operation::None;
+        tab.status.entries.push(entry("bad", Kind::Conflicted));
+        tab.rows = tab.new_rows(true);
+        assert_eq!(can_start(&mut tab), [""; 0]);
+    }
+
+    #[test]
+    fn a_drop_needs_another_list() {
+        let mut tab = tab_with_lists();
+        tab.move_files(&files(&["b"], "Changes"), "Fix");
+        let rows = shown(&mut tab);
+        let names = ["Changes (active)", "dir", "c", "a", "Fix", "b", "Idea", "Unversioned Files", "new"];
+        assert!(rows.iter().zip(names).all(|(row, name)| row[1..].starts_with(name)), "{rows:?}");
+        assert!(tab.start_drag(3));
+        let ranges = (0..10).map(|row| tab.drop_range(row)).collect::<Vec<_>>();
+        let (none, fix, idea) = (None, Some((4, 5)), Some((6, 6)));
+        assert_eq!(ranges, [none, none, none, none, fix, fix, idea, none, none, none]);
+        // A drop without a target moves nothing.
+        assert_eq!(tab.end_drag(0), None);
+        tab.closed.insert("Fix".into());
+        shown(&mut tab);
+        assert!(tab.start_drag(3));
+        assert_eq!(tab.drop_range(4), Some((4, 4)));
+        assert_eq!(tab.end_drag(4).unwrap().1, "Fix");
+    }
+
+    #[test]
+    fn a_refresh_during_a_drag() {
+        let mut tab = tab_with_lists();
+        shown(&mut tab);
+        // The heading of "Changes" has no folder, so take the files of the list.
+        tab.dragged = tab.files_in("Changes");
+        assert_eq!(tab.dragged.len(), 3);
+        tab.lists.move_file("b", "Changes", "Idea");
+        tab.status.entries.retain(|entry| entry.path != "dir/c");
+        let rows = shown(&mut tab);
+        assert!(rows[2].contains("Fix"), "{rows:?}");
+        assert_eq!(tab.end_drag(2), Some((files(&["a"], "Changes"), "Fix".into())));
+        assert!(tab.start_drag(1));
+        tab.status.entries.clear();
+        shown(&mut tab);
+        assert_eq!(tab.end_drag(1), None);
+        // An operation started in a terminal.
+        let mut tab = tab_with_lists();
+        shown(&mut tab);
+        assert!(tab.start_drag(1));
+        tab.status.operation = Operation::Rebase;
+        assert_eq!(tab.end_drag(5), None);
+    }
+
+    #[test]
+    fn a_drag_moves_only_the_blocks_of_its_row() {
+        let (mut tab, _) = tab_with_split();
+        shown(&mut tab);
+        // The second block goes back to the others.
+        assert!(tab.start_drag(6));
+        let (moved, to) = tab.end_drag(0).unwrap();
+        assert_eq!((&moved, to.as_str()), (&files(&["a"], "Fix"), "Changes"));
+        tab.move_files(&moved, &to);
+        assert!(!tab.lists.is_split("a"));
+        let (mut tab, _) = tab_with_split();
+        shown(&mut tab);
+        assert!(tab.start_drag(3));
+        let (moved, to) = tab.end_drag(7).unwrap();
+        assert_eq!((&moved, to.as_str()), (&files(&["a"], "Changes"), "Idea"));
+        tab.move_files(&moved, &to);
+        assert_eq!(tab.lists.lists_of("a"), ["Fix", "Idea"]);
     }
 
     /// The file "a" with three blocks. The second one is in the list "Fix".

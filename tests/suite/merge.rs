@@ -184,7 +184,8 @@ fn a_submodule_keeps_its_work() {
         assert!(root.join(in_submodule(repo, &["rev-parse", "--git-path", "MERGE_HEAD"])).exists());
     };
     let commit = |repo: &TestRepo| drop(in_submodule(repo, &["commit", "-q", "--allow-empty", "-m", "merged by hand"]));
-    let cases: [(&dyn Fn(&TestRepo), &str); 4] =
+    type Work<'a> = &'a dyn Fn(&TestRepo);
+    let cases: [(Work, &str); 4] =
         [(&changed, "changes"), (&new, "changes"), (&open, "not complete"), (&commit, "no branch")];
     for (work, reason) in cases {
         let (repo, _inner, _) = submodule();
