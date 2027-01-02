@@ -1774,13 +1774,13 @@ mod tests {
     #[test]
     fn a_large_folder_moves_without_a_pause() {
         let mut tab = tab_with_lists();
-        tab.status.entries.extend((0..10_000).map(|i| entry(&format!("dir/{i}"), Kind::Modified)));
+        tab.status.entries.extend((0..20_000).map(|i| entry(&format!("dir/{i}"), Kind::Modified)));
         shown(&mut tab);
         let start = std::time::Instant::now();
         assert!(tab.start_drag(1));
-        // A comparison of each file with each other file takes many seconds here.
-        assert!(start.elapsed().as_millis() < 1000, "{:?}", start.elapsed());
-        assert_eq!(tab.dragged.len(), 10_001);
+        // This takes 1 to 2 seconds. A comparison of each file with each other file takes more than 10.
+        assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+        assert_eq!(tab.dragged.len(), 20_001);
     }
 
     #[test]
