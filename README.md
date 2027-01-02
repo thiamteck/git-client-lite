@@ -7,9 +7,9 @@ We love the Git client of IntelliJ, but we need the RAM for something else. So y
 | Open repository | Private memory | Working set |
 | --- | --- | --- |
 | A small one, with a diff | 15 MB | 48 MB |
-| One with 60,000 commits, with a diff | 19 MB | 52 MB |
+| One with 60,000 commits, with a diff | 20 MB | 52 MB |
 
-Private memory belongs to the app alone. The working set also counts Windows files that other programs share. The program is one file of 14 MB. We measured the release build on one Windows 11 laptop on 2027-01-01. The Git commands that the app starts are not in these numbers.
+Private memory belongs to the app alone. The working set also counts Windows files that other programs share. The program is one file of 15 MB. We measured the release build on one Windows 11 laptop on 2027-01-02. The Git commands that the app starts are not in these numbers.
 
 ![The Commit tab with checked files, a diff, and the log](docs/images/commit.png)
 
