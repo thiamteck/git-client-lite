@@ -101,7 +101,8 @@ pub(crate) fn patches<'a>(
     Ok(patches)
 }
 
-/// Gives `run` a copy of the index that has the last commit and these changes. The real index stays as it is.
+/// Gives `run` a copy of the index that has the last commit, if there is one, and these changes. The real index stays
+/// as it is.
 pub(crate) fn with_changes<T>(
     git: &Git,
     name: &str,
@@ -111,7 +112,11 @@ pub(crate) fn with_changes<T>(
 ) -> Result<T, GitError> {
     let copy = git.git_path(name);
     let io_error = |e: std::io::Error| GitError { command: "copy the index".into(), output: e.to_string() };
-    fs::copy(git.git_path("index"), &copy).map_err(io_error)?;
+    let has_commits = git.has_commits();
+    // Before the first commit, there can be no index.
+    if has_commits {
+        fs::copy(git.git_path("index"), &copy).map_err(io_error)?;
+    }
     let temporary = git.with_env("GIT_INDEX_FILE", &copy);
 
     let in_part = |entry: &Entry| patches.iter().any(|(part, _)| *part == entry);
@@ -122,7 +127,7 @@ pub(crate) fn with_changes<T>(
 
     let result = (|| {
         // `git reset` also writes to the reflog.
-        temporary.run(&["read-tree", "--reset", "HEAD"])?;
+        temporary.run(if has_commits { &["read-tree", "--reset", "HEAD"] } else { &["read-tree", "--empty"] })?;
         if !remove.is_empty() {
             temporary.run_paths(&["rm", "--quiet", "--cached", "--ignore-unmatch"], &remove)?;
         }

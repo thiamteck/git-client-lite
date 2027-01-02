@@ -19,6 +19,15 @@ pub enum Theme {
     Windows,
 }
 
+/// How a coding agent gets the changes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Changes {
+    /// The question contains the diff.
+    Diff,
+    /// The question contains the list of files, and the agent reads the diffs that it needs.
+    Files,
+}
+
 /// What the app remembers between two starts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct State {

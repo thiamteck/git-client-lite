@@ -14,7 +14,7 @@ use windows_sys::Win32::Foundation::GENERIC_READ;
 use windows_sys::Win32::Storage::FileSystem::DELETE;
 
 /// The settings of the user cannot change the patch.
-const OPTIONS: [&str; 11] = [
+pub(crate) const OPTIONS: [&str; 11] = [
     "--binary",
     "--full-index",
     "-M",
