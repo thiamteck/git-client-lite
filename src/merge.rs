@@ -111,10 +111,11 @@ fn submodule_notice(git: &Git, path: &str, sides: &[String; 2]) -> Result<String
                 .map_or(format!("{short} (not on this computer)"), |subject| format!("{short} {subject}")),
         }
     });
-    Ok(format!(
-        "This is a submodule. Select the commit that it must use.\n\nYours: {yours}\nTheirs: {theirs}\n\n\
-         To merge the two commits, do it in the submodule folder. Then select \"Mark as Resolved\"."
-    ))
+    let merge = match there {
+        None => "",
+        Some(_) => "\n\nTo merge the two commits, do it in the submodule folder. Then select \"Mark as Resolved\".",
+    };
+    Ok(format!("This is a submodule. Select the commit that it must use.\n\nYours: {yours}\nTheirs: {theirs}{merge}"))
 }
 
 /// Switches the submodule to one of the two commits, and puts this commit into the index. Nobody loses work there.

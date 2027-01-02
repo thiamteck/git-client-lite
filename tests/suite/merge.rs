@@ -157,6 +157,9 @@ fn accepts_a_side_of_an_empty_submodule() {
     let (repo, _inner, commits) = TestRepo::two_submodule_sides();
     repo.sh(&["submodule", "--quiet", "deinit", "-f", "sub"]);
     assert!(repo.git.run(&["merge", "side"]).is_err());
+    let Loaded::Notice(text) = load(&repo.git, "sub").unwrap() else { panic!() };
+    // Git cannot add an empty folder.
+    assert!(text.contains(&commits[1][..7]) && !text.contains("Mark as Resolved"), "{text}");
     accept(&repo.git, "sub", Take::Theirs).unwrap();
     assert_eq!(solved(&repo).as_ref(), Some(&commits[1]));
     assert_eq!(std::fs::read_dir(repo.git.root().join("sub")).unwrap().count(), 0);
