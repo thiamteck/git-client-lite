@@ -12,7 +12,10 @@ fn shop() -> (tempfile::TempDir, TestRepo) {
     source.write("a", "a\n");
     source.write(".gitignore", "*.env\nout/\n");
     source.commit_all("base");
-    (tempfile::tempdir().unwrap(), source)
+    // Git reports long names, but the temporary folder can have a short one, such as `C:\Users\RUNNER~1`.
+    let long = std::env::temp_dir().canonicalize().unwrap();
+    let long = long.to_str().unwrap().trim_start_matches(r"\\?\");
+    (tempfile::tempdir_in(long).unwrap(), source)
 }
 
 fn local(name: &str) -> Branch {
