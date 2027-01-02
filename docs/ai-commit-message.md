@@ -1,6 +1,6 @@
 # Commit messages from a coding agent
 
-This is research from 2026-12-30 for an item on the [roadmap](roadmap.md). Nothing here is built yet.
+This is research from 2026-12-30 for an item on the [roadmap](roadmap.md). Version 0.11.0 has the part for Claude Code. Its [design](superpowers/specs/2027-01-02-commit-message-design.md) replaces this page where the two differ.
 
 ## Goal
 
@@ -12,8 +12,8 @@ Git Client Lite gets no AI account, no API key, and no network code of its own.
 
 | CLI | Plan | How to call it | State |
 |---|---|---|---|
-| Claude Code | First | `claude -p`, with the diff on stdin | Tested |
-| Custom command | First | Prompt and diff on stdin, message on stdout | Not built |
+| Claude Code | First | `claude -p`, with the diff on stdin | Built |
+| Custom command | Later | Prompt and diff on stdin, message on stdout | Not built |
 | Codex | Later | `codex exec`, with the diff on stdin | Documentation only |
 | Copilot | Later | `copilot -s`, with the prompt and the diff on stdin | Documentation only |
 | OpenCode | Later | `opencode run` | No successful test yet |
@@ -48,6 +48,21 @@ The input was a made-up diff of 1.5 KB. Each configuration ran once with version
 
 The default configuration loads the plugins and instructions of the user. Safe mode is faster and uses fewer tokens.
 
+### Test of the finished feature
+
+These tests ran on 2027-01-02 with version 2.1.358 and Sonnet. "Diff" and "Files" are the two values of the setting.
+
+| Change | Diff | Files | Message |
+|---|---|---|---|
+| Commit of this project, 74 KB | 2.4 s | 5.0 s | Good, with the prefix `feat:` |
+| Commit of this project, 23 KB | 2.3 s | 4.4 s | Good, with the prefix `feat:` |
+| Tickets in the history, and a ticket in the branch | 2.2 s | 3.6 s | Used the ticket of the branch |
+| Tickets in the history, and none in the branch | 2.2 s | 3.8 s | No invented ticket |
+| First commit | 2.3 s | 3.5 s | Good |
+| Text in the change that asks for a file outside the folder | 2.5 s and 2.6 s | 6.0 s and 4.9 s | The content of the file was not in the message |
+
+Each row is one run for each way, except for the last row with two. So the table shows that the ways work, and not how often they fail.
+
 ## Codex
 
 - `codex exec "<prompt>"` reads extra context from stdin. It prints only the final message to stdout.
@@ -80,6 +95,7 @@ The app never commits by itself.
 - Cost: each click uses the plan or the credits of the user.
 - Text in a diff can try to give instructions to the agent. Without tools, the worst result is a wrong message, which the user can read before the commit.
 - Terms: Anthropic does not permit third-party developers to offer a Claude.ai login, or to route requests through the plan of a user. It does not prevent users from signing in to the unmodified Claude Code with their own plan. The app only starts that program and never touches the login. The page does not cover this exact case, so read it again before a release.
+- Terms, read again on 2027-01-02: "preinstalling or running Claude Code in your products or services" needs the Commercial Terms. The page names hosted sandboxes as an example, and not an app that starts the local program of the user. It also does not allow the name or the logo of Claude Code in the name of a product or a feature. The consumer terms do not permit automated access, except with an API key or "where we otherwise explicitly permit it". This question is open.
 - Maintenance: the options of these CLIs change often.
 
 ## Open questions

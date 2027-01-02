@@ -18,6 +18,7 @@ Private memory belongs to the app alone. The working set also counts Windows fil
 The [user guide](docs/guide.md) explains each feature, with more pictures.
 
 - Commit: check files, blocks, or single lines, and commit them. You can also edit the file in the diff, in two columns or in one.
+- Commit messages: let Claude Code write one in the style of your earlier commits, if you have it on your computer.
 - Push and pull: see the commits before a push, and select merge or rebase for a pull. A safe force push is possible.
 - Branches and tags: create, compare, and delete them. Favorite branches come first.
 - Worktrees: work on two branches at the same time, each in its own folder and window.
@@ -59,7 +60,7 @@ The entry "Open Folder in Git Client Lite" opens a folder or a drive in the app.
 - [Changelog](CHANGELOG.md): the changes of each version
 - [Roadmap](docs/roadmap.md): what comes next
 - [Development](docs/development.md): how to build and test the app
-- [Privacy policy](PRIVACY.md): the app collects no data
+- [Privacy policy](PRIVACY.md): the app collects no data, and sends changes to Claude Code only if you ask for a message
 
 ## License
 

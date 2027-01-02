@@ -37,6 +37,23 @@ To use an earlier commit message again, click "History" above the message box, a
 
 To discard the changes of a file, right-click it and select "Revert...".
 
+### Generate a commit message
+
+Claude Code can write the message for you. You need the program Claude Code on your computer, and you must be signed in to it. The app shows the button only if it finds `claude` in `PATH`. After an install of Claude Code, start the app again.
+
+1. Select the checkboxes of your changes.
+2. Click the star icon after "History". The first time, the app asks if it can send the changes.
+3. Read the message, and change it if necessary. Then commit.
+
+The message is one line. It follows the style of your last 15 commits. If the name of the branch has a ticket number, the message can use it. The app never commits by itself.
+
+You can continue to work during the run. To stop it, click the icon again. If you type a message in the meantime, your text stays. The button is off during a merge, a rebase, a cherry-pick, or a revert.
+
+Claude Code sends the checked changes to its AI provider and uses your own plan. The [privacy policy](../PRIVACY.md) has the details. In the [settings](#settings), you can select how Claude Code gets the changes:
+
+- "Git diff" is the default and the faster way. The app sends the changes with the question. Above 60 KB, it cuts long changes.
+- "File list" is for large commits. The app sends the list of files, and Claude Code reads only the changes that it needs.
+
 ## Commit a part of a file
 
 A block is a group of changed lines that are next to each other. In the diff of a changed file, each block has a checkbox and an arrow.
@@ -259,9 +276,10 @@ If you cancel a clone, the app deletes the new folder.
 To open the settings, open the menu with the name of the repository, and select "Settings...".
 
 - "Theme" changes the colors of the app. "Sync with Windows" follows the mode that Windows uses for apps.
+- "Changes for the commit message" selects how Claude Code gets your changes. See [Generate a commit message](#generate-a-commit-message).
 - "Protected branches" are the branches that a force push cannot replace. Put `;` between the names. `*` stands for any text, so `release/*` protects all release branches. An empty field protects no branch.
 
-The theme applies to all repositories. The protected branches apply only to the open repository.
+The theme and the choice for the commit message apply to all repositories. The protected branches apply only to the open repository.
 
 ![The light theme](images/light.png)
 

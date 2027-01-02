@@ -15,6 +15,7 @@ The app stores one file of its own, `%APPDATA%\git-client-lite\state.txt`. It co
 - the size of the window and its parts
 - your choices in the app, such as the folder tree and the theme
 - the paths of the last 10 repositories that you opened
+- from version 0.11.0, your agreement to send changes to Claude Code, if you gave it
 
 The uninstaller does not delete this file. You can delete it at any time.
 
@@ -38,11 +39,23 @@ If you select the right-click entry during the install, the installer adds it to
 
 ## What leaves your computer
 
-The app itself does not connect to the internet. It runs the Git program that is installed on your computer.
+The app itself does not connect to the internet. It runs the Git program that is installed on your computer. If you ask for a commit message, it also runs Claude Code.
 
 Git connects to the servers of your repositories when you start an action that needs them, such as clone, fetch, pull, or push. A push sends your commits to the server that you selected. This includes the name and the email address in each commit. The privacy policy of that server then applies to this data.
 
 Git and its credential helper do the sign-in. The app does not store your passwords or access tokens. If you put a password into the address of a remote, Git stores it in the configuration of that repository.
+
+From version 0.11.0, the app can ask Claude Code for a commit message. This needs the program Claude Code on your computer, and your own sign-in there. The app starts it only when you click the button for it. Before the first time, the app asks for your agreement.
+
+Claude Code then sends this data to its AI provider:
+
+- the checked changes, with the paths of the files. Long changes can be cut.
+- the name of the branch
+- the first lines of up to 15 earlier commit messages
+
+The app does not send the names or email addresses of authors as separate data. But if a change or a message contains them, they are part of it. The same applies to passwords in your changes, so look at your changes first. The terms and the privacy policy of your AI provider apply to this data. The app never sees your sign-in data for Claude Code.
+
+With the setting "File list", the app writes the checked changes to a temporary folder for a few seconds. It deletes the folder after the answer.
 
 ## Questions and changes
 

@@ -83,13 +83,19 @@ These features only read the repository.
 - [x] Drag and drop between changelists
 - [x] Solve a conflict in a submodule
 
+## 0.11.0: Commit messages from Claude Code
+
+The user already has Claude Code on the computer, and is signed in to it. See the [research](ai-commit-message.md).
+
+- [x] Generate a message with Claude Code
+- [x] Select if the agent gets the Git diff or the list of files
+
 ## Not in a release yet
 
 ### Commit messages from a coding agent
 
-This comes after all other features. The user already has the agent on the computer. See the [research](ai-commit-message.md).
+The user already has the agent on the computer. See the [research](ai-commit-message.md).
 
-- [ ] Generate a message with Claude Code
 - [ ] Generate a message with a custom command
 - [ ] Add ready choices for Codex, Copilot, OpenCode, and Antigravity CLI
 

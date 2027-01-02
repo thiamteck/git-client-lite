@@ -31,6 +31,8 @@ Do these tests with the release build before each release. Use throwaway reposit
 - Add a tracked file to `.gitignore`, run `git rm --cached` for it, and commit. Git deletes it from the repository, and it stays on disk.
 - Rename a file with `git mv`, and create a new file at the old path. The commit has only the rename. Revert does not change the new file.
 - Open another repository while a slow hook runs. The app refuses.
+- With Claude Code on the computer, generate a commit message with both values of the setting. The message fits the earlier commits, and no commit exists yet.
+- Put the mouse on the star icon and wait. Its name appears over the message box, and disappears when the mouse leaves.
 
 ## Merge
 

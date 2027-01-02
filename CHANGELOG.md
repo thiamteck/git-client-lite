@@ -2,6 +2,16 @@
 
 This file lists the changes that you can see in each version of Git Client Lite. The newest version is first.
 
+## Not released yet
+
+Claude Code can write the commit message.
+
+### Commit and diff
+
+- Generate a short commit message from the checked changes, in the style of your earlier commits. You need Claude Code on your computer, and you must be signed in to it.
+- In the settings, select if Claude Code gets the Git diff or the list of files.
+- The gear for the commit options is now at the right edge of its row.
+
 ## 0.10.0 (2027-01-02)
 
 You can drag changes to another changelist, and solve the conflict of a submodule.
