@@ -121,6 +121,7 @@ export component CommitTab inherits Rectangle {
             }
             // One area for all rows, because a drag ends if its own row scrolls out of the view.
             touch := TouchArea {
+                property <bool> on-row;
                 property <bool> can-drag;
                 property <bool> dragging;
                 property <string> name;
@@ -136,15 +137,16 @@ export component CommitTab inherits Rectangle {
                 pointer-event(event) => {
                     if (event.kind == PointerEventKind.down) {
                         keys.focus();
-                        if (self.at >= 0 && self.at < root.rows.length) {
+                        self.on-row = self.at >= 0 && self.at < root.rows.length;
+                        if (self.on-row) {
                             self.name = root.rows[self.at].name;
                             self.can-drag = event.button == PointerEventButton.left && root.start-drag(self.at);
                             root.current = self.at;
                             root.select(self.at);
                         }
                     }
-                    if (event.kind == PointerEventKind.up && event.button == PointerEventButton.right && self.at >= 0 && self.at < root.rows.length) {
-                        root.context(self.at, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    if (event.kind == PointerEventKind.up && event.button == PointerEventButton.right && self.on-row && root.current >= 0) {
+                        root.context(root.current, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                     }
                     if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
                         if (self.dragging) { root.end-drag(self.at); }

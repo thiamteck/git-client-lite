@@ -217,6 +217,48 @@ fn a_submodule_keeps_an_ignored_file() {
 }
 
 #[test]
+fn a_submodule_keeps_its_own_submodules() {
+    let add = |repo: &TestRepo, from: &TestRepo, name: &str| {
+        let url = from.git.root().to_str().unwrap();
+        repo.sh(&["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", url, name]);
+    };
+    let nested = TestRepo::new();
+    nested.write("f", "a");
+    nested.commit_all("old");
+    nested.write("added", "new");
+    nested.commit_all("new");
+    let inner = TestRepo::new();
+    add(&inner, &nested, "nested");
+    inner.commit_all("base");
+    for (name, commit) in [("yours", "main~1"), ("theirs", "main")] {
+        inner.sh(&["switch", "-q", "-c", name, "main"]);
+        inner.sh(&["-C", "nested", "checkout", "-q", "--detach", commit]);
+        inner.write("x", name);
+        inner.commit_all(name);
+    }
+    inner.sh(&["switch", "-q", "main"]);
+    let repo = TestRepo::new();
+    add(&repo, &inner, "sub");
+    repo.commit_all("base");
+    repo.sh(&["branch", "side"]);
+    for (branch, name) in [("side", "theirs"), ("main", "yours")] {
+        repo.sh(&["switch", "-q", branch]);
+        in_submodule(&repo, &["checkout", "-q", "--detach", &format!("origin/{name}")]);
+        repo.commit_all(branch);
+    }
+    in_submodule(&repo, &["-c", "protocol.file.allow=always", "submodule", "--quiet", "update", "--init"]);
+    // With this setting, a checkout also switches the submodules inside.
+    in_submodule(&repo, &["config", "submodule.recurse", "true"]);
+    assert!(repo.git.run(&["merge", "side"]).is_err());
+    repo.write("sub/nested/added", "my work");
+    let before = repo.sh(&["-C", "sub/nested", "rev-parse", "HEAD"]);
+    accept(&repo.git, "sub", Take::Theirs).unwrap();
+    assert_eq!(in_submodule(&repo, &["rev-parse", "HEAD"]), in_submodule(&repo, &["rev-parse", "origin/theirs"]));
+    assert_eq!(repo.read("sub/nested/added"), "my work");
+    assert_eq!(repo.sh(&["-C", "sub/nested", "rev-parse", "HEAD"]), before);
+}
+
+#[test]
 fn a_submodule_without_the_commit() {
     let (repo, _inner, commits) = TestRepo::two_submodule_sides();
     // The other user did not push the commit of the submodule.

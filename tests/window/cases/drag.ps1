@@ -34,6 +34,10 @@ try {
   # The checkbox and the menu still work. Only the active list is checked.
   Toggle 'Include Login.java'; Check 'a checkbox' { (Find 'Include Login.java').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq 'On' }
   Send-Click (Row 'Login.java') 200 -Right; Check 'a menu' { (Items) -like '*Move to Another Changelist*' }; Send-Key (Get-Popup 'Menu') 0x1B
+  # The menu belongs to the row of the press, also if the mouse slips to another row.
+  $from = Point-Of (Row 'notes.txt') 160; $to = Point-Of (Row 'Zoo') 160
+  foreach ($m in (0x200, 0, $from), (0x204, 2, $from), (0x200, 2, $to), (0x205, 0, $to)) { [void][S]::PostMessage($h, $m[0], [IntPtr]$m[1], $m[2]); Start-Sleep -Milliseconds 200 }
+  Check 'the menu of the pressed row' { (Items) -like '*Move to Another Changelist*' } 2000; Send-Key (Get-Popup 'Menu') 0x1B
   # The file changes back while the user drags it.
   Send-Drag (Row 'notes.txt') (Row 'Zoo') -Hold; Check 'the target has a bar' { Has-Bar 'Zoo' }; Put 'notes.txt' "one`n"; [T]::Key($h, 0x74); Check 'the file is gone' { -not (Has 'notes.txt') }; Check 'the bar follows the rows' { -not (Has-Bar 'Unversioned Files') } 2000; Drop-It; Start-Sleep 1; Check 'nothing else moved' { (Tab) -like 'Changes (active) Fix web login.css site.css Login.java Zoo Unversioned*' }
   # A list that is longer than the tab: the rows scroll, and the first row leaves the view.

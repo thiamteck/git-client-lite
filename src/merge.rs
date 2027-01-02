@@ -143,7 +143,8 @@ fn accept_submodule(git: &Git, path: &str, sides: &[String; 2], take: Take) -> R
                 return error("This submodule has a commit that is in no branch. Create a branch there first.");
             }
         }
-        let args = ["-C", path, "checkout", "--quiet", "--no-overwrite-ignore", "--detach", commit];
+        let args =
+            ["-C", path, "checkout", "--quiet", "--no-overwrite-ignore", "--no-recurse-submodules", "--detach", commit];
         // A hook can fail after the switch.
         if let Err(failed) = git.run(&args)
             && head(&there) != *commit
