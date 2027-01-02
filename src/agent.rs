@@ -17,6 +17,9 @@ use std::{env, fs, io, process};
 /// The most bytes of diffs in a question.
 pub const LIMIT: usize = 60 * 1024;
 
+/// The most files in a question, so that the list stays short too.
+const MOST: usize = 500;
+
 /// A longer line is an explanation or a refusal, and not a subject.
 const LONGEST: usize = 120;
 
@@ -41,6 +44,8 @@ pub struct Request {
 }
 
 /// Collects what the next commit contains. `parts` has the files from which it takes only the checked blocks.
+///
+/// shortcut: a cancel waits for these Git commands, pass `Cancel` to them if a large file takes too long here.
 pub fn collect(
     git: &Git,
     entries: &[Entry],
@@ -48,13 +53,22 @@ pub fn collect(
     amend: bool,
 ) -> Result<Request, GitError> {
     let base = git.text(&["rev-parse", "--verify", "--quiet", if amend { "HEAD^" } else { "HEAD" }]).ok();
+    if base.is_none() && amend {
+        let commit = git.text(&["cat-file", "commit", "HEAD"])?;
+        if commit.lines().take_while(|line| !line.is_empty()).any(|line| line.starts_with("parent ")) {
+            let output = "The commit before the last one is not on this computer. Run \"git fetch --unshallow\" first.";
+            return Err(GitError { command: "git rev-parse HEAD^".into(), output: output.into() });
+        }
+    }
     let subjects = match &base {
         Some(base) => git.text(&["log", "-15", "--no-merges", "--format=%s", base])?,
         None => String::new(),
     };
     let base = base.map_or_else(|| git.text(&["hash-object", "-t", "tree", "--stdin"]), Ok)?;
     let patches = commit::patches(git, entries, parts)?;
-    let diff = commit::with_changes(git, "lite-message-index", entries, patches, |changed| {
+    // Two windows can do this at the same time.
+    let index = format!("lite-message-index-{}", process::id());
+    let diff = commit::with_changes(git, &index, entries, patches, |changed| {
         // A binary file has no content here.
         let options = patch::OPTIONS.iter().filter(|option| !["--binary", "--full-index"].contains(option));
         let args: Vec<&str> =
@@ -94,6 +108,9 @@ fn describe(diff: &str) -> String {
 /// Returns the complete question for the agent.
 pub fn question(request: &Request, way: Changes) -> String {
     let Request { files, diffs, subjects, branch } = request;
+    let most = files.len().min(MOST);
+    let (shown, diffs) = (&files[..most], &diffs[..most]);
+    let more = if files.len() > most { format!("[And {} more files.]\n", files.len() - most) } else { String::new() };
     let mut text = RULES.to_string();
     if subjects.is_empty() {
         text += "Write a short subject in the imperative.\n";
@@ -108,7 +125,7 @@ pub fn question(request: &Request, way: Changes) -> String {
     }
     match way {
         Changes::Diff => {
-            text += &format!("\nFiles:\n{}\n\nChanges:\n", files.join("\n"));
+            text += &format!("\nFiles:\n{}\n{more}\nChanges:\n", shown.join("\n"));
             for (diff, size) in diffs.iter().zip(sizes(diffs)) {
                 text += &diff[..diff.floor_char_boundary(size)];
                 text += if size < diff.len() { "\n[The app cut this diff here.]\n" } else { "\n" };
@@ -116,9 +133,10 @@ pub fn question(request: &Request, way: Changes) -> String {
         }
         Changes::Files => {
             text += "\nThe changes of each file are in a diff in the current folder. Read the diffs that you need:\n";
-            for (i, (file, diff)) in files.iter().zip(diffs).enumerate() {
+            for (i, (file, diff)) in shown.iter().zip(diffs).enumerate() {
                 text += &format!("{}.diff: {file}, {} bytes\n", i + 1, diff.len());
             }
+            text += &more;
         }
     }
     text
@@ -160,9 +178,13 @@ pub fn ask(
     let error = |output: String| GitError { command: "claude".into(), output };
     let folder = folder();
     let prepare = || -> io::Result<()> {
+        // An earlier process with the same number can leave its files here after a crash.
+        if folder.exists() {
+            fs::remove_dir_all(&folder)?;
+        }
         fs::create_dir_all(&folder)?;
         if way == Changes::Files {
-            for (i, diff) in request.diffs.iter().enumerate() {
+            for (i, diff) in request.diffs.iter().take(MOST).enumerate() {
                 fs::write(folder.join(format!("{}.diff", i + 1)), diff)?;
             }
         }
@@ -195,7 +217,12 @@ pub fn ask(
         let text = [out.stderr, out.stdout].concat();
         return Err(error(String::from_utf8_lossy(&text).trim().into()));
     }
-    message(&out.stdout).map_err(error)
+    let message = message(&out.stdout).map_err(error)?;
+    if out.status.success() {
+        Ok(message)
+    } else {
+        Err(error(format!("Claude Code failed after this answer: {message}")))
+    }
 }
 
 /// Returns the message in the JSON answer, or the reason why there is none.
@@ -204,7 +231,8 @@ pub fn message(answer: &[u8]) -> Result<String, String> {
         serde_json::from_slice(answer).map_err(|_| "The app cannot read the answer of Claude Code.")?;
     let text = answer["result"].as_str().unwrap_or_default();
     // An older version has no `safety_stops`.
-    if answer["is_error"] == true || answer["safety_stops"].as_u64().is_some_and(|stops| stops > 0) {
+    let stopped = answer["safety_stops"].as_u64().is_some_and(|stops| stops > 0) || answer["stop_reason"] == "refusal";
+    if answer["is_error"] == true || stopped {
         return Err(if text.is_empty() { "Claude Code reports an error without a text." } else { text }.into());
     }
     let clean = |line: &str| {

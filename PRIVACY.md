@@ -50,12 +50,13 @@ From version 0.11.0, the app can ask Claude Code for a commit message. This need
 Claude Code then sends this data to its AI provider:
 
 - the checked changes, with the paths of the files. Long changes can be cut.
+- if "Amend" is on, also the changes of the last commit
 - the name of the branch
-- the first lines of up to 15 earlier commit messages
+- the subjects of up to 15 earlier commits. A subject is the first paragraph of the message.
 
 The app does not send the names or email addresses of authors as separate data. But if a change or a message contains them, they are part of it. The same applies to passwords in your changes, so look at your changes first. The terms and the privacy policy of your AI provider apply to this data. The app never sees your sign-in data for Claude Code.
 
-With the setting "File list", the app writes the checked changes to a temporary folder for a few seconds. It deletes the folder after the answer.
+With the setting "File list", the app writes these changes to a temporary folder for a few seconds. It deletes the folder after the answer.
 
 ## Questions and changes
 

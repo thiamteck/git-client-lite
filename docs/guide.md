@@ -49,7 +49,7 @@ The message is one line. It follows the style of your last 15 commits. If the na
 
 You can continue to work during the run. To stop it, click the icon again. If you type a message in the meantime, your text stays. The button is off during a merge, a rebase, a cherry-pick, or a revert.
 
-Claude Code sends the checked changes to its AI provider and uses your own plan. The [privacy policy](../PRIVACY.md) has the details. In the [settings](#settings), you can select how Claude Code gets the changes:
+Claude Code sends the checked changes to its AI provider and uses your own plan. If "Amend" is on, it also sends the changes of the last commit. The [privacy policy](../PRIVACY.md) has the details. In the [settings](#settings), you can select how Claude Code gets the changes:
 
 - "Git diff" is the default and the faster way. The app sends the changes with the question. Above 60 KB, it cuts long changes.
 - "File list" is for large commits. The app sends the list of files, and Claude Code reads only the changes that it needs.

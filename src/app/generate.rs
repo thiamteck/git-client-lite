@@ -29,7 +29,8 @@ impl App {
         self.read_shared();
         if !self.state.borrow().agent_consent {
             let text = "Claude Code sends the checked changes, the branch name, and the last commit messages to its AI \
-                        provider. This uses your own plan. The app asks this only once.";
+                        provider. With Amend, it also sends the changes of the last commit. This uses your own plan. \
+                        The app asks this only once.";
             if !self.ask("Send the changes to Claude Code?", text, "Continue").await {
                 return;
             }

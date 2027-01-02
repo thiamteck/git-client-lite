@@ -1,10 +1,11 @@
 use crate::common::TestRepo;
 use git_client_lite::agent::*;
 use git_client_lite::diff::file_blocks;
-use git_client_lite::git::{CANCELED, Cancel, GitError};
+use git_client_lite::git::{CANCELED, Cancel, Git, GitError};
 use git_client_lite::part::Choice;
 use git_client_lite::state::Changes;
 use git_client_lite::status;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
@@ -195,10 +196,19 @@ fn slow() -> tempfile::TempDir {
     dir
 }
 
+thread_local! {
+    /// The next run finds a folder that an earlier process left.
+    static OLD_FOLDER: Cell<bool> = const { Cell::new(false) };
+}
+
 /// The folder of the process is the same for all tests here.
 fn run(dir: &tempfile::TempDir, way: Changes, limit: u64, cancel: &Cancel) -> Result<String, GitError> {
     static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|error| error.into_inner());
+    if OLD_FOLDER.get() {
+        fs::create_dir(folder()).unwrap();
+        fs::write(folder().join("9.diff"), "SECRET").unwrap();
+    }
     let request = request(&["+first", "+文"]);
     let result = ask(&dir.path().join("claude.cmd"), &request, way, Duration::from_secs(limit), cancel);
     assert!(!folder().exists());
@@ -262,6 +272,8 @@ fn can_be_canceled() {
 fn shows_the_error_of_the_program() {
     let error = |end: &str| run(&fake(end), Changes::Diff, 30, &Cancel::default()).unwrap_err().output;
     assert_eq!(error("echo 'unknown option' >&2; exit 1"), "unknown option");
+    // The text of a failed program is not a message.
+    assert!(!error(r#"echo '{"is_error":false,"result":"feat: x"}'; exit 1"#).is_empty());
     assert_eq!(error(r#"echo '{"is_error":true,"result":"Please run /login"}'; exit 1"#), "Please run /login");
 }
 
@@ -298,5 +310,52 @@ fn reads_the_message() {
     }
     assert_eq!(message(br#"{"is_error":true,"result":"No credit"}"#), Err("No credit".into()));
     assert!(message(br#"{"is_error":false,"safety_stops":1,"result":"fix: a"}"#).is_err());
+    assert!(message(br#"{"is_error":false,"stop_reason":"refusal","result":"I cannot help."}"#).is_err());
     assert_eq!(message(br#"{"is_error":false,"result":"fix: a"}"#), Ok("fix: a".into()));
+}
+
+#[test]
+fn a_shallow_clone_cannot_amend() {
+    let origin = TestRepo::new();
+    for name in ["a", "b"] {
+        origin.write(name, "1\n");
+        origin.commit_all(name);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let url = format!("file:///{}", origin.git.root().display().to_string().replace('\\', "/"));
+    origin.sh(&["clone", "-q", "--depth=1", &url, &dir.path().join("x").display().to_string()]);
+    let Ok(git) = Git::open(&dir.path().join("x")) else { panic!() };
+    // Without its parent, the last commit looks like one that adds all files.
+    let error = collect(&git, &[], &HashMap::new(), true).err().unwrap();
+    assert!(error.output.contains("git fetch --unshallow"), "{}", error.output);
+}
+
+#[test]
+fn another_window_has_its_own_index() {
+    let repo = TestRepo::new();
+    repo.write("a", "1\n");
+    repo.commit_all("base");
+    repo.write("a", "2\n");
+    fs::write(repo.git.git_path("lite-message-index.lock"), "").unwrap();
+    assert_eq!(all(&repo, false).files, ["changed a"]);
+}
+
+#[test]
+fn many_files_do_not_make_a_long_question() {
+    let diff = "+x\n".repeat(20);
+    let request = request(&vec![diff.as_str(); 10_000]);
+    for way in [Changes::Diff, Changes::Files] {
+        let text = question(&request, way);
+        assert!(text.len() < LIMIT + 50 * 1024, "{way:?}: {}", text.len());
+        assert!(text.contains("changed file500") && !text.contains("changed file501"));
+        assert!(text.contains("[And 9500 more files.]"));
+    }
+}
+
+#[test]
+fn removes_the_files_of_an_old_run() {
+    let dir = fake(ANSWER);
+    OLD_FOLDER.set(true);
+    run(&dir, Changes::Files, 30, &Cancel::default()).unwrap();
+    assert_eq!(stored(&dir, "names"), "1.diff\n2.diff\n");
 }

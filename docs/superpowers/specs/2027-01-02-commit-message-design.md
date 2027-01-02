@@ -80,7 +80,7 @@ The choice is for all repositories, in `state.txt`.
 - The text asks for one line in the same convention: prefix, tense, capital letters, length, and language.
 - The text contains the branch name. The agent can use a ticket number only from there. In the tests, it used an old number once and invented a number 2 times.
 - A binary file is only in the list, without content.
-- "Git diff" has a limit of 60 KB, which is about 32,000 tokens (call). Above it, each long diff is cut, so that all files still fit, and the text says so. The list of files is always complete.
+- "Git diff" has a limit of 60 KB, which is about 32,000 tokens (call). Above it, each long diff is cut, so that all files still fit, and the text says so. The question names at most 500 files, and then the number of the others. The first version of this design had a complete list, but 10,000 files made a question of more than 500 KB.
 
 ## The call
 
