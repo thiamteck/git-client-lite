@@ -2,7 +2,7 @@
 
 This file lists the changes that you can see in each version of Git Client Lite. The newest version is first.
 
-## Not released yet
+## 0.10.0 (2027-01-02)
 
 You can drag changes to another changelist, and solve the conflict of a submodule.
 
