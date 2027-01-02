@@ -2,7 +2,7 @@
 
 use super::{App, SettingsWindow};
 use crate::notes;
-use crate::state::Theme;
+use crate::state::{Changes, Theme};
 use std::rc::Rc;
 
 impl App {
@@ -16,6 +16,8 @@ impl App {
         self.read_shared();
         let (themes, theme) = ([Theme::Dark, Theme::Light, Theme::Windows], self.state.borrow().theme);
         window.set_theme(themes.iter().position(|other| *other == theme).unwrap() as i32);
+        let changes = self.state.borrow().changes;
+        window.set_file_list(changes == Changes::Files);
         let name = root.as_ref().and_then(|root| root.file_name()).unwrap_or_default();
         window.set_repository(name.to_string_lossy().as_ref().into());
         window.set_protected(notes.protected().into());
@@ -23,10 +25,14 @@ impl App {
         if !accepted.await {
             return;
         }
-        let chosen = themes[window.get_theme() as usize];
-        if chosen != theme {
+        let chosen =
+            (themes[window.get_theme() as usize], if window.get_file_list() { Changes::Files } else { Changes::Diff });
+        if chosen != (theme, changes) {
             self.read_shared();
-            self.state.borrow_mut().theme = chosen;
+            {
+                let mut state = self.state.borrow_mut();
+                (state.theme, state.changes) = chosen;
+            }
             self.save_state();
         }
         // Another window of the app can have changed the theme in the file.

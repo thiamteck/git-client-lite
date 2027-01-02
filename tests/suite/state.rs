@@ -1,4 +1,4 @@
-use git_client_lite::state::{Combine, State, Theme, format, parse};
+use git_client_lite::state::{Changes, Combine, State, Theme, format, parse};
 use std::path::{Path, PathBuf};
 
 #[test]
@@ -15,6 +15,8 @@ fn keeps_all_values() {
         one_column: true,
         combine: Combine::Rebase,
         theme: Theme::Windows,
+        changes: Changes::Files,
+        agent_consent: true,
     };
     assert_eq!(parse(&format(&state)), state);
     assert!(State::default().folder_tree && !State::default().ignore_spaces);
@@ -35,6 +37,15 @@ fn remembers_the_theme() {
     let theme = |text: &str| parse(text).theme;
     assert_eq!([theme("theme=light"), theme("theme=windows")], [Theme::Light, Theme::Windows]);
     assert_eq!([theme("theme=dark"), theme("theme=blue"), theme("width=900")], [Theme::Dark; 3]);
+}
+
+#[test]
+fn remembers_how_the_agent_gets_the_changes() {
+    let changes = |text: &str| parse(text).changes;
+    assert_eq!(changes("changes=files"), Changes::Files);
+    assert_eq!([changes("changes=diff"), changes("changes=x"), changes("width=900")], [Changes::Diff; 3]);
+    // Without a clear yes, the app asks again.
+    assert!(!parse("agent_consent=yes").agent_consent && !parse("width=900").agent_consent);
 }
 
 #[test]

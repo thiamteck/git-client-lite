@@ -16,6 +16,14 @@ try {
   Set-Value 'Protected branches' 'dev' $dialog; [T]::Key($d, 0x1B); Check 'closed' { (Get-Popup 'Settings') -eq $z }; Check 'Escape stores nothing' { -not (Test-Path $File) } 200
   Open-Settings; Check 'still the default' { (Names) -eq 'main;master' }; Press 'OK' $dialog; Check 'closed again' { (Get-Popup 'Settings') -eq $z }; Check 'no change stores nothing' { -not (Test-Path $File) } 200
   Open-Settings; Set-Value 'Protected branches' ' dev;release/* ' $dialog; [T]::Key($d, 0x0D); Check 'stored' { (Get-Content $File) -contains 'protected=dev;release/*' }
+  # How a coding agent gets the changes
+  $state = "$env:APPDATA\git-client-lite\state.txt"; 
+  function Box { All (Is $A::NameProperty 'Changes for the commit message') $dialog | ? { $_.Current.ControlType -eq $Types::ComboBox } }
+  function Way { (Box).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value }
+  function Set-Way($entry) { Send-Click (Box) 100 -handle $d; Send-Click (All (Is $A::NameProperty $entry) $dialog | Select-Object -Last 1) 40 -handle $d; Check "chosen: $entry" { (Way) -eq $entry } }
+  Open-Settings; Check 'the diff is the default' { (Way) -eq 'Git diff' }; Set-Way 'File list'; [T]::Key($d, 0x1B); Check 'Escape keeps the diff' { -not (Select-String -Quiet 'changes=files' $state) } 200
+  Open-Settings; Set-Way 'File list'; Shot 'c-files' $d; Press 'OK' $dialog; Check 'the list is stored' { (Get-Content $state) -contains 'changes=files' }
+  Open-Settings; Check 'the list is shown' { (Way) -eq 'File list' }; [T]::Key($d, 0x1B)
   Can-Force; Check 'main is not protected' { $force } 200
   G switch -q dev; Send-Key $h 0x74; Check 'dev' { Has 'new dev' }; Start-Sleep 1; Can-Force; Check 'dev is protected' { -not $force } 200
   Open-Settings; Check 'the names of the user' { (Names) -eq 'dev;release/*' }; Set-Value 'Protected branches' '' $dialog; Press 'OK' $dialog; Check 'empty' { (Get-Content $File) -contains 'protected=' }

@@ -1,10 +1,12 @@
 import { ComboBox, LineEdit } from "std-widgets.slint";
 import { Theme, Label, Push } from "theme.slint";
 
-/// The theme of the app, and the protected branches of the open repository.
+/// The settings of the app, and the protected branches of the open repository.
 export component SettingsWindow inherits Window {
     /// The position in the list of themes.
     in-out property <int> theme;
+    /// A coding agent gets the list of files, and not the diff.
+    in-out property <bool> file-list;
     /// The name of the open repository, or an empty text.
     in property <string> repository;
     in-out property <string> protected;
@@ -14,11 +16,11 @@ export component SettingsWindow inherits Window {
     default-font-family: Theme.font;
     default-font-size: 13px;
     out property <length> start-width: 440px;
-    out property <length> start-height: 230px;
+    out property <length> start-height: 264px;
     preferred-width: root.start-width;
     preferred-height: root.start-height;
     min-width: 360px;
-    min-height: 210px;
+    min-height: 244px;
     public function start() { if (root.repository != "") { names.focus(); } else { keys.focus(); } }
     keys := FocusScope {
         capture-key-pressed(event) => {
@@ -37,6 +39,17 @@ export component SettingsWindow inherits Window {
                     model: ["Dark", "Light", "Sync with Windows"];
                     current-index <=> root.theme;
                     accessible-label: "Theme";
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Label { text: "Changes for the commit message"; }
+                ComboBox {
+                    horizontal-stretch: 1;
+                    model: ["Git diff", "File list"];
+                    current-index: root.file-list ? 1 : 0;
+                    selected => { root.file-list = self.current-index == 1; }
+                    accessible-label: "Changes for the commit message";
                 }
             }
             Label {

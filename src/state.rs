@@ -43,6 +43,9 @@ pub struct State {
     pub one_column: bool,
     pub combine: Combine,
     pub theme: Theme,
+    pub changes: Changes,
+    /// The user knows what the coding agent gets.
+    pub agent_consent: bool,
 }
 
 impl Default for State {
@@ -59,6 +62,8 @@ impl Default for State {
             one_column: false,
             combine: Combine::Ask,
             theme: Theme::Dark,
+            changes: Changes::Diff,
+            agent_consent: false,
         }
     }
 }
@@ -97,6 +102,8 @@ pub fn parse(text: &str) -> State {
                     _ => Theme::Dark,
                 }
             }
+            ("changes", _) => state.changes = if value == "files" { Changes::Files } else { Changes::Diff },
+            ("agent_consent", _) => state.agent_consent = value == "true",
             ("width", Some(number)) => state.width = number,
             ("height", Some(number)) => state.height = number,
             ("left_width", Some(number)) => state.left_width = number,
@@ -109,13 +116,14 @@ pub fn parse(text: &str) -> State {
 
 pub fn format(state: &State) -> String {
     let State { recent, width, height, left_width, log_height, log_open, folder_tree, .. } = state;
-    let State { ignore_spaces, one_column, combine, theme, .. } = state;
+    let State { ignore_spaces, one_column, combine, theme, changes, agent_consent, .. } = state;
     let combine = format!("{combine:?}").to_lowercase();
     let theme = format!("{theme:?}").to_lowercase();
+    let changes = format!("{changes:?}").to_lowercase();
     let mut text = format!(
         "width={width}\nheight={height}\nleft_width={left_width}\nlog_height={log_height}\nlog_open={log_open}\n\
          folder_tree={folder_tree}\nignore_spaces={ignore_spaces}\none_column={one_column}\ncombine={combine}\n\
-         theme={theme}\n"
+         theme={theme}\nchanges={changes}\nagent_consent={agent_consent}\n"
     );
     for folder in recent {
         text += &format!("recent={}\n", folder.display());

@@ -539,6 +539,7 @@ impl App {
     fn read_shared(&self) {
         let (mut state, file) = (self.state.borrow_mut(), state::load());
         (state.recent, state.combine, state.theme) = (file.recent, file.combine, file.theme);
+        (state.changes, state.agent_consent) = (file.changes, file.agent_consent);
     }
 
     fn open_log(&self) {
