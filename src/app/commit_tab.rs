@@ -776,6 +776,8 @@ impl App {
         ui.on_set_amend(move |on| app.set_amend(on));
         let app = self.clone();
         ui.on_message_history(move |x, y| spawn(app.clone().message_history(x, y)));
+        ui.on_generate(self.handler(|app| spawn(app.clone().generate())));
+        ui.on_stop_generate(self.handler(|app| app.stop_generate()));
         ui.on_commit_options(self.handler(|app| spawn(app.clone().commit_options())));
         ui.on_abort(self.handler(|app| spawn(app.clone().abort())));
     }
@@ -1032,6 +1034,8 @@ impl App {
             let mut tab = self.commit.borrow_mut();
             tab.committing = Some(tab.lists.clone());
         }
+        // Its answer describes changes that the next commit does not have.
+        self.stop_generate();
         if !self.write("Commit", job).await {
             self.commit.borrow_mut().committing = None;
             return;

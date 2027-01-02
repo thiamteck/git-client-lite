@@ -1,5 +1,5 @@
 import { ListView, TextEdit } from "std-widgets.slint";
-import { Theme, Label, Push, Arrow, Gear } from "theme.slint";
+import { Theme, Label, Push, Arrow, Gear, Sparkle } from "theme.slint";
 
 export enum Check { on, off, mixed }
 /// `group` is true for the two top rows and for a folder.
@@ -71,6 +71,14 @@ export component CommitTab inherits Rectangle {
     /// The author of the next commit, or an empty text for the user of Git.
     in-out property <string> author;
     in property <bool> sign-off;
+    /// This computer has Claude Code.
+    in property <bool> has-agent;
+    in property <bool> generating;
+    callback generate();
+    callback stop-generate();
+    property <string> generate-name: root.generating ? "Cancel Commit Message" : "Generate Commit Message with Claude Code";
+    property <bool> over-generate;
+    property <bool> show-name;
     callback commit-options();
     callback abort();
     callback continue-rebase();
@@ -223,21 +231,30 @@ export component CommitTab inherits Rectangle {
                     description: "Amend";
                     clicked => { root.set-amend(!root.amend); }
                 }
-                Label { text: "Amend"; color: root.amend-enabled ? Theme.text : Theme.dim; horizontal-stretch: 1; }
-                Push {
-                    description: "Commit Options";
-                    selected: root.sign-off;
-                    clicked => { root.commit-options(); }
-                    VerticalLayout { alignment: center; Gear { } }
-                }
+                Label { text: "Amend"; color: root.amend-enabled ? Theme.text : Theme.dim; }
                 Push {
                     text: "History";
                     description: "Commit Message History";
                     arrow: true;
                     clicked => { root.message-history(self.absolute-position.x, self.absolute-position.y + self.height); }
                 }
+                if root.has-agent: generate-button := Push {
+                    description: root.generate-name;
+                    enabled: root.generating || ((root.has-checked || root.amend) && !root.locked && !root.blocked && !root.busy);
+                    clicked => { if (root.generating) { root.stop-generate(); } else { root.generate(); } }
+                    changed has-hover => { root.over-generate = self.has-hover; root.show-name = false; }
+                    VerticalLayout { alignment: center; Sparkle { enabled: generate-button.enabled; running: root.generating; } }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Push {
+                    description: "Commit Options";
+                    selected: root.sign-off;
+                    clicked => { root.commit-options(); }
+                    VerticalLayout { alignment: center; Gear { } }
+                }
             }
-            FocusScope {
+            Timer { interval: 500ms; running: root.over-generate && !root.show-name; triggered => { root.show-name = true; } }
+            message-box := FocusScope {
                 height: 96px;
                 capture-key-pressed(event) => {
                     if (event.text == Key.Return && event.modifiers.control) {
@@ -266,5 +283,17 @@ export component CommitTab inherits Rectangle {
                 Push { text: "Commit and Push"; enabled: root.can-commit; clicked => { root.commit(true); } }
             }
         }
+    }
+    // The name of the icon under the mouse.
+    if root.show-name: Rectangle {
+        x: 8px;
+        y: message-box.absolute-position.y - root.absolute-position.y;
+        width: min(generate-label.preferred-width + 16px, root.width - 16px);
+        height: Theme.row;
+        background: Theme.background;
+        border-color: Theme.border;
+        border-width: 1px;
+        border-radius: 4px;
+        generate-label := Label { x: 8px; width: parent.width - 16px; text: root.generate-name; }
     }
 }

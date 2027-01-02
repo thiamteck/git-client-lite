@@ -64,6 +64,18 @@ New-Item -ItemType Directory -Force "$env:APPDATA\git-client-lite" | Out-Null
 # A `git status` of a test must not lock the index while the app runs a rebase. The app sets this for its own commands.
 $env:GIT_OPTIONAL_LOCKS = '0'
 
+# No test uses the real Claude Code.
+$env:PATH = ($env:PATH.Split(';') | ? { $_ -and -not (Test-Path "$_\claude.exe") -and -not (Test-Path "$_\claude.cmd") }) -join ';'
+$Claude = "$Out\claude"
+# Puts a program in PATH that waits, and then gives this answer. It stores its input and the files that it sees.
+function New-Claude($text, $seconds = 0, $is_error = 'false') {
+  New-Item -ItemType Directory -Force $Claude | Out-Null; Remove-Item "$Claude\runs", "$Claude\input", "$Claude\names" -ErrorAction SilentlyContinue
+  [IO.File]::WriteAllText("$Claude\answer", "{`"is_error`":$is_error,`"safety_stops`":0,`"result`":`"$text`"}")
+  $wait = if ($seconds) { "%SystemRoot%\System32\ping.exe -n $($seconds + 1) 127.0.0.1 >nul`r`n" }
+  [IO.File]::WriteAllText("$Claude\claude.cmd", "@echo off`r`necho x>> `"%~dp0runs`"`r`ndir /b > `"%~dp0names`"`r`n%SystemRoot%\System32\findstr.exe `"^`" > `"%~dp0input`"`r`n${wait}type `"%~dp0answer`"`r`n")
+  if (-not $env:PATH.StartsWith("$Claude;")) { $env:PATH = "$Claude;$env:PATH" }
+}
+
 # The repository of a test is $R.
 function G { $ErrorActionPreference = 'SilentlyContinue'; (git -C $R @args 2>$null) -join '|' }
 function New-Sample($script, $folder) { & (Join-Path (git --exec-path) '..\..\..\bin\bash.exe') "$S0\$script" $folder.Replace('\', '/') }

@@ -5,6 +5,7 @@ mod commit_tab;
 mod console_panel;
 mod edit_view;
 mod files_tab;
+mod generate;
 mod history;
 mod lists;
 mod log_panel;
@@ -232,6 +233,7 @@ pub enum Slot {
     StashFiles,
     Push,
     Worktrees,
+    Generate,
 }
 
 pub struct App {
@@ -239,9 +241,13 @@ pub struct App {
     editor: RefCell<Option<Editor>>,
     state: RefCell<State>,
     git: RefCell<Option<Git>>,
-    reads: [Cell<u64>; 17],
+    reads: [Cell<u64>; 18],
     /// Set while a command that changes the repository runs.
     writing: RefCell<Option<Cancel>>,
+    /// The program that writes commit messages.
+    agent: RefCell<Option<PathBuf>>,
+    /// Set while this program runs.
+    generating: RefCell<Option<Cancel>>,
     menu: RefCell<Option<MenuWindow>>,
     /// A hash of what the editor shows, so that a refresh without a change does not scroll.
     shown: Cell<u64>,
@@ -285,6 +291,7 @@ pub fn run(folder: Option<PathBuf>) {
     let app = App::new();
     let folder = folder.or_else(|| app.state.borrow().recent.first().cloned());
     app.ui.show().unwrap();
+    spawn(app.clone().find_agent());
     spawn({
         let app = app.clone();
         async move {
@@ -300,6 +307,7 @@ pub fn run(folder: Option<PathBuf>) {
         }
     });
     slint::run_event_loop().unwrap();
+    app.end_generate();
     app.read_shared();
     app.save_state();
 }
@@ -316,6 +324,8 @@ impl App {
             git: RefCell::default(),
             reads: Default::default(),
             writing: RefCell::default(),
+            agent: RefCell::default(),
+            generating: RefCell::default(),
             menu: RefCell::default(),
             shown: Cell::default(),
             view: RefCell::default(),
@@ -667,6 +677,7 @@ impl App {
             return self.error("The folder did not open", text).await;
         }
         self.close_menu();
+        self.stop_generate();
         let root = git.root().to_path_buf();
         for read in &self.reads {
             read.set(read.get() + 1);
