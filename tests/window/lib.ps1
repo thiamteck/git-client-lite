@@ -111,6 +111,15 @@ function Press-Last($name, $wait = 1800) { $e = All (Is $A::NameProperty $name) 
 function Toggle($name) { (Find $name).GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle(); Start-Sleep -Milliseconds 700 }
 function Point-Of($e, $dx, $handle = $h) { $r = $e.Current.BoundingRectangle; $c = [U]::ToClient($handle, [int]($r.X + [Math]::Min($r.Width / 2, $dx)), [int]($r.Y + $r.Height / 2)); [IntPtr](($c[1] -shl 16) -bor ($c[0] -band 0xffff)) }
 function Send-Click($e, $dx, [switch]$Right, $handle = $h) { $l = Point-Of $e $dx $handle; $m = if ($Right) { 0x204, 0x205 } else { 0x201, 0x202 }; [void][S]::PostMessage($handle, 0x200, $z, $l); [void][S]::PostMessage($handle, $m[0], [IntPtr]1, $l); [void][S]::PostMessage($handle, $m[1], $z, $l); Start-Sleep -Milliseconds 600 }
+# Presses the left button on a row, and moves the mouse. Without -Hold, it also releases the button.
+function Send-Drag($from, $to, $dy = 0, [switch]$Hold) {
+  $a = (Point-Of $from 160).ToInt64(); $b = (Point-Of $to 160).ToInt64(); $y1 = $a -shr 16; $y2 = ($b -shr 16) + $dy; $x = $a -band 0xffff
+  $at = { param($y) [IntPtr][long](([int]$y -shl 16) -bor $x) }
+  [void][S]::PostMessage($h, 0x200, $z, (& $at $y1)); [void][S]::PostMessage($h, 0x201, [IntPtr]1, (& $at $y1)); Start-Sleep -Milliseconds 200
+  1..8 | % { [void][S]::PostMessage($h, 0x200, [IntPtr]1, (& $at ($y1 + ($y2 - $y1) * $_ / 8))); Start-Sleep -Milliseconds 30 }
+  $script:dropAt = & $at $y2; if (-not $Hold) { Drop-It }
+}
+function Drop-It { [void][S]::PostMessage($h, 0x202, $z, $dropAt); Start-Sleep -Milliseconds 600 }
 function Click-On($name, [switch]$Right, $Dx = 160, $root = (Get-Root), $handle = $h) { $e = Find $name $root; if (-not $e) { Fail "not found: $name"; return }; Send-Click $e $Dx -Right:$Right -handle $handle }
 function Right-Ref($name) { $e = Row $name; if (-not $e) { Fail "no row $name"; return }; Send-Click $e 60 -Right }
 function Mod-Click($name, $mod = 0) { $e = Row $name; if (-not $e) { Fail "no row $name"; return }; [K]::Click($h, $mod, (Point-Of $e 60)); Start-Sleep -Milliseconds 400 }

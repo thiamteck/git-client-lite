@@ -105,6 +105,10 @@ export component Main inherits Window {
     callback fold <=> commit-tab.fold;
     callback select-change <=> commit-tab.select;
     callback change-menu <=> commit-tab.context;
+    callback start-drag <=> commit-tab.start-drag;
+    callback drop-range <=> commit-tab.drop-range;
+    callback end-drag <=> commit-tab.end-drag;
+    callback cancel-drag <=> commit-tab.cancel-drag;
     callback commit <=> commit-tab.commit;
     callback set-amend <=> commit-tab.set-amend;
     callback message-history <=> commit-tab.message-history;

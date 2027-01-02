@@ -164,7 +164,7 @@ impl App {
         });
     }
 
-    async fn move_changes(self: &Rc<Self>, moved: &Moved, to: &str) {
+    pub async fn move_changes(self: &Rc<Self>, moved: &Moved, to: &str) {
         let view = self.view.borrow().clone();
         if let (Moved::Files(files), Some(View::Worktree { path, list: Some(list), .. })) = (moved, view)
             && files.contains(&(path, list.clone()))

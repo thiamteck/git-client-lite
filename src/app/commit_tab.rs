@@ -3,7 +3,7 @@
 use super::lists::{MOVE, Moved};
 use super::patches::{self, Source};
 use super::view::View;
-use super::{App, Check, CommitRow, MenuItem, Slot, item, spawn};
+use super::{App, Check, CommitRow, DropRange, MenuItem, Slot, item, spawn};
 use crate::commit;
 use crate::diff::{Block, FileBlocks, Hunk};
 use crate::editor::Editor;
@@ -555,14 +555,16 @@ impl CommitTab {
             },
             _ => self.entry(row).map(status::key).zip(self.list_of_row(row)).into_iter().collect(),
         };
-        files.retain(|(key, list)| self.is_movable(key, list));
+        self.keep_movable(&mut files);
         self.dragged = files;
         !self.dragged.is_empty()
     }
 
-    fn is_movable(&self, key: &str, list: &str) -> bool {
-        let mut entries = self.status.entries.iter().filter(|entry| status::key(entry) == key);
-        entries.any(|entry| can_move(entry, &self.status) && self.lists.lists_of(key).contains(&list))
+    /// Keeps the files that are still in their list.
+    fn keep_movable(&self, files: &mut Vec<(String, String)>) {
+        let entries = self.status.entries.iter().filter(|entry| can_move(entry, &self.status));
+        let paths: HashSet<&str> = entries.map(|entry| entry.path.as_str()).collect();
+        files.retain(|(path, list)| paths.contains(path.as_str()) && self.lists.lists_of(path).contains(&&**list));
     }
 
     /// Returns the first and the last row of the list at this row, if the dragged files can go there.
@@ -578,7 +580,7 @@ impl CommitTab {
     pub fn end_drag(&mut self, row: usize) -> Option<(Vec<(String, String)>, String)> {
         let target = self.drop_range(row).map(|(heading, _)| self.rows[heading].key.to_string());
         let mut files = std::mem::take(&mut self.dragged);
-        files.retain(|(key, list)| self.is_movable(key, list));
+        self.keep_movable(&mut files);
         target.filter(|_| !files.is_empty()).map(|target| (files, target))
     }
 
@@ -748,6 +750,26 @@ impl App {
         });
         let app = self.clone();
         ui.on_change_menu(move |row, x, y| app.change_menu(row as usize, x, y));
+        let app = self.clone();
+        ui.on_start_drag(move |row| app.writing.borrow().is_none() && app.commit.borrow_mut().start_drag(row as usize));
+        let app = self.clone();
+        ui.on_drop_range(move |row| {
+            let range = app.commit.borrow().drop_range(row as usize);
+            range.map_or(DropRange { first: -1, last: -1 }, |(first, last)| DropRange {
+                first: first as i32,
+                last: last as i32,
+            })
+        });
+        let app = self.clone();
+        ui.on_end_drag(move |row| {
+            let idle = app.writing.borrow().is_none();
+            let moved = app.commit.borrow_mut().end_drag(row as usize).filter(|_| idle);
+            if let Some((files, list)) = moved {
+                let app = app.clone();
+                spawn(async move { app.move_changes(&Moved::Files(files), &list).await });
+            }
+        });
+        ui.on_cancel_drag(self.handler(|app| app.commit.borrow_mut().cancel_drag()));
         let app = self.clone();
         ui.on_commit(move |push| spawn(app.clone().commit(push)));
         let app = self.clone();
@@ -1747,6 +1769,18 @@ mod tests {
         assert!(tab.start_drag(4));
         tab.cancel_drag();
         assert_eq!((tab.drop_range(5), tab.end_drag(5)), (None, None));
+    }
+
+    #[test]
+    fn a_large_folder_moves_without_a_pause() {
+        let mut tab = tab_with_lists();
+        tab.status.entries.extend((0..10_000).map(|i| entry(&format!("dir/{i}"), Kind::Modified)));
+        shown(&mut tab);
+        let start = std::time::Instant::now();
+        assert!(tab.start_drag(1));
+        // A comparison of each file with each other file takes many seconds here.
+        assert!(start.elapsed().as_millis() < 1000, "{:?}", start.elapsed());
+        assert_eq!(tab.dragged.len(), 10_001);
     }
 
     #[test]

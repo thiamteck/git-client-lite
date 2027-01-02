@@ -5,6 +5,9 @@ export enum Check { on, off, mixed }
 /// `group` is true for the two top rows and for a folder.
 export struct CommitRow { group: bool, key: string, name: string, folder: string, kind: int, check: Check, count: int, open: bool, depth: int }
 
+/// The rows of a changelist, or -1 twice without a list.
+export struct DropRange { first: int, last: int }
+
 export component CheckMark inherits Rectangle {
     in property <Check> check;
     in property <bool> enabled: true;
@@ -56,6 +59,12 @@ export component CommitTab inherits Rectangle {
     callback fold(int);
     callback select(int);
     callback context(int, length, length);
+    /// Remembers the files of a row at the press of the button. Returns false if they cannot move.
+    callback start-drag(int) -> bool;
+    callback drop-range(int) -> DropRange;
+    callback end-drag(int);
+    callback cancel-drag();
+    property <DropRange> drop: { first: -1, last: -1 };
     callback commit(bool);
     callback set-amend(bool);
     callback message-history(length, length);
@@ -106,29 +115,66 @@ export component CommitTab inherits Rectangle {
                 if (event.text == Key.UpArrow) { root.move(-1); return accept; }
                 if (event.text == Key.RightArrow) { root.set-open(true); return accept; }
                 if (event.text == Key.LeftArrow) { root.set-open(false); return accept; }
+                if (event.text == Key.Escape && touch.dragging) { touch.stop(); return accept; }
                 if (event.text == " " && root.current >= 0) { root.toggle(root.current); return accept; }
                 reject
+            }
+            // One area for all rows, because a drag ends if its own row scrolls out of the view.
+            touch := TouchArea {
+                property <bool> can-drag;
+                property <bool> dragging;
+                property <string> name;
+                property <int> at: self.mouse-y < 0 || self.mouse-y >= self.height || self.mouse-x < 0 || self.mouse-x >= self.width ? -1 : floor((self.mouse-y - list.content-y) / Theme.row);
+                property <int> edge: self.mouse-y < Theme.row ? -1 : self.mouse-y > self.height - Theme.row ? 1 : 0;
+                function find-target() { root.drop = self.at < 0 ? { first: -1, last: -1 } : root.drop-range(self.at); }
+                function stop() {
+                    self.can-drag = false;
+                    self.dragging = false;
+                    root.drop = { first: -1, last: -1 };
+                    root.cancel-drag();
+                }
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down) {
+                        keys.focus();
+                        if (self.at >= 0 && self.at < root.rows.length) {
+                            self.name = root.rows[self.at].name;
+                            self.can-drag = event.button == PointerEventButton.left && root.start-drag(self.at);
+                            root.current = self.at;
+                            root.select(self.at);
+                        }
+                    }
+                    if (event.kind == PointerEventKind.up && event.button == PointerEventButton.right && self.at >= 0 && self.at < root.rows.length) {
+                        root.context(self.at, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    }
+                    if (event.kind == PointerEventKind.up && event.button == PointerEventButton.left) {
+                        if (self.dragging) { root.end-drag(self.at); }
+                        self.stop();
+                    }
+                    if (event.kind == PointerEventKind.cancel) { self.stop(); }
+                }
+                moved => {
+                    if (self.can-drag && !self.dragging && (abs(self.mouse-y - self.pressed-y) > 6px || abs(self.mouse-x - self.pressed-x) > 6px)) { self.dragging = true; }
+                    if (self.dragging) { self.find-target(); }
+                }
+                double-clicked => { if (self.at >= 0 && self.at < root.rows.length && root.rows[self.at].group) { root.fold(self.at); } }
+                Timer {
+                    interval: 50ms;
+                    running: touch.dragging && touch.edge != 0;
+                    triggered => {
+                        list.content-y = max(min(0px, list.visible-height - root.rows.length * Theme.row), min(0px, list.content-y - touch.edge * Theme.row));
+                        touch.find-target();
+                    }
+                }
             }
             list := ListView {
                 for row[i] in root.rows: Rectangle {
                     height: Theme.row;
-                    background: i == root.current ? Theme.selection : touch.has-hover ? Theme.hover : transparent;
+                    property <bool> is-target: i >= root.drop.first && i <= root.drop.last;
+                    background: self.is-target ? Theme.hover : i == root.current ? Theme.selection : touch.has-hover && touch.at == i ? Theme.hover : transparent;
                     accessible-role: list-item;
                     accessible-label: row.name;
                     accessible-action-default => { root.current = i; root.select(i); }
-                    touch := TouchArea {
-                        pointer-event(event) => {
-                            if (event.kind == PointerEventKind.down) {
-                                keys.focus();
-                                root.current = i;
-                                root.select(i);
-                            }
-                            if (event.kind == PointerEventKind.up && event.button == PointerEventButton.right) {
-                                root.context(i, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-                            }
-                        }
-                        double-clicked => { if (row.group) { root.fold(i); } }
-                    }
+                    if self.is-target: Rectangle { x: 0px; width: 3px; background: Theme.primary; }
                     HorizontalLayout {
                         // In the tree, a file leaves the space of the arrow empty, so it is in line with the folders beside it.
                         padding-left: 4px + row.depth * 20px + (root.folder-tree && !row.group ? 20px : 0px);
@@ -149,6 +195,17 @@ export component CommitTab inherits Rectangle {
                         Label { text: row.group ? row.count : row.folder; color: Theme.dim; horizontal-stretch: 1; min-width: 0px; }
                     }
                 }
+            }
+            if touch.dragging: Rectangle {
+                x: max(0px, min(touch.mouse-x + 12px, parent.width - self.width));
+                y: max(0px, min(touch.mouse-y + 12px, parent.height - self.height));
+                width: min(name.preferred-width + 16px, parent.width);
+                height: Theme.row;
+                background: Theme.background;
+                border-color: Theme.primary;
+                border-width: 1px;
+                border-radius: 4px;
+                name := Label { x: 8px; width: parent.width - 16px; text: touch.name; }
             }
         }
         Rectangle { height: 1px; background: Theme.border; }
