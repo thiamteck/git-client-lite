@@ -17,6 +17,7 @@ Decisions of the owner:
 
 ## Not in this release
 
+- A help for users without a login. The user must be signed in to Claude Code (decision of the owner). Without a login, the app shows the error of Claude Code.
 - A custom command, and ready choices for Codex, Copilot, OpenCode, and Antigravity CLI. They stay on the roadmap.
 - A message with a body (call).
 - A prompt or a model that the user can change (call).
@@ -108,7 +109,7 @@ The app takes the first line that is not empty, and removes quotes and backticks
 - A small fake `claude` program in the Git suite records its arguments, its input, and its folder, and returns prepared answers. So the tests need no AI account.
 - Git suite: unchecked blocks, new, deleted, renamed, and binary files, "Amend", the first commit, the limit of 60 KB, and the deleted folder.
 - Window tests: the button, the question at the first use, "Cancel", text that the user typed during the run, an error, and both values of the choice.
-- By hand, with the real Claude Code: both ways in this project, a history with ticket numbers, and a user without a login.
+- By hand, with the real Claude Code: both ways in this project, and a history with ticket numbers.
 
 ## Documents
 
