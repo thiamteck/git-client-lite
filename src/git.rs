@@ -1,5 +1,5 @@
 use std::fmt;
-use std::io::{ErrorKind, Write};
+use std::io::{self, ErrorKind, Write};
 use std::ops::RangeInclusive;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -82,6 +82,35 @@ impl Cancel {
                 .output();
         }
     }
+}
+
+/// Runs a program without a window, and writes `input` to it. After `cancel`, the text of the error is `CANCELED`.
+pub(crate) fn run_program(mut command: Command, input: Vec<u8>, cancel: &Cancel) -> io::Result<Output> {
+    let canceled = || Err(io::Error::other(CANCELED));
+    let mut state = cancel.0.lock().unwrap();
+    if state.canceled {
+        return canceled();
+    }
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()?;
+    state.process = Some(child.id());
+    drop(state);
+
+    // Write from a second thread, because the program can fill its output before it reads all input.
+    let mut stdin = child.stdin.take().unwrap();
+    let writer = std::thread::spawn(move || {
+        // The program can stop early. Its own error is more useful than a broken pipe.
+        let _ = stdin.write_all(&input);
+    });
+    let out = child.wait_with_output();
+    let _ = writer.join();
+    let mut state = cancel.0.lock().unwrap();
+    state.process = None;
+    if state.canceled { canceled() } else { out }
 }
 
 pub fn check_version(output: &str) -> Result<(), OpenError> {
@@ -214,43 +243,18 @@ impl Git {
         codes: RangeInclusive<i32>,
     ) -> Result<Output, GitError> {
         let error = |output: String| GitError { command: format!("git {}", args.join(" ")), output };
-        let mut state = cancel.0.lock().unwrap();
-        if state.canceled {
-            return Err(error(CANCELED.into()));
-        }
-        let mut child = Command::new("git")
+        let mut command = Command::new("git");
+        command
             .args(SETTINGS)
             .args(args)
             .current_dir(&self.root)
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_OPTIONAL_LOCKS", "0")
             .env("GIT_LITERAL_PATHSPECS", "1")
-            .envs(self.env.iter().map(|(key, value)| (key, value)))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-            .map_err(|e| {
-                error(if e.kind() == ErrorKind::NotFound { "Git was not found.".into() } else { e.to_string() })
-            })?;
-        state.process = Some(child.id());
-        drop(state);
-
-        // Write from a second thread, because Git can fill its output before it reads all input.
-        let mut stdin = child.stdin.take().unwrap();
-        let writer = std::thread::spawn(move || {
-            // Git can stop early. Its own error is more useful than a broken pipe.
-            let _ = stdin.write_all(&input);
-        });
-        let out = child.wait_with_output();
-        let _ = writer.join();
-        let mut state = cancel.0.lock().unwrap();
-        state.process = None;
-        if state.canceled {
-            return Err(error(CANCELED.into()));
-        }
-        let out = out.map_err(|e| error(e.to_string()))?;
+            .envs(self.env.iter().map(|(key, value)| (key, value)));
+        let out = run_program(command, input, cancel).map_err(|e| {
+            error(if e.kind() == ErrorKind::NotFound { "Git was not found.".into() } else { e.to_string() })
+        })?;
         if out.status.code().is_some_and(|code| codes.contains(&code)) {
             return Ok(out);
         }

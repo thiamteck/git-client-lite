@@ -1,11 +1,15 @@
 use crate::common::TestRepo;
 use git_client_lite::agent::*;
 use git_client_lite::diff::file_blocks;
+use git_client_lite::git::{CANCELED, Cancel, GitError};
 use git_client_lite::part::Choice;
 use git_client_lite::state::Changes;
 use git_client_lite::status;
 use std::collections::HashMap;
 use std::fs;
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 const CUT: &str = "[The app cut this diff here.]";
 
@@ -164,4 +168,135 @@ fn the_question_without_history() {
     let text = question(&Request { subjects: vec![], branch: String::new(), ..request(&["+x"]) }, Changes::Diff);
     assert!(text.contains("imperative") && text.contains("+x"), "{text}");
     assert!(!text.contains("earlier messages") && !text.contains("Branch:"), "{text}");
+}
+
+/// A folder with a `claude.cmd` that stores what it gets and then runs `end`, a part of a shell script.
+fn fake(end: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let script = format!(
+        "here=$(dirname \"$0\")\nprintf '%s\\n' \"$@\" > \"$here/args\"\ncat > \"$here/input\"\n\
+         ls > \"$here/names\"\ncat *.diff > \"$here/diffs\" 2>&1\n{end}\n"
+    );
+    fs::write(dir.path().join("script"), script).unwrap();
+    // `sh` is beside Git, and not always in PATH.
+    let git = TestRepo::new().sh(&["--exec-path"]);
+    let sh = Path::new(&git).ancestors().map(|folder| folder.join("usr/bin/sh.exe")).find(|file| file.is_file());
+    let sh = sh.unwrap().display().to_string().replace('/', "\\");
+    let text = format!("@set PATH={};%PATH%\r\n@\"{sh}\" \"%~dp0script\" %*\r\n", sh.trim_end_matches("\\sh.exe"));
+    fs::write(dir.path().join("claude.cmd"), text).unwrap();
+    dir
+}
+
+/// A fake that needs 30 seconds. Like Node under the `claude.cmd` of npm, the slow program is a child process.
+fn slow() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let text = "@echo x> \"%~dp0started\"\r\n@%SystemRoot%\\System32\\ping.exe -n 31 127.0.0.1\r\n";
+    fs::write(dir.path().join("claude.cmd"), text).unwrap();
+    dir
+}
+
+/// The folder of the process is the same for all tests here.
+fn run(dir: &tempfile::TempDir, way: Changes, limit: u64, cancel: &Cancel) -> Result<String, GitError> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|error| error.into_inner());
+    let request = request(&["+first", "+文"]);
+    let result = ask(&dir.path().join("claude.cmd"), &request, way, Duration::from_secs(limit), cancel);
+    assert!(!folder().exists());
+    result
+}
+
+fn stored(dir: &tempfile::TempDir, name: &str) -> String {
+    fs::read_to_string(dir.path().join(name)).unwrap()
+}
+
+const ANSWER: &str = r#"echo '{"is_error":false,"safety_stops":0,"result":"feat: add a file"}'"#;
+
+#[test]
+fn sends_the_diff() {
+    let dir = fake(ANSWER);
+    assert_eq!(run(&dir, Changes::Diff, 30, &Cancel::default()).unwrap(), "feat: add a file");
+    let args = stored(&dir, "args");
+    let args: Vec<&str> = args.lines().collect();
+    let start = ["-p", "--output-format", "json", "--no-session-persistence", "--safe-mode", "--strict-mcp-config"];
+    assert_eq!(args[..6], start);
+    assert_eq!(args[6..11], ["--setting-sources", "", "--model", "sonnet", "--system-prompt"]);
+    assert_eq!((args.len(), &args[12..]), (14, &["--tools", ""][..]));
+    assert_eq!(stored(&dir, "input"), question(&request(&["+first", "+文"]), Changes::Diff));
+    assert_eq!(stored(&dir, "names"), "");
+}
+
+#[test]
+fn sends_the_list_of_files() {
+    let dir = fake(ANSWER);
+    run(&dir, Changes::Files, 30, &Cancel::default()).unwrap();
+    assert!(stored(&dir, "args").ends_with("\n--tools\nRead\n"));
+    assert_eq!(stored(&dir, "input"), question(&request(&["+first", "+文"]), Changes::Files));
+    assert_eq!((stored(&dir, "names"), stored(&dir, "diffs")), ("1.diff\n2.diff\n".into(), "+first+文".into()));
+}
+
+#[test]
+fn stops_at_the_limit() {
+    let dir = slow();
+    let start = Instant::now();
+    let error = run(&dir, Changes::Files, 2, &Cancel::default()).unwrap_err();
+    assert_eq!(error.output, "Claude Code did not answer in 2 seconds.");
+    assert!(start.elapsed().as_secs() < 25);
+}
+
+#[test]
+fn can_be_canceled() {
+    let (dir, cancel) = (slow(), Cancel::default());
+    let other = cancel.clone();
+    let started = dir.path().join("started");
+    let thread = std::thread::spawn(move || {
+        while !started.exists() {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        other.cancel();
+    });
+    assert_eq!(run(&dir, Changes::Diff, 60, &cancel).unwrap_err().output, CANCELED);
+    thread.join().unwrap();
+}
+
+#[test]
+fn shows_the_error_of_the_program() {
+    let error = |end: &str| run(&fake(end), Changes::Diff, 30, &Cancel::default()).unwrap_err().output;
+    assert_eq!(error("echo 'unknown option' >&2; exit 1"), "unknown option");
+    assert_eq!(error(r#"echo '{"is_error":true,"result":"Please run /login"}'; exit 1"#), "Please run /login");
+}
+
+#[test]
+fn finds_the_program() {
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let path = |folders: &[&Path]| std::env::join_paths(folders).unwrap();
+    let both = path(&[Path::new(""), Path::new("relative"), one.path(), two.path()]);
+    assert_eq!(find(&both), None);
+    fs::create_dir(one.path().join("claude.exe")).unwrap();
+    fs::write(two.path().join("claude.cmd"), "").unwrap();
+    assert_eq!(find(&both), Some(two.path().join("claude.cmd")));
+    fs::write(two.path().join("claude.exe"), "").unwrap();
+    assert_eq!(find(&both), Some(two.path().join("claude.exe")));
+}
+
+#[test]
+fn reads_the_message() {
+    let answer = |result: &str| format!(r#"{{"is_error":false,"safety_stops":0,"result":{result}}}"#);
+    for (result, expected) in [
+        (r#""feat: add \u6587 \"x\"""#, "feat: add 文 \"x\""),
+        (r#""`fix: a`""#, "fix: a"),
+        (r#""\"fix: a\"""#, "fix: a"),
+        (r#""\n\nfix: a  \n\nCo-Authored-By: x""#, "fix: a"),
+        (r#""feat: quote \"a\"""#, "feat: quote \"a\""),
+    ] {
+        assert_eq!(message(answer(result).as_bytes()).as_deref(), Ok(expected));
+    }
+    let long = "文".repeat(121);
+    assert!(message(answer(&format!("\"{long}\"")).as_bytes()).unwrap_err().contains(&long));
+    assert!(message(answer(&format!("\"{}\"", "文".repeat(120))).as_bytes()).is_ok());
+    for bad in [answer("\"\""), answer("null"), "not JSON".into(), String::new()] {
+        assert!(!message(bad.as_bytes()).unwrap_err().is_empty());
+    }
+    assert_eq!(message(br#"{"is_error":true,"result":"No credit"}"#), Err("No credit".into()));
+    assert!(message(br#"{"is_error":false,"safety_stops":1,"result":"fix: a"}"#).is_err());
+    assert_eq!(message(br#"{"is_error":false,"result":"fix: a"}"#), Ok("fix: a".into()));
 }

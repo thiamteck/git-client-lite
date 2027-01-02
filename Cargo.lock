@@ -1392,6 +1392,7 @@ dependencies = [
  "raw-window-handle",
  "rfd",
  "scintilla-sys",
+ "serde_json",
  "slint",
  "slint-build",
  "tempfile",
