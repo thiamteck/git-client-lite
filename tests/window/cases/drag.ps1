@@ -10,6 +10,14 @@ foreach ($name in $names[0..3]) { Put $name "two`n" }; Put 'new.txt' "new`n"
 $file = "$R\.git\git-client-lite.txt"; Put '.git/git-client-lite.txt' "list=0 Changes`nlist=1 Fix`nlist=2 Zoo`nactive=0`n"
 function Tab { (Rows | Select-Object -First 12) -join ' ' }
 function Lists-Of { (Get-Content $file | ? { $_ -match '^file=' }) -join '|' }
+Add-Type -AssemblyName System.Drawing
+# Tells if a row has the blue bar of the target at its left edge.
+function Has-Bar($name) {
+  Shot 'bar'; $r = (Row $name).Current.BoundingRectangle; $w = (Get-Root).Current.BoundingRectangle
+  # The picture has the frame of the window, and the rectangles do not.
+  $image = [Drawing.Bitmap]::FromFile("$Out\bar.png"); $side = ($image.Width - $w.Width) / 2; $top = $image.Height - $w.Height - $side
+  try { $image.GetPixel($side + $r.X - $w.X + 1, $top + $r.Y - $w.Y + $r.Height / 2).B -gt 200 } finally { $image.Dispose() }
+}
 try {
   Start-Lite $R; $all = 'Changes (active) web login.css site.css Login.java notes.txt Fix Zoo Unversioned Files new.txt*'; Check 'three lists' { (Tab) -like $all }
   Send-Drag (Row 'Login.java') (Row 'Login.java') 3; Check 'a small move is a click' { (Tab) -like $all }
@@ -27,7 +35,7 @@ try {
   Toggle 'Include Login.java'; Check 'a checkbox' { (Find 'Include Login.java').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq 'On' }
   Send-Click (Row 'Login.java') 200 -Right; Check 'a menu' { (Items) -like '*Move to Another Changelist*' }; Send-Key (Get-Popup 'Menu') 0x1B
   # The file changes back while the user drags it.
-  Send-Drag (Row 'notes.txt') (Row 'Zoo') -Hold; Put 'notes.txt' "one`n"; [T]::Key($h, 0x74); Check 'the file is gone' { -not (Has 'notes.txt') }; Drop-It; Start-Sleep 1; Check 'nothing else moved' { (Tab) -like 'Changes (active) Fix web login.css site.css Login.java Zoo Unversioned*' }
+  Send-Drag (Row 'notes.txt') (Row 'Zoo') -Hold; Check 'the target has a bar' { Has-Bar 'Zoo' }; Put 'notes.txt' "one`n"; [T]::Key($h, 0x74); Check 'the file is gone' { -not (Has 'notes.txt') }; Check 'the bar follows the rows' { -not (Has-Bar 'Unversioned Files') } 2000; Drop-It; Start-Sleep 1; Check 'nothing else moved' { (Tab) -like 'Changes (active) Fix web login.css site.css Login.java Zoo Unversioned*' }
   # A list that is longer than the tab: the rows scroll, and the first row leaves the view.
   foreach ($name in $names[4..43]) { Put $name "two`n" }; Send-Key $h 0x74; Check 'many files' { Has 'f10.txt' }
   Send-Drag (Row 'f10.txt') (Row 'f10.txt') 2000 -Hold

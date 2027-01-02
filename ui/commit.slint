@@ -159,7 +159,8 @@ export component CommitTab inherits Rectangle {
                 double-clicked => { if (self.at >= 0 && self.at < root.rows.length && root.rows[self.at].group) { root.fold(self.at); } }
                 Timer {
                     interval: 50ms;
-                    running: touch.dragging && touch.edge != 0;
+                    // A refresh can move the rows while the mouse does not move.
+                    running: touch.dragging;
                     triggered => {
                         list.content-y = max(min(0px, list.visible-height - root.rows.length * Theme.row), min(0px, list.content-y - touch.edge * Theme.row));
                         touch.find-target();
