@@ -2,6 +2,18 @@
 
 This file lists the changes that you can see in each version of Git Client Lite. The newest version is first.
 
+## Not released yet
+
+You can drag changes to another changelist, and solve the conflict of a submodule.
+
+### Changelists
+
+- Drag a file or a folder to another changelist.
+
+### Merge
+
+- Solve the conflict of a submodule with "Accept Yours" or "Accept Theirs". The app shows both commits, and it does not delete your work in the submodule.
+
 ## 0.9.0 (2027-01-02)
 
 You can work on two branches at the same time with worktrees, and see a diff in one column.

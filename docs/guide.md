@@ -144,6 +144,15 @@ All worktrees share the favorite branches, the protected branches, and the choic
 
 "Accept Yours" and "Accept Theirs" take one version of the whole file. "Abort Merge..." stops the merge.
 
+### Submodules
+
+A submodule is another repository in a folder of your repository. In a conflict, the two branches use different commits of it. The app shows both commits. "Accept Yours" and "Accept Theirs" select one, and switch the folder of the submodule to it.
+
+- If the submodule has changes, an open merge, or a commit that is in no branch, the app refuses. So you do not lose work there.
+- If the commit is not on your computer, open the submodule and click "Fetch" first.
+- To use the changes of both commits, merge them in the submodule. Then right-click it in the Commit tab of the outer repository, and select "Mark as Resolved".
+- If one branch deleted the submodule, use a terminal.
+
 ## Rebase a branch
 
 A rebase moves the commits of the current branch onto another branch.
@@ -169,6 +178,7 @@ A changelist is a named group of changes. It keeps two pieces of work apart, so 
 ![Two changelists, and a file with blocks in both of them](images/changelists.png)
 
 - To create a list, right-click a file and select "Move to Another Changelist...". Then select "New Changelist...".
+- To move a file or a folder, drag it to another list. Esc cancels the drag.
 - To move a folder, use the same entry in its right-click menu.
 - To move only some blocks of a file, select their lines in the diff. Then use the same entry in the right-click menu of the diff.
 - To make a list active, right-click its name and select "Set Active Changelist". Its changes are then checked, and all others are not.

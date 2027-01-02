@@ -45,6 +45,7 @@ Use a merge with these conflicts: a normal text, a file with CRLF line ends and 
 - Type in the result, and close the window. The app asks first.
 - Edit a conflicted file in another program, and use Apply or Accept. The app asks first.
 - Use Apply while a conflict is still open. The app asks first.
+- Use a merge with a conflict in a submodule. Accept each side once. The folder of the submodule is then at this commit.
 - Solve each file. Commit turns on, and the commit has two parents.
 - Resolve a merge so that no file changes. Commit is on.
 - Abort a merge. The files and the message box are as before.
@@ -185,6 +186,8 @@ Use a merge with these conflicts: a normal text, a file with CRLF line ends and 
 
 ## Changelists, author, and favorites
 
+- Drag a file and a folder to another list with a real mouse, at 100% and at 150% scale. The gray rows with the blue bar are the target.
+- Drag to the edge of a long list. The rows scroll.
 - Put two blocks of one file into two lists, and commit one of them. The other one stays in its list.
 - Do a pull with a rebase while two lists have changes. The lists are the same after it.
 - Open the repository in two windows, and move a file in one of them. Press F5 in the other one. It shows the same lists.

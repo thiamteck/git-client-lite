@@ -78,16 +78,12 @@ These features only read the repository.
 - [x] Create, open, and delete a worktree
 - [x] One-column view of a diff, with editing
 
+## 0.10.0: Drag and drop, and conflicts in submodules
+
+- [x] Drag and drop between changelists
+- [x] Solve a conflict in a submodule
+
 ## Not in a release yet
-
-### Commit
-
-- [ ] Put single lines into different changelists
-- [ ] Drag and drop between changelists
-
-### Repositories
-
-- [ ] Solve a conflict in a submodule
 
 ### Commit messages from a coding agent
 
@@ -100,6 +96,7 @@ This comes after all other features. The user already has the agent on the compu
 ## Not planned
 
 - Shelve. Stash covers the same need.
+- Single lines of one block in different changelists. IntelliJ does not have this either.
 - Several repositories in one window. Each repository opens its own window.
 - Checks before a commit. Git hooks do this.
 - Pull requests, and other GitHub or GitLab features.
