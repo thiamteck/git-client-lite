@@ -64,6 +64,32 @@ impl TestRepo {
         repo
     }
 
+    /// The submodule `sub` is at another commit on `side` and on `main`. Returns it, and the commits of both.
+    pub fn two_submodule_sides() -> (TestRepo, TestRepo, [String; 2]) {
+        let inner = TestRepo::new();
+        inner.commit_files("base", &[("x", "base\n")]);
+        inner.write(".gitignore", "*.env\n");
+        inner.commit_all("ignore");
+        for name in ["yours", "theirs"] {
+            inner.sh(&["switch", "-q", "-c", name, "main"]);
+            inner.write("x", name);
+            inner.commit_all(&format!("lib {name}"));
+        }
+        let commits = ["yours", "theirs"].map(|name| inner.sh(&["rev-parse", name]));
+        inner.sh(&["switch", "-q", "main"]);
+        let repo = TestRepo::new();
+        let url = inner.git.root().to_str().unwrap();
+        repo.sh(&["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", url, "sub"]);
+        repo.commit_all("base");
+        repo.sh(&["switch", "-q", "-c", "side"]);
+        for (branch, commit) in [("side", &commits[1]), ("main", &commits[0])] {
+            repo.sh(&["switch", "-q", branch]);
+            repo.sh(&["-C", "sub", "checkout", "-q", "--detach", commit]);
+            repo.commit_all(branch);
+        }
+        (repo, inner, commits)
+    }
+
     fn commit_files(&self, message: &str, files: &[(&str, impl AsRef<[u8]>)]) {
         self.sh(&["rm", "-rq", "--ignore-unmatch", "."]);
         for (path, content) in files {

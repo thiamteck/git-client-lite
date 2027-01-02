@@ -3,6 +3,7 @@
 use crate::commit::{has_conflict_markers, mark_resolved};
 use crate::diff::{self, Hunk, Mark, Side, parse_hunks};
 use crate::git::{Git, GitError};
+use crate::status::{Operation, operation};
 use crate::text::{Encoding, decode_exact, encode};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -42,7 +43,8 @@ pub enum Take {
     Both,
 }
 
-const SUBMODULE: &str = "This is a submodule. Solve the conflict in a terminal.";
+const NO_SUBMODULE: &str =
+    "One side deleted this submodule, or has a file in its place. Solve the conflict in a terminal.";
 
 /// The marker lines of a block. `size` is the number of marker characters, normally 7.
 fn markers(size: usize) -> [String; 4] {
@@ -69,11 +71,98 @@ fn has_submodule(entries: &str) -> bool {
     entries.split('\0').any(|entry| entry.starts_with("160000"))
 }
 
+/// Tells if the conflict is about the commit of a submodule.
+pub fn is_submodule(git: &Git, path: &str) -> bool {
+    entries(git, path).is_ok_and(|entries| has_submodule(&entries))
+}
+
+/// Returns the commits of the submodule on your side and on their side.
+fn submodule_sides(git: &Git, entries: &str) -> Option<[String; 2]> {
+    let (yours, theirs) = stages(git);
+    let commit = |stage: usize| {
+        let mut entries = entries.split('\0').filter_map(|entry| entry.strip_prefix("160000 "));
+        entries.find_map(|entry| entry.split('\t').next()?.strip_suffix(&format!(" {stage}")).map(String::from))
+    };
+    Some([commit(yours)?, commit(theirs)?])
+}
+
+fn has_commit(git: &Git, commit: &str) -> bool {
+    git.run(&["cat-file", "-e", &format!("{commit}^{{commit}}")]).is_ok()
+}
+
+/// Opens the submodule. In an empty folder, Git finds the outer repository, so this returns nothing there.
+fn open_submodule(git: &Git, path: &str) -> Result<Option<Git>, GitError> {
+    let folder = git.root().join(path);
+    if !folder.join(".git").exists() {
+        return Ok(None);
+    }
+    let output = "Git cannot open this submodule.".into();
+    Git::open(&folder).map(Some).map_err(|_| GitError { command: format!("open {path}"), output })
+}
+
+fn submodule_notice(git: &Git, path: &str, sides: &[String; 2]) -> Result<String, GitError> {
+    let there = open_submodule(git, path)?;
+    let [yours, theirs] = sides.each_ref().map(|commit| {
+        let short = &commit[..7];
+        match &there {
+            None => short.to_string(),
+            Some(there) => there
+                .text(&["log", "-1", "--no-show-signature", "--format=%s", commit])
+                .map_or(format!("{short} (not on this computer)"), |subject| format!("{short} {subject}")),
+        }
+    });
+    Ok(format!(
+        "This is a submodule. Select the commit that it must use.\n\nYours: {yours}\nTheirs: {theirs}\n\n\
+         To merge the two commits, do it in the submodule folder. Then select \"Mark as Resolved\"."
+    ))
+}
+
+/// Switches the submodule to one of the two commits, and puts this commit into the index. Nobody loses work there.
+fn accept_submodule(git: &Git, path: &str, sides: &[String; 2], take: Take) -> Result<(), GitError> {
+    let error = |text: &str| Err(GitError { command: format!("accept {path}"), output: format!("{path}\n\n{text}") });
+    let commit = &sides[(take == Take::Theirs) as usize];
+    let there = open_submodule(git, path)?;
+    let head = |there: &Git| there.text(&["rev-parse", "--verify", "--quiet", "HEAD"]).unwrap_or_default();
+    if let Some(there) = there.filter(|there| head(there) != *commit) {
+        if !has_commit(&there, commit) {
+            return error("The selected commit is not on this computer. Open the submodule, and fetch there first.");
+        }
+        if operation(&there) != Operation::None {
+            return error("A merge, a rebase, or another operation is not complete in this submodule.");
+        }
+        // The settings of the user can hide new files.
+        let status = ["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=all"];
+        if !there.run(&status)?.is_empty() {
+            return error("This submodule has changes that are not in a commit. Commit or stash them there first.");
+        }
+        if there.has_commits() {
+            let sides = sides.iter().filter(|side| has_commit(&there, side)).map(String::as_str);
+            let mut args = vec!["rev-list", "--count", "HEAD", "--not", "--branches", "--tags", "--remotes"];
+            args.extend(sides);
+            if there.text(&args)? != "0" {
+                return error("This submodule has a commit that is in no branch. Create a branch there first.");
+            }
+        }
+        let args = ["-C", path, "checkout", "--quiet", "--no-overwrite-ignore", "--detach", commit];
+        // A hook can fail after the switch.
+        if let Err(failed) = git.run(&args)
+            && head(&there) != *commit
+        {
+            return Err(failed);
+        }
+    }
+    // For a submodule, `git checkout --theirs` does nothing, and reports no error.
+    git.run(&["update-index", "--cacheinfo", &format!("160000,{commit},{path}")]).map(drop)
+}
+
 pub fn load(git: &Git, path: &str) -> Result<Loaded, GitError> {
     let entries = entries(git, path)?;
     let notice = |text: &str| Ok(Loaded::Notice(text.into()));
     if has_submodule(&entries) {
-        return notice(SUBMODULE);
+        return notice(&match submodule_sides(git, &entries) {
+            Some(sides) => submodule_notice(git, path, &sides)?,
+            None => NO_SUBMODULE.into(),
+        });
     }
     let (yours_stage, theirs_stage) = stages(git);
     match (has_stage(&entries, yours_stage), has_stage(&entries, theirs_stage)) {
@@ -298,8 +387,10 @@ pub fn accept(git: &Git, path: &str, take: Take) -> Result<(), GitError> {
         return error("This file has no conflict anymore.");
     }
     if has_submodule(&entries) {
-        // `git checkout --theirs` does nothing for a submodule, and reports no error.
-        return error(SUBMODULE);
+        return match submodule_sides(git, &entries) {
+            Some(sides) => accept_submodule(git, path, &sides, take),
+            None => error(NO_SUBMODULE),
+        };
     }
     if !has_stage(&entries, stage) {
         return git.run_paths(&["rm", "--quiet", "--force"], &[path]).map(drop);

@@ -2,7 +2,8 @@ use crate::common::TestRepo;
 use git_client_lite::commit::has_conflict_markers;
 use git_client_lite::diff::{Mark, Side};
 use git_client_lite::merge::{
-    Loaded, Merge, Take, accept, apply, blocks, button_at, edited_outside, load, side_has_markers, sides, take,
+    Loaded, Merge, Take, accept, apply, blocks, button_at, edited_outside, is_submodule, load, side_has_markers, sides,
+    take,
 };
 use git_client_lite::pick::abort;
 use git_client_lite::status::Operation;
@@ -109,20 +110,161 @@ fn a_second_accept_does_not_delete_the_file() {
     }
 }
 
+/// A merge of `side` that stopped at the submodule `sub`.
+fn submodule() -> (TestRepo, TestRepo, [String; 2]) {
+    let (repo, inner, commits) = TestRepo::two_submodule_sides();
+    assert!(repo.git.run(&["merge", "side"]).is_err());
+    (repo, inner, commits)
+}
+
+fn in_submodule(repo: &TestRepo, args: &[&str]) -> String {
+    repo.sh(&[&["-C", "sub", "-c", "user.name=T", "-c", "user.email=t@example.invalid"], args].concat())
+}
+
+/// The commit of the submodule in the index, if it has no conflict.
+fn solved(repo: &TestRepo) -> Option<String> {
+    let entry = repo.sh(&["ls-files", "-s", "sub"]);
+    entry.strip_suffix(" 0\tsub").map(|entry| entry.trim_start_matches("160000 ").into())
+}
+
 #[test]
-fn does_not_accept_a_side_of_a_submodule() {
-    let repo = TestRepo::conflict();
-    let [yours, theirs] = ["main", "side"].map(|name| repo.sh(&["rev-parse", name]));
-    repo.sh(&["update-index", "--force-remove", "a"]);
-    let entries = format!("160000 {yours} 2\ta\n160000 {theirs} 3\ta\n");
-    repo.write("entries", &entries);
-    let input = std::fs::File::open(repo.git.root().join("entries")).unwrap();
-    let mut command = std::process::Command::new("git");
-    let status = command.args(["update-index", "--index-info"]).current_dir(repo.git.root()).stdin(input).status();
-    assert!(status.unwrap().success());
-    let text = "This is a submodule. Solve the conflict in a terminal.";
-    assert!(matches!(load(&repo.git, "a").unwrap(), Loaded::Notice(notice) if notice == text));
-    assert_eq!(accept(&repo.git, "a", Take::Theirs).unwrap_err().output, text);
+fn accepts_a_side_of_a_submodule() {
+    for (take, side) in [(Take::Yours, 0), (Take::Theirs, 1)] {
+        let (repo, _inner, commits) = submodule();
+        assert!(is_submodule(&repo.git, "sub") && !is_submodule(&repo.git, ".gitmodules"));
+        // An ignored file is no reason to stop.
+        repo.write("sub/a.env", "secret");
+        accept(&repo.git, "sub", take).unwrap();
+        assert_eq!(solved(&repo).as_ref(), Some(&commits[side]));
+        assert_eq!(in_submodule(&repo, &["rev-parse", "HEAD"]), commits[side]);
+        assert_eq!(repo.sh(&["status", "--porcelain"]), ["", "M  sub"][side]);
+        assert_eq!(repo.read("sub/a.env"), "secret");
+        assert_eq!(accept(&repo.git, "sub", take).unwrap_err().output, "This file has no conflict anymore.");
+    }
+}
+
+#[test]
+fn accepts_your_side_of_a_submodule_in_a_rebase() {
+    let (repo, _inner, commits) = TestRepo::two_submodule_sides();
+    assert!(repo.git.run(&["rebase", "side"]).is_err());
+    accept(&repo.git, "sub", Take::Yours).unwrap();
+    assert_eq!(solved(&repo).as_ref(), Some(&commits[0]));
+    assert_eq!(in_submodule(&repo, &["rev-parse", "HEAD"]), commits[0]);
+}
+
+#[test]
+fn accepts_a_side_of_an_empty_submodule() {
+    let (repo, _inner, commits) = TestRepo::two_submodule_sides();
+    repo.sh(&["submodule", "--quiet", "deinit", "-f", "sub"]);
+    assert!(repo.git.run(&["merge", "side"]).is_err());
+    accept(&repo.git, "sub", Take::Theirs).unwrap();
+    assert_eq!(solved(&repo).as_ref(), Some(&commits[1]));
+    assert_eq!(std::fs::read_dir(repo.git.root().join("sub")).unwrap().count(), 0);
+}
+
+#[test]
+fn accepts_the_commit_that_a_submodule_has() {
+    let (repo, _inner, commits) = submodule();
+    repo.write("sub/x", "my work");
+    accept(&repo.git, "sub", Take::Yours).unwrap();
+    assert_eq!((solved(&repo), repo.read("sub/x")), (Some(commits[0].clone()), "my work".into()));
+}
+
+#[test]
+fn a_submodule_keeps_its_work() {
+    let changed = |repo: &TestRepo| repo.write("sub/x", "my work");
+    let new = |repo: &TestRepo| {
+        in_submodule(repo, &["config", "status.showUntrackedFiles", "no"]);
+        repo.write("sub/new", "my work");
+    };
+    let open = |repo: &TestRepo| {
+        let root = repo.git.root().join("sub");
+        in_submodule(repo, &["switch", "-q", "-c", "work"]);
+        in_submodule(repo, &["merge", "-q", "--no-ff", "--no-commit", "-s", "ours", "origin/theirs"]);
+        assert!(root.join(in_submodule(repo, &["rev-parse", "--git-path", "MERGE_HEAD"])).exists());
+    };
+    let commit = |repo: &TestRepo| drop(in_submodule(repo, &["commit", "-q", "--allow-empty", "-m", "merged by hand"]));
+    let cases: [(&dyn Fn(&TestRepo), &str); 4] =
+        [(&changed, "changes"), (&new, "changes"), (&open, "not complete"), (&commit, "no branch")];
+    for (work, reason) in cases {
+        let (repo, _inner, _) = submodule();
+        work(&repo);
+        let before = in_submodule(&repo, &["rev-parse", "HEAD"]);
+        let error = accept(&repo.git, "sub", Take::Theirs).unwrap_err().output;
+        assert!(error.contains(reason), "{error}");
+        assert_eq!(repo.sh(&["ls-files", "-u"]).lines().count(), 3);
+        assert_eq!(in_submodule(&repo, &["rev-parse", "HEAD"]), before);
+    }
+}
+
+#[test]
+fn a_submodule_keeps_an_ignored_file() {
+    let (repo, _inner, _) = TestRepo::two_submodule_sides();
+    repo.sh(&["switch", "-q", "side"]);
+    repo.sh(&["-C", "sub", "checkout", "-q", "--detach", "origin/theirs"]);
+    repo.write("sub/a.env", "theirs");
+    in_submodule(&repo, &["add", "-f", "a.env"]);
+    in_submodule(&repo, &["commit", "-q", "-m", "env"]);
+    in_submodule(&repo, &["branch", "env"]);
+    repo.commit_all("env");
+    repo.sh(&["switch", "-q", "main"]);
+    repo.sh(&["-C", "sub", "checkout", "-q", "--detach", "origin/yours"]);
+    repo.write("sub/a.env", "mine");
+    assert!(repo.git.run(&["merge", "side"]).is_err());
+    assert!(accept(&repo.git, "sub", Take::Theirs).is_err());
+    assert_eq!((solved(&repo), repo.read("sub/a.env")), (None, "mine".into()));
+}
+
+#[test]
+fn a_submodule_without_the_commit() {
+    let (repo, _inner, commits) = TestRepo::two_submodule_sides();
+    // The other user did not push the commit of the submodule.
+    let missing = "1234567890123456789012345678901234567890";
+    repo.sh(&["switch", "-q", "side"]);
+    repo.sh(&["update-index", "--cacheinfo", &format!("160000,{missing},sub")]);
+    repo.sh(&["commit", "-q", "-m", "missing"]);
+    repo.sh(&["reset", "-q", "--hard"]);
+    repo.sh(&["switch", "-q", "main"]);
+    repo.sh(&["-C", "sub", "checkout", "-q", "--detach", &commits[0]]);
+    assert!(repo.git.run(&["merge", "side"]).is_err());
+    let Loaded::Notice(text) = load(&repo.git, "sub").unwrap() else { panic!() };
+    assert!(text.contains("Theirs: 1234567 (not on this computer)"), "{text}");
+    let error = accept(&repo.git, "sub", Take::Theirs).unwrap_err().output;
+    assert!(error.contains("fetch"), "{error}");
+    assert_eq!(in_submodule(&repo, &["rev-parse", "HEAD"]), commits[0]);
+    accept(&repo.git, "sub", Take::Yours).unwrap();
+}
+
+#[test]
+fn a_failed_hook_in_a_submodule() {
+    let (repo, _inner, commits) = submodule();
+    let hooks = in_submodule(&repo, &["rev-parse", "--path-format=absolute", "--git-path", "hooks"]);
+    std::fs::create_dir_all(&hooks).unwrap();
+    std::fs::write(format!("{hooks}/post-checkout"), "#!/bin/sh\nexit 1\n").unwrap();
+    accept(&repo.git, "sub", Take::Theirs).unwrap();
+    assert_eq!(solved(&repo).as_ref(), Some(&commits[1]));
+}
+
+#[test]
+fn shows_the_commits_of_a_submodule() {
+    let (repo, _inner, commits) = submodule();
+    let Loaded::Notice(text) = load(&repo.git, "sub").unwrap() else { panic!() };
+    let [yours, theirs] = commits.map(|commit| commit[..7].to_string());
+    assert!(text.contains(&format!("Yours: {yours} lib yours\nTheirs: {theirs} lib theirs\n")), "{text}");
+}
+
+#[test]
+fn a_deleted_submodule_needs_a_terminal() {
+    let (repo, _inner, _) = TestRepo::two_submodule_sides();
+    repo.sh(&["switch", "-q", "-c", "gone"]);
+    repo.sh(&["rm", "-q", "-f", "sub"]);
+    repo.sh(&["commit", "-q", "-m", "gone"]);
+    assert!(repo.git.run(&["merge", "side"]).is_err());
+    let text = "One side deleted this submodule, or has a file in its place. Solve the conflict in a terminal.";
+    assert!(matches!(load(&repo.git, "sub").unwrap(), Loaded::Notice(notice) if notice == text));
+    for take in [Take::Yours, Take::Theirs] {
+        assert_eq!(accept(&repo.git, "sub", take).unwrap_err().output, text);
+    }
 }
 
 #[test]

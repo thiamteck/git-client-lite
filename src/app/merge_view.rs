@@ -202,6 +202,18 @@ impl App {
         if !self.can_discard_result(&path).await {
             return;
         }
+        let file = path.clone();
+        let Some(submodule) = self.read(Slot::Message, move |git| merge::is_submodule(git, &file)).await else {
+            return;
+        };
+        let title = if take == Take::Yours { "Accept Yours" } else { "Accept Theirs" };
+        if submodule {
+            // `merge::accept` protects the work in a submodule. Both commits stay in it.
+            if self.root() == root {
+                self.write(title, move |git, _| merge::accept(git, &path, take)).await;
+            }
+            return;
+        }
         // Git keeps both versions of a file in the commits of an operation. Without one, a version can be the only copy.
         let safe = self.commit.borrow().status.operation != Operation::None;
         let text =
@@ -219,7 +231,6 @@ impl App {
         if markers && !self.ask_about_markers(&path).await || self.root() != root {
             return;
         }
-        let title = if take == Take::Yours { "Accept Yours" } else { "Accept Theirs" };
         self.write(title, move |git, _| merge::accept(git, &path, take)).await;
     }
 
